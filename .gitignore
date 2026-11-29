@@ -1,0 +1,12 @@
+# Godot 4 local cache & export artifacts
+.godot/
+game/.godot/
+*.translation
+export_presets.cfg
+
+# Temporary & OS files
+*.tmp
+*.tmp.png
+.DS_Store
+Thumbs.db
+desktop.ini
