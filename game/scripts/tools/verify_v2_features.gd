@@ -131,8 +131,9 @@ func _check_editor(level: Level, track: ProceduralTrack, bgm: AudioStreamPlayer)
 
 func _check_metronome(level: Level, bgm: AudioStreamPlayer) -> void:
 	level.start_level()
+	level.step_simulation(Level.STARTUP_GATE_DURATION_SEC + 0.05)
 	bgm.stop()
-	if not _check(level.get_game_state() == Level.GameState.RUNNING, "关卡启动进入行驶"):
+	if not _check(level.get_game_state() == Level.GameState.RUNNING, "关卡开闸启动进入行驶"):
 		return
 	_step_to(level, 9.75)
 	_check(level.metronome.is_metronome_visible() and level.metronome.get_phase() == Metronome.Phase.LEAD_IN,

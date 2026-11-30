@@ -84,12 +84,6 @@ func reset_state() -> void:
 
 func _process(delta: float) -> void:
 	_advance(delta)
-	if not _input_enabled:
-		return
-	if InputMap.has_action("steer_left") and Input.is_action_just_pressed("steer_left"):
-		trigger_direction("left")
-	if InputMap.has_action("steer_right") and Input.is_action_just_pressed("steer_right"):
-		trigger_direction("right")
 
 
 func _advance(delta: float) -> void:

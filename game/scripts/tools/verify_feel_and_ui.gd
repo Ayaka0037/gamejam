@@ -9,7 +9,7 @@ const PanelScript = preload("res://scripts/level1/tuning_panel_control.gd")
 const CONFIG_PATH: String = "user://_verify_feel_tuning_tmp.json"
 const PANEL_PATH: String = "user://_verify_tuning_panel_tmp.json"
 const DEFAULTS: Dictionary = {
-	"judge_window_sec": 0.20,
+	"judge_window_sec": 0.28,
 	"note_lead_time_sec": 2.0,
 	"audio_offset_sec": 0.0,
 	"lever_return_time_sec": 0.16,
@@ -24,7 +24,7 @@ const DEFAULTS: Dictionary = {
 	"ui_animations_enabled": true,
 }
 const LIMITS: Dictionary = {
-	"judge_window_sec": Vector2(0.08, 0.40),
+	"judge_window_sec": Vector2(0.08, 0.50),
 	"note_lead_time_sec": Vector2(0.8, 4.0),
 	"audio_offset_sec": Vector2(-0.30, 0.30),
 	"lever_return_time_sec": Vector2(0.06, 0.40),
@@ -91,7 +91,7 @@ func _check_config() -> bool:
 	cfg.judge_window_sec = 8.0
 	cfg.audio_offset_sec = INF
 	var copy := cfg.duplicate_config()
-	_check(copy != cfg and copy.judge_window_sec == 0.40 and copy.audio_offset_sec == 0.0,
+	_check(copy != cfg and is_equal_approx(copy.judge_window_sec, 0.50) and copy.audio_offset_sec == 0.0,
 		"duplicate is a clamped independent object")
 	_check(cfg.judge_window_sec == 8.0 and is_inf(cfg.audio_offset_sec), "duplicate leaves source intact")
 	copy.judge_window_sec = 0.12
@@ -348,7 +348,7 @@ func _check_panel(fixture: Node) -> bool:
 	panel.tuning_changed.connect(func(changed: Config) -> void: changes.append(changed))
 	panel.panel_closed.connect(func() -> void: closes.append(true))
 	panel.bind_config(cfg)
-	_check(panel.get_parameter_count() == 13 and panel.get_bound_config() == cfg
+	_check(panel.get_parameter_count() == 11 and panel.get_bound_config() == cfg
 		and panel.get_slider("unknown") == null and panel.get_toggle("unknown") == null, "panel bindings")
 	_check(panel.save_path == Config.DEFAULT_PATH, "default save path is unchanged")
 	_check(not panel.is_panel_open() and not panel.visible, "panel starts closed")
@@ -392,12 +392,12 @@ func _check_panel(fixture: Node) -> bool:
 	lead.value = 3.0
 	sfx.button_pressed = true
 	animations.button_pressed = false
-	_check(cfg.judge_window_sec == 0.40 and cfg.metronome_lead_beats == 3.0
+	_check(is_equal_approx(cfg.judge_window_sec, 0.50) and cfg.metronome_lead_beats == 3.0
 		and cfg.metronome_sfx_enabled and not cfg.ui_animations_enabled
 		and changes == [cfg, cfg, cfg, cfg], "sliders clamp and toggles emit with the bound configuration")
 	var judge_row: Node = judge.get_parent()
 	var value_text: Label = judge_row.get_child(0).get_child(1) as Label
-	_check(value_text != null and value_text.text == "0.40 s", "slider readout shows the clamped value")
+	_check(value_text != null and value_text.text == "0.50 s", "slider readout shows the clamped value")
 	await process_frame
 	panel.save_path = PANEL_PATH
 	save_button.pressed.emit()
@@ -409,6 +409,9 @@ func _check_panel(fixture: Node) -> bool:
 	_check(cfg.to_dict() == DEFAULTS and changes.size() == 5 and changes.back() == cfg
 		and panel.get_status_message() == "已恢复全部默认手感参数", "reset button restores config and emits once")
 	for field: String in DEFAULTS:
+		if field in ["speed_lines_intensity", "train_sway_intensity"]:
+			_check(panel.get_slider(field) == null, "%s has no UI control" % field)
+			continue
 		if DEFAULTS[field] is bool:
 			var toggle: CheckButton = panel.get_toggle(field)
 			_check(toggle != null and toggle.button_pressed == DEFAULTS[field], "%s toggle reset" % field)

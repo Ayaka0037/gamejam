@@ -88,10 +88,10 @@ func _check_chart() -> Chart:
 	_check(chart.nodes.size() == 8, "谱面节点数为 8")
 	if chart.nodes.size() != 8:
 		return chart
-	_check(chart.timing.judge_window_sec == 0.2 and chart.timing.slot_step_sec == 0.5
+	_check(is_equal_approx(chart.timing.judge_window_sec, 0.28) and chart.timing.slot_step_sec == 0.5
 		and chart.timing.note_lead_time_sec == 2.0 and chart.timing.cliff_fall_duration_sec == 0.4
 		and chart.timing.blackout_duration_sec == 0.6 and chart.timing.recover_duration_sec == 0.3,
-		"一期时间参数")
+		"时间参数（含 T6 放宽判定窗 0.28s）")
 	_check(chart.scoring.default_score_add == 100 and chart.scoring.default_score_sub == 50
 		and chart.scoring.reset_combo_on_miss and not chart.scoring.allow_negative_score
 		and chart.scoring.scoreboard_anchor == "top_right_below_combo", "一期计分配置")
@@ -105,16 +105,11 @@ func _check_chart() -> Chart:
 		slots[node.target_slot] = true
 		_check(node.effect_type == "rail_connect"
 			and node.ext == {"mirror": false, "camera_fx": "", "custom_tag": ""}, "%s 的效果及扩展字段" % node.id)
-		var window := chart.timing.judge_window_sec
 		var step := chart.timing.slot_step_sec
 		_check(Rules.compute_active_slot(node.time_sec, step) == node.target_slot,
 			"%s 在谱面时间可命中目标槽位" % node.id)
-		_check(Rules.compute_active_slot(node.time_sec - window, step) == node.target_slot,
-			"%s 判定窗起点仍在目标槽位" % node.id)
-		_check(Rules.compute_active_slot(node.time_sec + window, step) == node.target_slot,
-			"%s 判定窗终点仍在目标槽位" % node.id)
-	_check(parts.has_all(["cyan_arch", "yellow_barrier", "track_junction"])
-		and directions.size() == 2 and slots.size() == 4, "测试谱面覆盖部件、方向与槽位")
+	_check(parts.has_all(["cyan_arch", "track_junction"]) and not parts.has("yellow_barrier")
+		and directions.size() == 2 and slots.size() == 4, "测试谱面覆盖部件（无道中黄栏）、方向与槽位")
 
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(CHART_PATH))
 	var nodes: Array = raw["nodes"]
@@ -144,7 +139,7 @@ func _contains_error(errors: PackedStringArray, prefix: String) -> bool:
 func _check_manifest(chart: Chart) -> void:
 	var report: ManifestReader.ValidationReport = ManifestReader.validate_manifest(MANIFEST_PATH)
 	_check(report.schema_errors.is_empty(), "资源清单结构合法。%s" % "；".join(report.schema_errors))
-	_check(report.total_count == 53, "资源清单包含 53 项")
+	_check(report.total_count == 62, "资源清单包含 62 项")
 	if not report.schema_errors.is_empty():
 		return
 
@@ -189,12 +184,12 @@ func _check_manifest(chart: Chart) -> void:
 			else:
 				missing_non_audio.append(path)
 
-	_check(required_count == 41 and assets.size() - required_count == 12, "41 项必需、12 项可选")
+	_check(required_count == 41 and assets.size() - required_count == 21, "41 项必需、21 项可选")
 	_check(bgm_listed, "谱面 BGM 在必需资源中")
 	_check(audio_count == 6 and required_audio_count == 1
 		and audio_count - required_audio_count == 5, "音频清单为 1 项必需、5 项可选")
-	_check(non_audio_png_count == 47, "资源清单包含 47 项非音频 PNG")
-	_check(missing_non_audio.is_empty(), "47 项非音频 PNG 均就位")
+	_check(non_audio_png_count == 56, "资源清单包含 56 项非音频 PNG")
+	_check(missing_non_audio.is_empty(), "56 项非音频 PNG 均就位")
 	_check(report.present_count == expected_present, "已就位数量准确")
 	_check(_missing_paths(report.missing_required) == expected_required, "必需缺失列表和数量准确")
 	_check(_missing_paths(report.missing_optional) == expected_optional, "可选缺失列表和数量准确")

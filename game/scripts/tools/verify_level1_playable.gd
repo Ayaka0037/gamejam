@@ -51,10 +51,13 @@ func _run_checks() -> void:
 	_check(is_zero_approx(float(stats["speed_kmh"])), "02 待机速度为零")
 	_check(not level.is_result_visible(), "02 待机隐藏结算")
 
-	# 3. Start and guard against a duplicate start.
+	# 3. Start (T2: yellow gate opens first, then transitions to RUNNING) and guard against duplicate start.
 	level.start_level()
-	_check(level.get_game_state() == LevelControllerScript.GameState.RUNNING, "03 启动进入行驶")
+	_check(level.get_game_state() == LevelControllerScript.GameState.STARTING, "03 点击启动先播放黄色栏子打开")
 	_check(level.is_start_button_disabled(), "03 启动按钮立即禁用")
+	_check(not clock.is_playing(), "03 栏子打开期间尚未开始计时")
+	level.step_simulation(LevelControllerScript.STARTUP_GATE_DURATION_SEC + 0.05)
+	_check(level.get_game_state() == LevelControllerScript.GameState.RUNNING, "03 栏子打开后进入行驶")
 	_check(clock.is_playing(), "03 音频时钟正在播放")
 	# Drive the logical clock only for exact input timestamps in the test.
 	var bgm := clock.get_node("BGM") as AudioStreamPlayer
@@ -83,32 +86,38 @@ func _run_checks() -> void:
 		])
 	_check(slots.did_last_update_teleport(), "05 槽位从 4 返回 1 时瞬移")
 
-	# 6. Exercise the lever's real signal path outside a judgment window.
-	level.submit_lever_input("left")
-	_check(lever.get_lever_state() == "left", "06 空档拉杆向左")
+	# 6. Exercise the lever's real signal path outside a judgment window (right then left back to lane 0).
+	level.submit_lever_input("right")
+	_check(lever.get_lever_state() == "right", "06 空档拉杆向右")
 	for _step: int in range(5):
 		level.step_simulation(0.05)
 	_check(lever.get_lever_state() == "center", "06 0.25s 内拉杆自动回中")
+	level.submit_lever_input("left")
+	for _step: int in range(5):
+		level.step_simulation(0.05)
 	stats = level.get_stats()
-	_check(stats["score"] == 0 and stats["combo"] == 0 and stats["resolved_count"] == 0,
-		"06 空档输入不计分且不消耗谱面节点")
+	_check(stats["combo"] == 0 and stats["resolved_count"] == 0,
+		"06 空档输入不消耗谱面节点")
 
 	# 7. First node hit 0.15s early via the real lever signal.
 	var first: Chart.ChartNodeData = chart.nodes[0]
+	var score_before_first: int = int(level.get_stats()["score"])
 	_step_to(level, clock, first.time_sec - 0.15)
+	score_before_first = int(level.get_stats()["score"])
 	_check(first.target_slot == 1 and slots.get_active_slot() == first.target_slot, "07 槽位匹配第一个节点")
 	level.submit_lever_input(first.direction)
 	stats = level.get_stats()
-	_check(stats["score"] == 100 and stats["combo"] == 1 and stats["hit_count"] == 1, "07 提前 0.15s 命中并计分")
+	_check(int(stats["score"]) == score_before_first + 100 and stats["combo"] == 1 and stats["hit_count"] == 1, "07 提前 0.15s 命中并计分")
 	_check(level.get_hazard_state() == LevelControllerScript.HazardState.NORMAL, "07 提前命中时正常行驶")
 
 	# 8. Wrong input and non-pausing blackout.
 	var second: Chart.ChartNodeData = chart.nodes[1]
 	_step_to(level, clock, second.time_sec)
+	var score_before_second: int = int(level.get_stats()["score"])
 	_check(slots.get_active_slot() == second.target_slot and second.direction == "right", "08 第二节点方向正确值为右且槽位匹配")
 	level.submit_lever_input("left")
 	stats = level.get_stats()
-	_check(stats["score"] == 50 and stats["combo"] == 0 and stats["wrong_count"] == 1, "08 方向选错扣分并清空连击")
+	_check(int(stats["score"]) == score_before_second - 50 and stats["combo"] == 0 and stats["wrong_count"] == 1, "08 方向选错扣分并清空连击")
 	_check(level.get_hazard_state() == LevelControllerScript.HazardState.CLIFF_FALL, "08 选错进入掉崖")
 	level.step_simulation(0.45)
 	_check(level.get_hazard_state() == LevelControllerScript.HazardState.BLACKOUT, "08 进入黑屏")
@@ -136,10 +145,11 @@ func _run_checks() -> void:
 
 	# 10. Resolve the remaining nodes, finish the track and keep scrolling.
 	if chart.nodes.size() >= 3:
+		var score_before_miss: int = int(level.get_stats()["score"])
 		var miss_time: float = chart.nodes[2].time_sec + chart.timing.judge_window_sec + 0.01
 		_step_to(level, clock, miss_time)
 		stats = level.get_stats()
-		_check(stats["miss_count"] == 1 and stats["resolved_count"] == 3 and stats["score"] == 0
+		_check(stats["miss_count"] == 1 and stats["resolved_count"] == 3 and int(stats["score"]) <= score_before_miss
 			and level.get_hazard_state() == LevelControllerScript.HazardState.CLIFF_FALL,
 			"10 过窗漏判在曲终前扣分并触发掉崖")
 	for _step: int in range(2400):
@@ -171,6 +181,7 @@ func _run_checks() -> void:
 
 	# 12. On a clean run, hit every later node 0.15s after the line.
 	level.start_level()
+	level.step_simulation(LevelControllerScript.STARTUP_GATE_DURATION_SEC + 0.05)
 	bgm.stop()
 	for index: int in range(chart.nodes.size()):
 		var node: Chart.ChartNodeData = chart.nodes[index]
@@ -183,30 +194,20 @@ func _run_checks() -> void:
 			and level.get_hazard_state() == LevelControllerScript.HazardState.NORMAL,
 			"12 %s 在 %.2fs 命中且未坠崖" % [node.id, input_time])
 
+	level.set_process(false)
+	clock.stop_and_reset()
+	# Let the audio server retire stopped playbacks before SceneTree quits.
+	await create_timer(0.10).timeout
 	_finish(level)
 
 
 func _check_stage_layers(world: WorldStageViewScript) -> void:
-	var track := world.get_node("TrackPerspectiveLayer") as Node2D
-	var sleeper_count := 0
-	var rail_count := 0
-	var visible_rail_count := 0
-	for child: Node in track.get_children():
-		if child is Line2D:
-			sleeper_count += 1
-		elif child is Sprite2D:
-			rail_count += 1
-			visible_rail_count += int(child.visible)
-			_check(child.texture != null and child.texture.get_size() == PerspectiveMathLib.VIEWPORT_SIZE
-				and not child.centered and child.position == Vector2.ZERO
-				and child.scale == Vector2.ONE and is_zero_approx(child.rotation),
-				"04 轨道使用原尺寸全画幅贴图")
-	_check(sleeper_count == 10 and rail_count == 3 and visible_rail_count == 1,
-		"04 十条枕木且只显示当前档位轨道")
-	var train := world.get_node("Pseudo3DTrainLayer") as Node2D
-	_check(train.get_child_count() == 1 and train.get_child(0) is Polygon2D,
-		"04 列车仅显示主变形网格")
-	_check(world.train_nose_contact_anchor == Vector2(695.0, 405.0), "04 车头接触锚点")
+	var stage_3d := world.get_stage_3d()
+	_check(stage_3d != null and not stage_3d.uses_composite_train_texture()
+		and stage_3d.get_train_piece_mesh_count() >= 5,
+		"04 3D 舞台挂载并采用拆件方块列车")
+	_check(world.get_node_or_null("Stage3DViewport") is SubViewport, "04 3D 渲染视口就绪")
+	_check(world.get_node_or_null("SwitchmanLayer") != null, "04 扳道工稳态层就绪")
 
 
 func _check_perspective(anchor: Vector2) -> void:

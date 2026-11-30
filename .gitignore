@@ -3,6 +3,8 @@
 game/.godot/
 *.translation
 export_presets.cfg
+builds/
+dist/
 
 # Temporary & OS files
 *.tmp

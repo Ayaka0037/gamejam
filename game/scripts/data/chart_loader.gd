@@ -45,10 +45,14 @@ static func parse_dict(raw: Variant) -> LoadResult:
 	chart.level_id = _nonempty_string(fields, "level_id", "", result)
 	chart.station_name = _nonempty_string(fields, "station_name", "", result)
 	chart.bgm_path = _nonempty_string(fields, "bgm_path", "", result)
-	if not chart.bgm_path.begins_with("res://assets/") or chart.bgm_path.ends_with("/") \
-			or chart.bgm_path != chart.bgm_path.simplify_path() or "\\" in chart.bgm_path:
-		result.errors.append("bgm_path 必须指向 res://assets/ 内的文件")
+	if not _is_valid_bgm_path(chart.bgm_path):
+		result.errors.append("bgm_path 必须是有效音频路径")
 	chart.audio_offset_sec = _number(fields, "audio_offset_sec", "", result)
+	if fields.has("duration_sec"):
+		var dur: float = _number(fields, "duration_sec", "", result)
+		if is_finite(dur) and dur < 0.0:
+			result.errors.append("duration_sec 必须大于或等于 0")
+		chart.duration_sec = maxf(dur, 0.0) if is_finite(dur) else 0.0
 	chart.judgment_mode = _nonempty_string(fields, "judgment_mode", "", result)
 	if chart.judgment_mode != JUDGMENT_MODE:
 		result.errors.append("judgment_mode 必须为 %s" % JUDGMENT_MODE)
@@ -56,10 +60,20 @@ static func parse_dict(raw: Variant) -> LoadResult:
 	_parse_timing(fields.get("timing"), chart.timing, result)
 	_parse_bpm(fields, chart, result)
 	_parse_scoring(fields.get("scoring"), chart.scoring, result)
+	if fields.has("perspective") and fields["perspective"] is Dictionary:
+		chart.perspective = (fields["perspective"] as Dictionary).duplicate(true)
 	_parse_nodes(fields.get("nodes"), chart, result)
 	if fields.has("segments"):
 		_parse_segments(fields.get("segments"), chart, result)
+	if fields.has("visual_tracks"):
+		_parse_visual_tracks(fields.get("visual_tracks"), chart, result)
+	if fields.has("metronome_segments"):
+		chart.metronome_segments_authored = true
+		_parse_metronome_segments(fields.get("metronome_segments"), chart, result)
+	if fields.has("track_props"):
+		_parse_track_props(fields.get("track_props"), chart, result)
 	if result.errors.is_empty():
+		chart.sort_track_props()
 		result.ok = true
 		result.data = chart
 	return result
@@ -112,7 +126,40 @@ static func to_dict(chart: Chart) -> Dictionary:
 			"metronome_enabled": segment.metronome_enabled,
 		})
 
-	return {
+	var visual_tracks_array: Array[Dictionary] = []
+	for vseg: Chart.VisualTrackSegmentData in chart.visual_tracks:
+		visual_tracks_array.append({
+			"id": vseg.id,
+			"start_sec": vseg.start_sec,
+			"end_sec": vseg.end_sec,
+			"lane": vseg.lane,
+			"style": vseg.style,
+		})
+
+	var metro_array: Array[Dictionary] = []
+	for mseg: Chart.MetronomeSegmentData in chart.metronome_segments:
+		var md: Dictionary = {
+			"id": mseg.id,
+			"start_sec": mseg.start_sec,
+			"end_sec": mseg.end_sec,
+			"linked_segment_id": mseg.linked_segment_id,
+		}
+		if mseg.bpm > 0.0:
+			md["bpm"] = mseg.bpm
+		metro_array.append(md)
+
+	var props_array: Array[Dictionary] = []
+	for prop: Chart.TrackPropData in chart.track_props:
+		props_array.append({
+			"id": prop.id,
+			"time_sec": prop.time_sec,
+			"lane": prop.lane,
+			"prop_type": prop.prop_type,
+			"hit_score_delta": prop.hit_score_delta,
+			"miss_score_delta": prop.miss_score_delta,
+		})
+
+	var payload: Dictionary = {
 		"schema_version": chart.schema_version,
 		"level_id": chart.level_id,
 		"station_name": chart.station_name,
@@ -125,6 +172,16 @@ static func to_dict(chart: Chart) -> Dictionary:
 		"segments": segments_array,
 		"nodes": nodes_array,
 	}
+	if chart.duration_sec > 0.0:
+		payload["duration_sec"] = chart.duration_sec
+	if not chart.perspective.is_empty():
+		payload["perspective"] = chart.perspective.duplicate(true)
+	if chart.uses_visual_tracks():
+		payload["visual_tracks"] = visual_tracks_array
+	if chart.uses_metronome_track():
+		payload["metronome_segments"] = metro_array
+	payload["track_props"] = props_array
+	return payload
 
 
 static func save_to_file(chart: Chart, path: String) -> Error:
@@ -139,6 +196,14 @@ static func save_to_file(chart: Chart, path: String) -> Error:
 	var written: bool = file.store_string(serialized + "\n")
 	file.close()
 	return OK if written else ERR_FILE_CANT_WRITE
+
+
+static func _is_valid_bgm_path(path: String) -> bool:
+	if path.strip_edges().is_empty() or path.ends_with("/"):
+		return false
+	if path.begins_with("res://") or path.begins_with("user://"):
+		return path == path.simplify_path() and not ("\\" in path)
+	return path.is_absolute_path() and path.get_extension().to_lower() in ["ogg", "wav", "mp3"]
 
 
 static func _parse_bpm(fields: Dictionary, chart: Chart, result: LoadResult) -> void:
@@ -185,10 +250,15 @@ static func _parse_scoring(raw: Variant, scoring: Chart.ChartScoring, result: Lo
 
 
 static func _parse_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void:
-	if not raw is Array or (raw as Array).is_empty():
-		result.errors.append("nodes 必须是非空数组")
+	if not raw is Array:
+		result.errors.append("nodes 必须是数组")
 		return
 	var nodes: Array = raw
+	if nodes.is_empty():
+		if chart.duration_sec > 0.0:
+			return
+		result.errors.append("nodes 必须是非空数组（或设置 duration_sec > 0 的空白制谱模板）")
+		return
 	var ids: Dictionary[String, bool] = {}
 	var previous_time_sec: float = 0.0
 	for index: int in range(nodes.size()):
@@ -218,6 +288,8 @@ static func _parse_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void
 			result.errors.append("%starget_slot 必须为 1..4 的整数" % prefix)
 
 		node.part_id = _nonempty_string(fields, "part_id", prefix, result)
+		if Chart.is_startup_gate_part(node.part_id):
+			result.errors.append("%spart_id 黄色栏子仅用于开场发车闸门" % prefix)
 		node.effect_type = _nonempty_string(fields, "effect_type", prefix, result)
 		if fields.has("ext"):
 			if fields["ext"] is Dictionary:
@@ -277,6 +349,113 @@ static func _parse_segments(raw: Variant, chart: Chart, result: LoadResult) -> v
 		chart.segments.append(segment)
 
 
+static func _parse_visual_tracks(raw: Variant, chart: Chart, result: LoadResult) -> void:
+	if not raw is Array:
+		result.errors.append("visual_tracks 必须是数组")
+		return
+	chart.visual_tracks_authored = true
+	var raw_list: Array = raw
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw_list.size()):
+		var prefix: String = "visual_tracks[%d]." % index
+		if not raw_list[index] is Dictionary:
+			result.errors.append("visual_tracks[%d] 必须是对象" % index)
+			continue
+		var fields: Dictionary = raw_list[index]
+		var seg: Chart.VisualTrackSegmentData = Chart.VisualTrackSegmentData.new()
+		seg.id = _nonempty_string(fields, "id", prefix, result)
+		if not seg.id.is_empty():
+			if ids.has(seg.id):
+				result.errors.append("%sid 重复：%s" % [prefix, seg.id])
+			ids[seg.id] = true
+		seg.start_sec = _number(fields, "start_sec", prefix, result)
+		seg.end_sec = _number(fields, "end_sec", prefix, result)
+		if is_finite(seg.start_sec) and seg.start_sec < 0.0:
+			result.errors.append("%sstart_sec 必须大于或等于 0" % prefix)
+		if is_finite(seg.start_sec) and is_finite(seg.end_sec) and seg.end_sec <= seg.start_sec:
+			result.errors.append("%send_sec 必须大于 start_sec" % prefix)
+		seg.lane = _integer(fields, "lane", prefix, result)
+		if seg.lane < -1 or seg.lane > 1:
+			result.errors.append("%slane 必须为 -1/0/1" % prefix)
+		seg.style = str(fields.get("style", "straight")).strip_edges().to_lower()
+		if seg.style not in Chart.VALID_VISUAL_TRACK_STYLES:
+			seg.style = "straight"
+		chart.visual_tracks.append(seg)
+
+
+static func _parse_metronome_segments(raw: Variant, chart: Chart, result: LoadResult) -> void:
+	if not raw is Array:
+		result.errors.append("metronome_segments 必须是数组")
+		return
+	var raw_list: Array = raw
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw_list.size()):
+		var prefix: String = "metronome_segments[%d]." % index
+		if not raw_list[index] is Dictionary:
+			result.errors.append("metronome_segments[%d] 必须是对象" % index)
+			continue
+		var fields: Dictionary = raw_list[index]
+		var seg: Chart.MetronomeSegmentData = Chart.MetronomeSegmentData.new()
+		seg.id = _nonempty_string(fields, "id", prefix, result)
+		if not seg.id.is_empty():
+			if ids.has(seg.id):
+				result.errors.append("%sid 重复：%s" % [prefix, seg.id])
+			ids[seg.id] = true
+		seg.start_sec = _number(fields, "start_sec", prefix, result)
+		seg.end_sec = _number(fields, "end_sec", prefix, result)
+		if is_finite(seg.start_sec) and seg.start_sec < 0.0:
+			result.errors.append("%sstart_sec 必须大于或等于 0" % prefix)
+		if is_finite(seg.start_sec) and is_finite(seg.end_sec) and seg.end_sec <= seg.start_sec:
+			result.errors.append("%send_sec 必须大于 start_sec" % prefix)
+		seg.linked_segment_id = str(fields.get("linked_segment_id", ""))
+		if fields.has("bpm"):
+			seg.bpm = maxf(0.0, _number(fields, "bpm", prefix, result))
+		chart.metronome_segments.append(seg)
+
+
+static func _parse_track_props(raw: Variant, chart: Chart, result: LoadResult) -> void:
+	if not raw is Array:
+		result.errors.append("track_props 必须是数组")
+		return
+	var raw_list: Array = raw
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw_list.size()):
+		var prefix: String = "track_props[%d]." % index
+		if not raw_list[index] is Dictionary:
+			result.errors.append("track_props[%d] 必须是对象" % index)
+			continue
+		var fields: Dictionary = raw_list[index]
+		var prop: Chart.TrackPropData = Chart.TrackPropData.new()
+		prop.id = _nonempty_string(fields, "id", prefix, result)
+		if not prop.id.is_empty():
+			if ids.has(prop.id):
+				result.errors.append("%sid 重复：%s" % [prefix, prop.id])
+			ids[prop.id] = true
+		prop.time_sec = _number(fields, "time_sec", prefix, result)
+		if is_finite(prop.time_sec):
+			if prop.time_sec <= 0.0:
+				result.errors.append("%stime_sec 必须大于 0" % prefix)
+			elif chart.duration_sec > 0.0 and prop.time_sec > chart.duration_sec:
+				result.errors.append("%stime_sec 超出谱面时长" % prefix)
+		prop.lane = _integer(fields, "lane", prefix, result)
+		if prop.lane < -1 or prop.lane > 1:
+			result.errors.append("%slane 必须为 -1/0/1" % prefix)
+		prop.prop_type = _nonempty_string(fields, "prop_type", prefix, result)
+		if not prop.prop_type.is_empty() and prop.prop_type not in Chart.VALID_TRACK_PROP_TYPES:
+			result.errors.append("%sprop_type 必须为 %s 之一" % [
+				prefix, "/".join(Chart.VALID_TRACK_PROP_TYPES)
+			])
+		if fields.has("hit_score_delta"):
+			prop.hit_score_delta = _integer(fields, "hit_score_delta", prefix, result)
+		else:
+			prop.hit_score_delta = Chart.default_prop_hit_score(prop.prop_type)
+		if fields.has("miss_score_delta"):
+			prop.miss_score_delta = _integer(fields, "miss_score_delta", prefix, result)
+		else:
+			prop.miss_score_delta = 0
+		chart.track_props.append(prop)
+
+
 static func _nonempty_string(
 	fields: Dictionary, key: String, prefix: String, result: LoadResult
 ) -> String:
@@ -299,7 +478,6 @@ static func _integer(fields: Dictionary, key: String, prefix: String, result: Lo
 	var value: Variant = fields.get(key)
 	if value is int:
 		return value
-	# Godot JSON 将整数形式的 JSON 数字也解析为 float。
 	if value is float and value >= -9223372036854775808.0 \
 			and value < 9223372036854775808.0 and value == floorf(value):
 		return int(value)

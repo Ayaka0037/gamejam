@@ -3,14 +3,15 @@ extends RefCounted
 
 const DEFAULT_PATH: String = "user://feel_tuning.json"
 
-const DEFAULT_JUDGE_WINDOW_SEC: float = 0.20
+const DEFAULT_JUDGE_WINDOW_SEC: float = 0.28
 const MIN_JUDGE_WINDOW_SEC: float = 0.08
-const MAX_JUDGE_WINDOW_SEC: float = 0.40
+const MAX_JUDGE_WINDOW_SEC: float = 0.50
 
 const DEFAULT_NOTE_LEAD_TIME_SEC: float = 2.0
 const MIN_NOTE_LEAD_TIME_SEC: float = 0.8
 const MAX_NOTE_LEAD_TIME_SEC: float = 4.0
 
+# 正值让 BGM 领先谱面，负值让 BGM 延后。设备输出延迟由 AudioClock 单独处理。
 const DEFAULT_AUDIO_OFFSET_SEC: float = 0.0
 const MIN_AUDIO_OFFSET_SEC: float = -0.30
 const MAX_AUDIO_OFFSET_SEC: float = 0.30

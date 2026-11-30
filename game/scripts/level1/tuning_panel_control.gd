@@ -239,18 +239,6 @@ func _ensure_ui_built() -> void:
 		FeelTuningConfigScript.MAX_CAMERA_SHAKE_INTENSITY,
 		0.05, "%.2fx"
 	)
-	_add_slider_row(
-		g_train, "速度线强度", "speed_lines_intensity",
-		FeelTuningConfigScript.MIN_SPEED_LINES_INTENSITY,
-		FeelTuningConfigScript.MAX_SPEED_LINES_INTENSITY,
-		0.05, "%.2fx"
-	)
-	_add_slider_row(
-		g_train, "车身摇晃强度", "train_sway_intensity",
-		FeelTuningConfigScript.MIN_TRAIN_SWAY_INTENSITY,
-		FeelTuningConfigScript.MAX_TRAIN_SWAY_INTENSITY,
-		0.05, "%.2fx"
-	)
 
 	var g_metro: VBoxContainer = _add_section(groups_vbox, "悬崖节拍器")
 	_add_slider_row(

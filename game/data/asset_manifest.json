@@ -138,6 +138,78 @@
       "description": "轨道岔口目标件"
     },
     {
+      "id": "prop_weed",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_weed.png",
+      "required": false,
+      "source_hint": "T10 新增",
+      "description": "轨道部件：杂草（撞击加分）"
+    },
+    {
+      "id": "prop_bat",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_bat.png",
+      "required": false,
+      "source_hint": "T10 新增",
+      "description": "轨道部件：蝙蝠（撞击减分）"
+    },
+    {
+      "id": "track_unit_straight",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_unit_straight.png",
+      "required": false,
+      "source_hint": "T4 3D直轨单元",
+      "description": "3D 无限循环单节直轨贴图"
+    },
+    {
+      "id": "track_unit_cliff",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_unit_cliff.png",
+      "required": false,
+      "source_hint": "T4 3D断轨悬崖单元",
+      "description": "3D 断轨悬崖贴图"
+    },
+    {
+      "id": "bg_ground_tile_3d",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_ground_tile_3d.png",
+      "required": false,
+      "source_hint": "T4 3D循环地面",
+      "description": "3D 无限循环地面贴图"
+    },
+    {
+      "id": "bg_side_pillar_left",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_side_pillar_left.png",
+      "required": false,
+      "source_hint": "T4 3D左侧景物",
+      "description": "3D 左侧循环隧道立柱"
+    },
+    {
+      "id": "bg_side_pillar_right",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_side_pillar_right.png",
+      "required": false,
+      "source_hint": "T4 3D右侧景物",
+      "description": "3D 右侧循环隧道立柱与岩堆"
+    },
+    {
+      "id": "ui_metronome_body",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_metronome_body.png",
+      "required": false,
+      "source_hint": "T7 节拍器本体",
+      "description": "节拍器专用外框本体"
+    },
+    {
+      "id": "ui_metronome_needle",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_metronome_needle.png",
+      "required": false,
+      "source_hint": "T7 节拍器摆针",
+      "description": "节拍器专用摆针"
+    },
+    {
       "id": "switchman_idle_01",
       "category": "character",
       "path": "res://assets/sprites/character/switchman_idle_01.png",

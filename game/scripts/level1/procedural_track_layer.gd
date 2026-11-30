@@ -50,50 +50,14 @@ const TRACK_TEXTURES_SPEC: Dictionary = {
 @export var train_nose_contact_anchor: Vector2 = Vector2(695.0, 405.0)
 
 var _built: bool = false
-var _source_textures: Dictionary = {}
 var _slice_cache: Dictionary = {}
-var _slices_by_type: Dictionary = {}
 
-var _slice_overlay_root: Node2D
-var _slice_sprites: Array[Sprite2D] = []
-var _seam_overlay: SeamOverlayNode
-var _cliff_sprite: Sprite2D
-var _repair_sprite: Sprite2D
 var _turn_indicator_layer: TurnIndicatorLayer
 
 var _active_segment_type: String = SEGMENT_STRAIGHT
 var _active_transitions: Array[Dictionary] = []
-var _seam_highlights: Array[Dictionary] = []
 var _song_time_sec: float = 0.0
 var _scroll_phase: float = 0.0
-
-
-class SeamOverlayNode extends Node2D:
-	var highlights: Array[Dictionary] = []
-	var song_time: float = 0.0
-
-	func _draw() -> void:
-		for item: Dictionary in highlights:
-			var y: float = float(item.get("y", 600.0))
-			var center_x: float = float(item.get("x", 600.0))
-			var half_w: float = float(item.get("half_width", 110.0))
-			var color: Color = item.get("color", Color("#5be5ff"))
-			var fx_mode: String = String(item.get("fx_mode", "seam_smooth"))
-			var alpha: float = clampf(float(item.get("alpha", 0.65)), 0.0, 1.0)
-			var p0: Vector2 = Vector2(center_x - half_w, y)
-			var p1: Vector2 = Vector2(center_x + half_w, y)
-
-			if fx_mode == "cliff_warning_cut":
-				var pulse: float = 0.65 + 0.35 * sin(song_time * 16.0)
-				draw_line(p0, p1, Color(color, 0.35 * alpha * pulse), 16.0, true)
-				draw_dashed_line(p0, p1, Color(color, 0.92 * alpha), 4.0, 12.0)
-			elif fx_mode == "repair_bridge_glow":
-				var glow: float = 0.72 + 0.28 * sin(song_time * 11.0)
-				draw_line(p0, p1, Color(color, 0.30 * alpha * glow), 18.0, true)
-				draw_line(p0, p1, Color(Color.WHITE, 0.80 * alpha * glow), 3.0, true)
-			else:
-				draw_line(p0, p1, Color(color, 0.28 * alpha), 10.0, true)
-				draw_line(p0, p1, Color(color, 0.72 * alpha), 2.5, true)
 
 
 class TurnIndicatorLayer extends Node2D:
@@ -138,12 +102,10 @@ class TurnIndicatorLayer extends Node2D:
 
 		var is_left: bool = direction == "left"
 		var accent: Color = LEFT_ACCENT if is_left else RIGHT_ACCENT
-		var intensity: float = lerpf(0.45, 1.0, clampf(approach_progress, 0.0, 1.0)) if has_target_node else 0.72
-		var in_judge_zone: bool = has_target_node and absf(time_to_node) <= 0.22
-		var pulse: float = 0.78 + 0.22 * sin(song_time * (18.0 if in_judge_zone else 9.0))
-
-		_draw_guidance_light_strip(is_left, accent, intensity, pulse)
-		_draw_flowing_arrows(is_left, accent, intensity, pulse)
+		var intensity: float = lerpf(0.55, 1.0, clampf(approach_progress, 0.0, 1.0)) if has_target_node else 0.78
+		var in_judge_zone: bool = has_target_node and absf(time_to_node) <= 0.28
+		var pulse: float = 0.86 + 0.14 * sin(song_time * (14.0 if in_judge_zone else 6.0))
+		# T1 & T4: 去掉旧 2D 斜轨引导丝带，保留稳态转向提示牌
 		_draw_floating_sign(is_left, accent, intensity, pulse, in_judge_zone)
 
 	func _draw_guidance_light_strip(is_left: bool, accent: Color, intensity: float, pulse: float) -> void:
@@ -315,42 +277,6 @@ func _ensure_built() -> void:
 		return
 	_built = true
 
-	_slice_overlay_root = Node2D.new()
-	_slice_overlay_root.name = "SliceOverlayRoot"
-	_slice_overlay_root.z_index = 1
-	add_child(_slice_overlay_root)
-
-	_load_and_slice_track_textures()
-
-	var band_count: int = SLICE_Y_BOUNDS.size() - 1
-	for i: int in range(band_count):
-		var sp: Sprite2D = Sprite2D.new()
-		sp.name = "TrackSlice_%02d" % i
-		sp.centered = false
-		sp.position = Vector2(0.0, SLICE_Y_BOUNDS[i])
-		sp.visible = false
-		_slice_overlay_root.add_child(sp)
-		_slice_sprites.append(sp)
-
-	_seam_overlay = SeamOverlayNode.new()
-	_seam_overlay.name = "AutoBrushSeamOverlay"
-	_seam_overlay.z_index = 2
-	add_child(_seam_overlay)
-
-	_cliff_sprite = Sprite2D.new()
-	_cliff_sprite.name = "ProceduralCliffOverlay"
-	_cliff_sprite.texture = _source_textures.get(SEGMENT_CLIFF)
-	_cliff_sprite.z_index = 3
-	_cliff_sprite.visible = false
-	add_child(_cliff_sprite)
-
-	_repair_sprite = Sprite2D.new()
-	_repair_sprite.name = "ProceduralRepairOverlay"
-	_repair_sprite.texture = _source_textures.get(SEGMENT_REPAIR)
-	_repair_sprite.z_index = 4
-	_repair_sprite.visible = false
-	add_child(_repair_sprite)
-
 	_turn_indicator_layer = TurnIndicatorLayer.new()
 	_turn_indicator_layer.name = "TurnIndicatorLayer"
 	_turn_indicator_layer.z_index = 6
@@ -361,10 +287,10 @@ func _ensure_built() -> void:
 	reset_state()
 
 
+# Legacy slice inspection API. The live stage never instantiates draft sprites.
 func _load_and_slice_track_textures() -> void:
-	_source_textures.clear()
-	_slice_cache.clear()
-	_slices_by_type.clear()
+	if not _slice_cache.is_empty():
+		return
 
 	var band_count: int = SLICE_Y_BOUNDS.size() - 1
 	var total_depth_h: float = SLICE_Y_BOUNDS[band_count] - SLICE_Y_BOUNDS[0]
@@ -376,11 +302,9 @@ func _load_and_slice_track_textures() -> void:
 		var tex: Texture2D = _load_tex(TRACK_PATH + file_name, prefer_source)
 		if tex == null:
 			continue
-		_source_textures[track_type] = tex
 		var tex_size: Vector2 = tex.get_size()
 		var is_full_viewport: bool = tex_size.y >= SLICE_Y_BOUNDS[band_count] - 1.0
 
-		var list: Array[AtlasTexture] = []
 		for i: int in range(band_count):
 			var y0: float = SLICE_Y_BOUNDS[i]
 			var y1: float = SLICE_Y_BOUNDS[i + 1]
@@ -394,19 +318,17 @@ func _load_and_slice_track_textures() -> void:
 			atlas.atlas = tex
 			atlas.region = Rect2(0.0, y0, tex_size.x, y1 - y0)
 			atlas.filter_clip = true
-			list.append(atlas)
 			_slice_cache["%s:%d" % [track_type, i]] = atlas
-		_slices_by_type[track_type] = list
 
 
 func get_slice_texture(track_type: String, slice_index: int) -> AtlasTexture:
-	_ensure_built()
+	_load_and_slice_track_textures()
 	var key: String = "%s:%d" % [normalize_segment_type(track_type), slice_index]
 	return _slice_cache.get(key) as AtlasTexture
 
 
 func get_slice_count() -> int:
-	_ensure_built()
+	_load_and_slice_track_textures()
 	return _slice_cache.size()
 
 
@@ -428,17 +350,8 @@ func reset_state() -> void:
 	_ensure_built()
 	_active_segment_type = SEGMENT_STRAIGHT
 	_active_transitions.clear()
-	_seam_highlights.clear()
 	_song_time_sec = 0.0
 	_scroll_phase = 0.0
-	_hide_all_slice_sprites()
-	if _cliff_sprite != null:
-		_cliff_sprite.visible = false
-	if _repair_sprite != null:
-		_repair_sprite.visible = false
-	_seam_overlay.highlights = []
-	_seam_overlay.song_time = _song_time_sec
-	_seam_overlay.queue_redraw()
 	if _turn_indicator_layer != null:
 		_turn_indicator_layer.configure_state(false, "left", 0, 0.0, 0.0, false, 0.0, 0.0, train_nose_contact_anchor)
 
@@ -454,16 +367,12 @@ func sync_timeline(
 	_ensure_built()
 	_song_time_sec = maxf(song_time_sec, 0.0)
 	_scroll_phase = scroll_phase
-	_hide_all_slice_sprites()
-	_seam_highlights.clear()
-	_cliff_sprite.visible = false
-	_repair_sprite.visible = false
 
 	var normalized_lever: String = lever_state if lever_state == "left" or lever_state == "right" else "center"
 	var chart_segments: Array = _extract_chart_segments(chart)
 	_active_transitions = resolve_auto_brush_transitions(chart_segments)
 
-	# 1. Inspect upcoming chart node for pre-lay branch slices & turn guidance.
+	# 1. Inspect upcoming chart node for turn guidance.
 	var next_node_info: Dictionary = _find_upcoming_turn_node(_song_time_sec, chart, resolved_ids)
 	var has_upcoming_node: bool = bool(next_node_info.get("found", false))
 	var upcoming_dir: String = String(next_node_info.get("direction", "left"))
@@ -495,16 +404,7 @@ func sync_timeline(
 	else:
 		_active_segment_type = SEGMENT_STRAIGHT
 
-	# 4. Render procedural perspective slices & rule-tile overlays ONLY when needed
-	#    (keeps normal straight cruising visually clean without obstructing base art).
-	if _active_segment_type == SEGMENT_CLIFF or (seg_is_approaching and seg_type == SEGMENT_CLIFF):
-		var cliff_z: float = 0.92 if hazard_state == "cliff_fall" else clampf(seg_z, 0.08, 0.96)
-		_render_cliff_overlay(cliff_z, normalized_lever, hazard_state == "cliff_fall")
-	elif _active_segment_type == SEGMENT_REPAIR or (seg_is_approaching and seg_type == SEGMENT_REPAIR):
-		var repair_z: float = 0.85 if hazard_state == "recover" else clampf(seg_z, 0.08, 0.95)
-		_render_repair_overlay(repair_z, normalized_lever, hazard_state == "recover")
-
-	# Turn nodes take precedence over the explicit segment preview.
+	# T4: 轨道本体已切换至 3D 舞台单节直轨拼接渲染，不再叠加旧 2D 草稿轨道切片。
 	var turn_type: String = SEGMENT_STRAIGHT
 	var turn_z: float = 0.0
 	if has_upcoming_node:
@@ -520,34 +420,9 @@ func sync_timeline(
 
 	var has_turn: bool = turn_type != SEGMENT_STRAIGHT
 	var turn_direction: String = "left" if turn_type == SEGMENT_LEFT_TURN else "right"
-	if has_turn:
-		if normalized_lever != turn_direction:
-			_render_prelay_branch_slices(turn_type, turn_z, turn_direction)
-		else:
-			_render_locked_turn_seam(turn_z, turn_direction)
 
-	# Render any auto-brush transition seams approaching within 1.8s.
-	for transition: Dictionary in _active_transitions:
-		var t_sec: float = float(transition.get("transition_time_sec", -999.0))
-		var dt_tr: float = t_sec - _song_time_sec
-		if dt_tr >= -0.15 and dt_tr <= 1.8:
-			var tz: float = clampf(1.0 - dt_tr / 1.8, 0.05, 0.98)
-			var dir_hint: String = "left" if String(transition.get("to_type", "")) == SEGMENT_LEFT_TURN else "right"
-			var pt: Vector2 = sample_rail_center(tz, dir_hint, train_nose_contact_anchor)
-			_seam_highlights.append({
-				"x": pt.x,
-				"y": pt.y,
-				"half_width": lerpf(120.0, 42.0, tz),
-				"color": transition.get("accent_color", LEFT_ACCENT),
-				"fx_mode": String(transition.get("fx_mode", "seam_smooth")),
-				"alpha": smoothstep(0.0, 0.15, tz) * smoothstep(0.0, 0.12, 1.0 - tz),
-			})
 
-	_seam_overlay.highlights = _seam_highlights
-	_seam_overlay.song_time = _song_time_sec
-	_seam_overlay.queue_redraw()
-
-	# 5. Update TurnIndicatorLayer (guidance light strip + floating turn sign).
+	# 仅保留转向浮动提示牌（去掉旧 2D 草稿贴片和地毯式斜带）
 	_turn_indicator_layer.configure_state(
 		has_turn or normalized_lever != "center",
 		turn_direction if has_turn else normalized_lever,
@@ -559,102 +434,6 @@ func sync_timeline(
 		_song_time_sec,
 		train_nose_contact_anchor
 	)
-
-
-func _render_prelay_branch_slices(track_type: String, approach_z: float, direction: String) -> void:
-	var slices: Variant = _slices_by_type.get(track_type)
-	if not (slices is Array):
-		return
-	var slice_list: Array = slices
-	var band_count: int = slice_list.size()
-	if band_count == 0:
-		return
-
-	# approach_z goes 0.0 (foreground/bottom slice band_count-1) -> 1.0 (nose/top slice 0).
-	var center_band_f: float = lerpf(float(band_count - 1), 0.0, clampf(approach_z, 0.0, 1.0))
-	var accent: Color = LEFT_ACCENT if direction == "left" else RIGHT_ACCENT
-	var tint: Color = Color.WHITE.lerp(accent, 0.25)
-
-	for i: int in range(mini(band_count, _slice_sprites.size())):
-		var dist: float = absf(float(i) - center_band_f)
-		if dist > 2.6:
-			continue
-		var weight: float = clampf(1.0 - dist / 2.6, 0.0, 1.0)
-		var alpha: float = weight * lerpf(0.32, 0.62, clampf(approach_z, 0.0, 1.0))
-		var sp: Sprite2D = _slice_sprites[i]
-		sp.texture = slice_list[i] as Texture2D
-		sp.position = Vector2(0.0, SLICE_Y_BOUNDS[i])
-		sp.modulate = Color(tint.r, tint.g, tint.b, alpha)
-		sp.visible = alpha > 0.03
-
-	var seam_pt: Vector2 = sample_rail_center(clampf(approach_z, 0.05, 0.96), direction, train_nose_contact_anchor)
-	_seam_highlights.append({
-		"x": seam_pt.x,
-		"y": seam_pt.y,
-		"half_width": lerpf(118.0, 40.0, clampf(approach_z, 0.0, 1.0)),
-		"color": accent,
-		"fx_mode": "turn_feather",
-		"alpha": 0.72,
-	})
-
-
-func _render_locked_turn_seam(approach_z: float, direction: String) -> void:
-	var accent: Color = LEFT_ACCENT if direction == "left" else RIGHT_ACCENT
-	var seam_pt: Vector2 = sample_rail_center(clampf(approach_z, 0.05, 0.96), direction, train_nose_contact_anchor)
-	_seam_highlights.append({
-		"x": seam_pt.x,
-		"y": seam_pt.y,
-		"half_width": lerpf(104.0, 34.0, clampf(approach_z, 0.0, 1.0)),
-		"color": accent,
-		"fx_mode": "seam_smooth",
-		"alpha": 0.55,
-	})
-
-
-func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool) -> void:
-	var dir_hint: String = "left" if lever_state == "left" else "right"
-	var proj_pt: Vector2 = sample_rail_center(cliff_z, dir_hint, train_nose_contact_anchor)
-	var depth_scale: float = lerpf(1.25, 0.48, cliff_z)
-	if _cliff_sprite.texture != null:
-		_cliff_sprite.position = proj_pt
-		_cliff_sprite.scale = Vector2.ONE * (depth_scale * 0.85)
-		_cliff_sprite.modulate = Color(1.0, 0.88, 0.85, 0.95 if is_falling else 0.82)
-		_cliff_sprite.visible = true
-
-	_seam_highlights.append({
-		"x": proj_pt.x,
-		"y": proj_pt.y,
-		"half_width": lerpf(135.0, 52.0, cliff_z),
-		"color": CLIFF_ACCENT,
-		"fx_mode": "cliff_warning_cut",
-		"alpha": 0.95,
-	})
-
-
-func _render_repair_overlay(repair_z: float, lever_state: String, is_recovering: bool) -> void:
-	var dir_hint: String = "left" if lever_state == "left" else "right"
-	var proj_pt: Vector2 = sample_rail_center(repair_z, dir_hint, train_nose_contact_anchor)
-	var depth_scale: float = lerpf(1.20, 0.46, repair_z)
-	if _repair_sprite.texture != null:
-		var shimmer: float = 0.72 + 0.28 * sin(_song_time_sec * 12.0)
-		_repair_sprite.position = proj_pt
-		_repair_sprite.scale = Vector2.ONE * (depth_scale * 0.92)
-		_repair_sprite.modulate = Color(0.85, 1.0, 0.96, (0.92 if is_recovering else 0.78) * shimmer)
-		_repair_sprite.visible = true
-
-	_seam_highlights.append({
-		"x": proj_pt.x,
-		"y": proj_pt.y,
-		"half_width": lerpf(130.0, 48.0, repair_z),
-		"color": REPAIR_ACCENT,
-		"fx_mode": "repair_bridge_glow",
-		"alpha": 0.90,
-	})
-
-
-func _hide_all_slice_sprites() -> void:
-	for sp: Sprite2D in _slice_sprites:
-		sp.visible = false
 
 
 func _find_upcoming_turn_node(song_time_sec: float, chart: _CHART_DATA, resolved_ids: Dictionary) -> Dictionary:

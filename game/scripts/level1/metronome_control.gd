@@ -8,10 +8,9 @@ const ChartDataScript = preload("res://scripts/data/chart_data.gd")
 const FeelTuningConfigScript = preload("res://scripts/core/feel_tuning_config.gd")
 
 const METRONOME_SIZE: Vector2 = Vector2(248.0, 146.0)
+# T7: 仅使用节拍器专用素材，不再借用地图蓝框或底部槽位指针素材
 const BODY_ASSET_PATH: String = "res://assets/sprites/ui/hud/ui_metronome_body.png"
 const NEEDLE_ASSET_PATH: String = "res://assets/sprites/ui/hud/ui_metronome_needle.png"
-const FALLBACK_FRAME_PATH: String = "res://assets/sprites/ui/hud/ui_map_tracker_frame.png"
-const FALLBACK_POINTER_PATH: String = "res://assets/sprites/ui/slots/ui_slot_pointer_triangle.png"
 
 const DEFAULT_BEAT_SEC: float = 0.5
 const FADE_OUT_SEC: float = 0.35
@@ -42,17 +41,25 @@ class MetronomeWindow extends RefCounted:
 	var start_sec: float = 0.0
 	var end_sec: float = 0.0
 	var beat_sec: float = DEFAULT_BEAT_SEC
+	var explicit_track: bool = false
+	var active_split_sec: float = -1.0 # 若关联悬崖，表示悬崖起始秒（此之前为提前准备段 LEAD_IN）
 
-	func _init(p_start: float, p_end: float, p_beat: float) -> void:
+	func _init(
+		p_start: float,
+		p_end: float,
+		p_beat: float,
+		p_explicit: bool = false,
+		p_split: float = -1.0
+	) -> void:
 		start_sec = p_start
 		end_sec = p_end
 		beat_sec = p_beat
+		explicit_track = p_explicit
+		active_split_sec = p_split
 
 
 var _body_tex: Texture2D
 var _needle_tex: Texture2D
-var _frame_tex: Texture2D
-var _pointer_tex: Texture2D
 var _assets_loaded: bool = false
 
 var _phase: Phase = Phase.HIDDEN
@@ -90,10 +97,13 @@ func _ensure_assets_loaded() -> void:
 	if _assets_loaded:
 		return
 	_assets_loaded = true
-	_body_tex = AssetProviderLib.load_texture(BODY_ASSET_PATH)
-	_needle_tex = AssetProviderLib.load_texture(NEEDLE_ASSET_PATH)
-	_frame_tex = AssetProviderLib.load_texture(FALLBACK_FRAME_PATH)
-	_pointer_tex = AssetProviderLib.load_texture(FALLBACK_POINTER_PATH)
+	_body_tex = _load_tex(BODY_ASSET_PATH)
+	_needle_tex = _load_tex(NEEDLE_ASSET_PATH)
+
+
+func has_dedicated_metronome_textures() -> bool:
+	_ensure_assets_loaded()
+	return _body_tex != null and _needle_tex != null
 
 
 func sync_timeline(
@@ -123,33 +133,49 @@ func sync_timeline(
 	var best_beat_sec: float = default_beat_sec
 	var best_start: float = -INF
 	var best_lead_start: float = 0.0
+	var best_window: MetronomeWindow
 
 	for win: MetronomeWindow in windows:
-		var lead_sec: float = lead_beats * win.beat_sec
-		var lead_start: float = win.start_sec - lead_sec
-		var fade_end: float = win.end_sec + FADE_OUT_SEC
-
 		var candidate_phase: Phase = Phase.HIDDEN
 		var candidate_alpha: float = 0.0
-		if song_time_sec >= win.start_sec and song_time_sec <= win.end_sec:
-			candidate_phase = Phase.ACTIVE
-			candidate_alpha = 1.0
-		elif song_time_sec >= lead_start and song_time_sec < win.start_sec:
-			candidate_phase = Phase.LEAD_IN
-			var fade_in_span: float = minf(0.35, lead_sec)
-			var elapsed_in_lead: float = song_time_sec - lead_start
-			var ramp: float = clampf(elapsed_in_lead / maxf(0.001, fade_in_span), 0.0, 1.0)
-			candidate_alpha = lerpf(0.12, 1.0, ramp)
-		elif song_time_sec > win.end_sec and song_time_sec < fade_end:
-			candidate_phase = Phase.FADE_OUT
-			candidate_alpha = clampf((fade_end - song_time_sec) / FADE_OUT_SEC, 0.0, 1.0)
+		var candidate_lead_start: float = win.start_sec
+
+		if win.explicit_track:
+			# T7: 独立节拍器区间轨——仅在 [start_sec, end_sec] 内显示，区间外彻底隐藏！
+			if song_time_sec >= win.start_sec and song_time_sec <= win.end_sec:
+				if win.start_sec < win.active_split_sec and song_time_sec < win.active_split_sec and win.active_split_sec < win.end_sec:
+					candidate_phase = Phase.LEAD_IN
+					var fade_in_span: float = minf(0.25, win.active_split_sec - win.start_sec)
+					var ramp: float = clampf((song_time_sec - win.start_sec) / maxf(0.001, fade_in_span), 0.0, 1.0)
+					candidate_alpha = lerpf(0.25, 1.0, ramp)
+				else:
+					candidate_phase = Phase.ACTIVE
+					candidate_alpha = 1.0
+				candidate_lead_start = win.start_sec
+		else:
+			var lead_sec: float = lead_beats * win.beat_sec
+			var lead_start: float = win.start_sec - lead_sec
+			var fade_end: float = win.end_sec + FADE_OUT_SEC
+			candidate_lead_start = lead_start
+
+			if song_time_sec >= win.start_sec and song_time_sec <= win.end_sec:
+				candidate_phase = Phase.ACTIVE
+				candidate_alpha = 1.0
+			elif song_time_sec >= lead_start and song_time_sec < win.start_sec:
+				candidate_phase = Phase.LEAD_IN
+				var fade_in_span: float = minf(0.35, lead_sec)
+				var elapsed_in_lead: float = song_time_sec - lead_start
+				var ramp: float = clampf(elapsed_in_lead / maxf(0.001, fade_in_span), 0.0, 1.0)
+				candidate_alpha = lerpf(0.12, 1.0, ramp)
+			elif song_time_sec > win.end_sec and song_time_sec < fade_end:
+				candidate_phase = Phase.FADE_OUT
+				candidate_alpha = clampf((fade_end - song_time_sec) / FADE_OUT_SEC, 0.0, 1.0)
 
 		if candidate_phase == Phase.HIDDEN:
 			continue
 
 		var priority: int = _phase_priority(candidate_phase)
 		var best_priority: int = _phase_priority(best_phase)
-		# Inside an overlap, the newly entered active window supplies the tempo.
 		var wins_tie: bool = candidate_alpha > best_alpha or (
 			candidate_phase == Phase.ACTIVE and win.start_sec > best_start
 		)
@@ -158,7 +184,8 @@ func sync_timeline(
 			best_alpha = candidate_alpha
 			best_beat_sec = win.beat_sec
 			best_start = win.start_sec
-			best_lead_start = lead_start
+			best_lead_start = candidate_lead_start
+			best_window = win
 
 	var previous_beat_sec: float = _active_beat_sec
 	_active_beat_sec = maxf(0.1, best_beat_sec)
@@ -169,7 +196,7 @@ func sync_timeline(
 		Phase.LEAD_IN:
 			_phase_label = LABEL_LEAD_IN
 		Phase.ACTIVE:
-			_phase_label = LABEL_ACTIVE
+			_phase_label = "节拍同步" if best_window.explicit_track and best_window.active_split_sec < 0.0 else LABEL_ACTIVE
 		Phase.FADE_OUT:
 			_phase_label = LABEL_FADE_OUT
 		_:
@@ -267,19 +294,14 @@ func _draw() -> void:
 	var primary_glow: Color = COLOR_ORANGE if is_lead_in else COLOR_CYAN
 	var accent_glow: Color = COLOR_GOLD if _is_accent_beat else primary_glow
 
-	# 1. Outer industrial frame / optional dedicated body sprite.
+	# 1. 节拍器专用本体外框贴图
 	if _body_tex != null:
 		draw_texture_rect(_body_tex, bounds, false)
 	else:
 		draw_rect(bounds.grow(-2.0), Color(COLOR_BG_OUTER, 0.92))
-		if _frame_tex != null:
-			draw_texture_rect(_frame_tex, bounds, false, Color(0.75, 0.92, 1.0, 0.36))
 		var inner: Rect2 = bounds.grow(-6.0)
 		draw_rect(inner, Color(COLOR_BG_INNER, 0.86))
 		draw_rect(bounds.grow(-2.0), COLOR_STEEL_BORDER, false, 2.0, true)
-		var border_glow: Color = Color(primary_glow, 0.40 + _beat_pulse * 0.45)
-		draw_rect(inner, border_glow, false, 1.5, true)
-		_draw_corner_brackets(bounds.grow(-2.0), primary_glow)
 
 	# 2. Header status bar (LED + phase label + BPM).
 	var header_h: float = 28.0
@@ -323,16 +345,13 @@ func _draw() -> void:
 			COLOR_TEXT_SUB
 		)
 
-	# 3. Pendulum dial & beat pulse halo.
+	# 3. Pendulum dial & needle.
 	var pivot: Vector2 = Vector2(size.x * 0.5, size.y - 44.0)
-	var dial_radius: float = minf(size.x * 0.29, pivot.y - header_rect.end.y - 18.0)
+	var dial_radius: float = minf(size.x * 0.29, pivot.y - header_rect.end.y - 16.0)
 	var start_ang: float = -PI * 0.5 - MAX_SWING_RAD
 	var end_ang: float = -PI * 0.5 + MAX_SWING_RAD
 
 	draw_arc(pivot, dial_radius, start_ang, end_ang, 28, Color(COLOR_STEEL_BORDER, 0.72), 2.0, true)
-	draw_arc(pivot, dial_radius - 7.0, start_ang, end_ang, 24, Color(primary_glow, 0.25), 1.5, true)
-
-	# Dial graduation ticks.
 	for tick_idx: int in range(-3, 4):
 		var frac: float = float(tick_idx) / 3.0
 		var ang: float = -PI * 0.5 + frac * MAX_SWING_RAD
@@ -341,38 +360,12 @@ func _draw() -> void:
 		var tick_color: Color = accent_glow if tick_idx == 0 else Color(COLOR_TEXT_SUB, 0.70)
 		draw_line(pivot + dir * inner_r, pivot + dir * (dial_radius + 2.0), tick_color, 2.0 if tick_idx == 0 else 1.2, true)
 
-	# Expanding pulse ring on every beat.
-	if _beat_pulse > 0.01:
-		var pulse_radius: float = lerpf(10.0, dial_radius * 0.92, 1.0 - _beat_pulse)
-		draw_arc(
-			pivot,
-			pulse_radius,
-			-PI,
-			0.0,
-			28,
-			Color(accent_glow, _beat_pulse * 0.65),
-			2.5 * _beat_pulse + 0.8,
-			true
-		)
-
-	# Center mark above the graduation ticks.
-	var top_mark: Vector2 = pivot + Vector2(0.0, -(dial_radius + 10.0))
-	if _pointer_tex != null:
-		draw_texture_rect(_pointer_tex, Rect2(top_mark - Vector2(6.0, 4.0), Vector2(12.0, 9.0)), false, accent_glow)
-	else:
-		draw_colored_polygon(PackedVector2Array([
-			top_mark + Vector2(-5.0, -3.0),
-			top_mark + Vector2(5.0, -3.0),
-			top_mark + Vector2(0.0, 4.0),
-		]), accent_glow)
-
-	# Rotating pendulum needle.
 	var needle_dir: Vector2 = Vector2(sin(_swing_angle_rad), -cos(_swing_angle_rad))
 	var needle_tip: Vector2 = pivot + needle_dir * (dial_radius - 2.0)
 	if _needle_tex != null:
 		var tex_size: Vector2 = _needle_tex.get_size()
-		var target_h: float = dial_radius + 3.0
-		var draw_size: Vector2 = Vector2(minf(14.0, target_h * tex_size.aspect()), target_h)
+		var target_h: float = dial_radius + 4.0
+		var draw_size: Vector2 = Vector2(minf(18.0, target_h * tex_size.aspect()), target_h)
 		draw_set_transform(pivot, _swing_angle_rad, Vector2.ONE)
 		draw_texture_rect(
 			_needle_tex,
@@ -381,17 +374,13 @@ func _draw() -> void:
 		)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
-		draw_line(pivot, needle_tip, Color(accent_glow, 0.32), 7.0, true)
 		draw_line(pivot, needle_tip, Color("#d8f6ff"), 2.8, true)
-		var weight_pos: Vector2 = pivot + needle_dir * (dial_radius * 0.66)
-		draw_circle(weight_pos, 5.2, COLOR_BG_OUTER, true, -1.0, true)
-		draw_circle(weight_pos, 3.8, accent_glow, true, -1.0, true)
 		draw_circle(needle_tip, 3.5 + _beat_pulse * 2.0, accent_glow, true, -1.0, true)
 
-	draw_circle(pivot, 6.5, COLOR_STEEL_BORDER, true, -1.0, true)
-	draw_circle(pivot, 3.6, COLOR_BG_OUTER, true, -1.0, true)
+	draw_circle(pivot, 6.0, COLOR_STEEL_BORDER, true, -1.0, true)
+	draw_circle(pivot, 3.2, COLOR_BG_OUTER, true, -1.0, true)
 
-	# 4. Four-beat LED bar at bottom (beat 1 accent in cyan/gold).
+	# 4. Four-beat LED bar at bottom.
 	var dot_y: float = size.y - 17.0
 	var dot_spacing: float = 34.0
 	var start_x: float = size.x * 0.5 - dot_spacing * 1.5
@@ -399,33 +388,16 @@ func _draw() -> void:
 		var center: Vector2 = Vector2(start_x + float(i) * dot_spacing, dot_y)
 		var is_current: bool = i == _current_beat_in_bar
 		var is_first: bool = i == 0
-		var radius: float = 6.4 if is_first else 5.2
+		var radius: float = 6.2 if is_first else 5.0
 		if is_current:
 			var glow_col: Color = COLOR_GOLD if is_first else primary_glow
-			draw_circle(center, radius + 3.2 + _beat_pulse * 2.5, Color(glow_col, 0.26 + _beat_pulse * 0.35), true, -1.0, true)
+			draw_circle(center, radius + 2.8 + _beat_pulse * 2.0, Color(glow_col, 0.28 + _beat_pulse * 0.30), true, -1.0, true)
 			draw_circle(center, radius, glow_col, true, -1.0, true)
 			draw_circle(center, radius * 0.45, Color("#ffffff"), true, -1.0, true)
 		else:
 			draw_circle(center, radius, COLOR_LED_OFF, true, -1.0, true)
 			var ring_col: Color = Color(COLOR_GOLD, 0.55) if is_first else Color(COLOR_STEEL_BORDER, 0.70)
 			draw_circle(center, radius, ring_col, false, 1.3, true)
-
-
-func _draw_corner_brackets(rect: Rect2, accent: Color) -> void:
-	var arm: float = 11.0
-	var col: Color = Color(accent, 0.85)
-	var tl: Vector2 = rect.position
-	var tr: Vector2 = Vector2(rect.end.x, rect.position.y)
-	var bl: Vector2 = Vector2(rect.position.x, rect.end.y)
-	var br: Vector2 = rect.end
-	draw_line(tl, tl + Vector2(arm, 0.0), col, 2.0, true)
-	draw_line(tl, tl + Vector2(0.0, arm), col, 2.0, true)
-	draw_line(tr, tr + Vector2(-arm, 0.0), col, 2.0, true)
-	draw_line(tr, tr + Vector2(0.0, arm), col, 2.0, true)
-	draw_line(bl, bl + Vector2(arm, 0.0), col, 2.0, true)
-	draw_line(bl, bl + Vector2(0.0, -arm), col, 2.0, true)
-	draw_line(br, br + Vector2(-arm, 0.0), col, 2.0, true)
-	draw_line(br, br + Vector2(0.0, -arm), col, 2.0, true)
 
 
 func _resolve_default_beat_sec(chart: ChartDataScript) -> float:
@@ -436,22 +408,27 @@ func _resolve_default_beat_sec(chart: ChartDataScript) -> float:
 	var bpm_val: Variant = _get_field(chart, "bpm", null)
 	if (bpm_val is float or bpm_val is int) and is_finite(float(bpm_val)) and float(bpm_val) > 10.0:
 		return clampf(60.0 / float(bpm_val), 0.15, 2.0)
-	if chart.timing != null:
-		var timing_beat: Variant = _get_field(chart.timing, "beat_sec", null)
-		if (timing_beat is float or timing_beat is int) and is_finite(float(timing_beat)) and float(timing_beat) > 0.05:
-			return clampf(float(timing_beat), 0.15, 2.0)
-		var timing_bpm: Variant = _get_field(chart.timing, "bpm", null)
-		if (timing_bpm is float or timing_bpm is int) and is_finite(float(timing_bpm)) and float(timing_bpm) > 10.0:
-			return clampf(60.0 / float(timing_bpm), 0.15, 2.0)
-		if is_finite(chart.timing.slot_step_sec) and chart.timing.slot_step_sec > 0.05:
-			return clampf(chart.timing.slot_step_sec, 0.15, 2.0)
+	if chart.timing != null and is_finite(chart.timing.slot_step_sec) and chart.timing.slot_step_sec > 0.05:
+		return clampf(chart.timing.slot_step_sec, 0.15, 2.0)
 	return DEFAULT_BEAT_SEC
 
 
 func _resolve_windows(chart: ChartDataScript, default_beat_sec: float) -> Array[MetronomeWindow]:
 	var windows: Array[MetronomeWindow] = []
 
-	# Source 1: explicit chart.segments if present and non-empty.
+	if chart.uses_metronome_track():
+		for mseg: ChartDataScript.MetronomeSegmentData in chart.metronome_segments:
+			if mseg == null or not is_finite(mseg.start_sec) or not is_finite(mseg.end_sec) \
+					or mseg.start_sec < 0.0 or mseg.end_sec <= mseg.start_sec:
+				continue
+			var beat_sec: float = default_beat_sec
+			if is_finite(mseg.bpm) and mseg.bpm > 0.0:
+				beat_sec = clampf(60.0 / mseg.bpm, 0.15, 2.0)
+			var split_sec: float = _get_linked_hazard_start(chart, mseg)
+			windows.append(MetronomeWindow.new(mseg.start_sec, mseg.end_sec, beat_sec, true, split_sec))
+		return windows
+
+	# Source 1 (兼容旧谱面与单元测试): explicit chart.segments if present and non-empty.
 	if "segments" in chart:
 		var raw_segments: Variant = chart.get("segments")
 		if raw_segments is Array and not (raw_segments as Array).is_empty():
@@ -471,10 +448,10 @@ func _resolve_windows(chart: ChartDataScript, default_beat_sec: float) -> Array[
 					seg_beat = clampf(raw_seg_beat, 0.15, 2.0)
 				elif raw_seg_bpm > 10.0:
 					seg_beat = clampf(60.0 / raw_seg_bpm, 0.15, 2.0)
-				windows.append(MetronomeWindow.new(start_sec, end_sec, seg_beat))
+				windows.append(MetronomeWindow.new(start_sec, end_sec, seg_beat, false, -1.0))
 			return _merge_windows(windows)
 
-	# Source 2a: derive windows from chart.nodes with cliff_repair / cliff_hazard effect_type.
+	# Source 2a/2b: legacy node fallbacks.
 	if chart.nodes.is_empty():
 		return windows
 
@@ -510,7 +487,6 @@ func _resolve_windows(chart: ChartDataScript, default_beat_sec: float) -> Array[
 		))
 		return _merge_windows(windows)
 
-	# Source 2b: final fallback — dense clusters where adjacent node interval <= 1.0s.
 	sorted_times.sort()
 	var idx: int = 0
 	while idx < sorted_times.size() - 1:
@@ -530,6 +506,22 @@ func _resolve_windows(chart: ChartDataScript, default_beat_sec: float) -> Array[
 		idx += 1
 
 	return _merge_windows(windows)
+
+
+func _get_linked_hazard_start(chart: ChartDataScript, window: ChartDataScript.MetronomeSegmentData) -> float:
+	if window.linked_segment_id.is_empty():
+		return -1.0
+	for i: int in range(chart.segments.size()):
+		var linked: ChartDataScript.TrackSegmentData = chart.segments[i]
+		if linked == null or linked.id != window.linked_segment_id or linked.track_type not in ["cliff", "repair"]:
+			continue
+		# 兼容链接到紧接悬崖的补道末端的谱面。
+		if linked.track_type == "repair" and i > 0:
+			var previous: ChartDataScript.TrackSegmentData = chart.segments[i - 1]
+			if previous != null and previous.track_type == "cliff" and is_equal_approx(previous.end_sec, linked.start_sec):
+				return previous.start_sec
+		return linked.start_sec
+	return -1.0
 
 
 func _merge_windows(raw: Array[MetronomeWindow]) -> Array[MetronomeWindow]:
@@ -577,3 +569,12 @@ static func _read_time_field(target: Variant, candidate_keys: Array[String], fal
 			if is_finite(val):
 				return val
 	return fallback
+
+
+static func _load_tex(res_path: String) -> Texture2D:
+	var global_path: String = ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(global_path):
+		var img: Image = Image.load_from_file(global_path)
+		if img != null and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+	return AssetProviderLib.load_texture(res_path)

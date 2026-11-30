@@ -2,6 +2,8 @@ class_name RhythmChartControl
 extends Control
 
 const Chart = preload("res://scripts/data/chart_data.gd")
+const Rules = preload("res://scripts/core/judgment_rules.gd")
+const AssetProviderLib = preload("res://scripts/core/asset_provider.gd")
 
 const CHART_SIZE: Vector2 = Vector2(220.0, 560.0)
 const ASSET_DIR: String = "res://assets/sprites/ui/chart/"
@@ -9,6 +11,11 @@ const LEFT_COLOR: Color = Color("#75e5ff")
 const RIGHT_COLOR: Color = Color("#ffd078")
 const SPAWN_Y_RATIO: float = 0.08
 const JUDGE_Y_RATIO: float = 0.835
+# 底图四个手绘格子的边界与图标条的切分位置。
+const KEY_WELL_EDGES: PackedFloat32Array = [19.0 / 163.0, 48.0 / 163.0, 86.0 / 163.0, 119.0 / 163.0, 145.0 / 163.0]
+const KEY_ICON_EDGES: PackedFloat32Array = [0.0, 30.0 / 124.0, 65.0 / 124.0, 100.0 / 124.0, 1.0]
+const KEY_TOP_RATIO: float = 375.0 / 442.0
+const KEY_BOTTOM_RATIO: float = 420.0 / 442.0
 
 
 class VisibleNote:
@@ -39,12 +46,16 @@ func _ready() -> void:
 	_frame_tex = _load_tex(ASSET_DIR + "ui_chart_frame.png", true)
 	_left_tex = _load_tex(ASSET_DIR + "ui_chart_arrow_left.png")
 	_right_tex = _load_tex(ASSET_DIR + "ui_chart_arrow_right.png")
-	if _frame_tex == null:
-		_bottom_tex = _load_tex(ASSET_DIR + "ui_chart_bottom_icons.png")
+	# T7: 始终加载并渲染右侧谱面底部 4 格键位素材（归还给右侧谱面键位区）
+	_bottom_tex = _load_tex(ASSET_DIR + "ui_chart_bottom_icons.png", true)
 	queue_redraw()
 
 
-func sync_notes(song_time_sec: float, chart: ChartData, resolved_ids: Dictionary) -> void:
+func has_bottom_key_icons_texture() -> bool:
+	return _bottom_tex != null
+
+
+func sync_notes(song_time_sec: float, chart: Chart, resolved_ids: Dictionary) -> void:
 	_visible_notes.clear()
 	if chart != null:
 		for node: Chart.ChartNodeData in chart.nodes:
@@ -53,9 +64,9 @@ func sync_notes(song_time_sec: float, chart: ChartData, resolved_ids: Dictionary
 			var lead_time: float = chart.get_node_lead_time(node)
 			if lead_time <= 0.001:
 				lead_time = 2.0
-			if song_time_sec < node.time_sec - lead_time or song_time_sec > node.time_sec + 0.25:
+			if song_time_sec < node.time_sec - lead_time or Rules.is_node_missed(node, song_time_sec, chart.timing.judge_window_sec):
 				continue
-			var progress: float = clampf(1.0 - (node.time_sec - song_time_sec) / lead_time, 0.0, 1.15)
+			var progress: float = clampf(1.0 - (node.time_sec - song_time_sec) / lead_time, 0.0, 1.0)
 			_visible_notes.append(VisibleNote.new(node.direction, node.target_slot, progress))
 	queue_redraw()
 
@@ -102,17 +113,7 @@ func _draw() -> void:
 		draw_circle(marker, 10.0, Color("#213b52"), true, -1.0, true)
 		_draw_label(font, "抵", marker, 15, Color.WHITE)
 
-	if _frame_tex == null:
-		var bottom_rect := Rect2(size.x * 0.10, size.y * 0.86, size.x * 0.80, size.y * 0.10)
-		if _bottom_tex != null:
-			draw_texture_rect(_bottom_tex, bottom_rect, false)
-		else:
-			var cell_size := Vector2(bottom_rect.size.x / 4.0, bottom_rect.size.y)
-			for index: int in range(4):
-				var cell := Rect2(bottom_rect.position + Vector2(cell_size.x * index, 0.0), cell_size)
-				draw_rect(cell.grow(-2.0), Color("#213b52"))
-				if font != null:
-					_draw_label(font, str(index + 1), cell.get_center(), 18, Color.WHITE)
+	_draw_bottom_keys(font)
 
 	for note: VisibleNote in _visible_notes:
 		var points_left: bool = note.direction == "left"
@@ -124,6 +125,25 @@ func _draw() -> void:
 		draw_circle(badge, 10.5, LEFT_COLOR if points_left else RIGHT_COLOR, true, -1.0, true)
 		if font != null:
 			_draw_label(font, str(note.target_slot), badge, 16, Color("#091620"))
+
+
+func _draw_bottom_keys(font: Font) -> void:
+	for index: int in range(4):
+		var left: float = KEY_WELL_EDGES[index] * size.x
+		var width: float = KEY_WELL_EDGES[index + 1] * size.x - left
+		var well := Rect2(left, size.y * KEY_TOP_RATIO, width, size.y * (KEY_BOTTOM_RATIO - KEY_TOP_RATIO))
+		if _frame_tex == null:
+			draw_rect(well.grow(-2.0), Color("#213b52"))
+		if _bottom_tex != null:
+			var sheet: Vector2 = _bottom_tex.get_size()
+			var source_x: float = roundf(KEY_ICON_EDGES[index] * sheet.x)
+			var source_width: float = roundf(KEY_ICON_EDGES[index + 1] * sheet.x) - source_x
+			var source := Rect2(source_x, 0.0, source_width, sheet.y)
+			var available: Vector2 = well.size * 0.86
+			var fitted: Vector2 = source.size * minf(available.x / source_width, available.y / sheet.y)
+			draw_texture_rect_region(_bottom_tex, Rect2(well.get_center() - fitted * 0.5, fitted), source)
+		elif _frame_tex == null and font != null:
+			_draw_label(font, str(index + 1), well.get_center(), 18, Color.WHITE)
 
 
 func _draw_arrow(center: Vector2, points_left: bool, side: float) -> void:
@@ -152,10 +172,9 @@ func _draw_label(font: Font, label: String, center: Vector2, font_size: int, tin
 
 
 static func _load_tex(res_path: String, prefer_source: bool = false) -> Texture2D:
-	# The hand-painted frame can be newer than the local Godot import cache.
 	var global_path := ProjectSettings.globalize_path(res_path)
 	if prefer_source and FileAccess.file_exists(global_path):
 		var img := Image.load_from_file(global_path)
 		if img != null and not img.is_empty():
 			return ImageTexture.create_from_image(img)
-	return AssetProvider.load_texture(res_path)
+	return AssetProviderLib.load_texture(res_path)
