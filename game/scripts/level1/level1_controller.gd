@@ -1098,7 +1098,7 @@ func _on_lever_triggered(direction: String) -> void:
 	# Resolve earlier contacts using the lane before this input.
 	_resolve_track_props(song_time, false)
 
-	# T3: 扳杆转向立即触发 3D 列车三段式演出（车转向 -> 摄像机跟进 -> 车回中）并更新三轨道位置
+	# T3: 扳杆转向立即触发 2D 列车三段式演出（车转向 → 视角跟进 → 车回中）并更新三轨道位置
 	var delta_lane: int = -1 if direction == "left" else 1
 	current_lane = clampi(current_lane + delta_lane, -1, 1)
 	world_view.trigger_train_turn(direction, current_lane)

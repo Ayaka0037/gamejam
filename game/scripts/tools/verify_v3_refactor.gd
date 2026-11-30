@@ -6,7 +6,8 @@ const ChartLoader = preload("res://scripts/data/chart_loader.gd")
 const FeelTuning = preload("res://scripts/core/feel_tuning_config.gd")
 const PerspectiveMath = preload("res://scripts/core/perspective_math.gd")
 const Rules = preload("res://scripts/core/judgment_rules.gd")
-const Stage3D = preload("res://scripts/level1/stage_3d_world.gd")
+const WorldStage = preload("res://scripts/level1/world_stage_view.gd")
+const ProceduralTrack = preload("res://scripts/level1/procedural_track_layer.gd")
 const Metronome = preload("res://scripts/level1/metronome_control.gd")
 const TrackSlots = preload("res://scripts/level1/track_slots_control.gd")
 const ChartEditor = preload("res://scripts/level1/chart_editor_overlay.gd")
@@ -96,46 +97,17 @@ func _run_checks() -> void:
 	root.add_child(level)
 
 	var world := level.world_view
-	var stage_3d: Stage3D = world.get_stage_3d()
 	var bgm: AudioStreamPlayer = level.audio_clock.get_node("BGM") as AudioStreamPlayer
 	var chart: Chart = level.get_chart()
 	_write_test_wav(TMP_BGM_WAV, 3.5)
 	_check_audio_timing()
-	_check_gate_chart_inputs(level, stage_3d)
-	_check_gate_editor(level, stage_3d, bgm)
-	_check_gate_and_cruise(level, stage_3d, bgm)
+	_check_gate_chart_inputs(level, world)
+	_check_gate_editor(level, world, bgm)
+	_check_gate_and_cruise(level, world, bgm)
 
-	# ===== T3: 3D 拆件列车 + 三段式转向回中演出 =====
-	_check(not stage_3d.uses_composite_train_texture() and stage_3d.get_train_piece_mesh_count() >= 5,
-		"T3 弃用整图 train_full_composite，采用 5+ 拆件搭建 3D 方块列车")
-	_check_train_panels(stage_3d)
-	level.submit_lever_input("left")
-	level.step_simulation(0.12)
-	_check(stage_3d.get_turn_phase_name() == "turning"
-		and stage_3d.get_train_world_x() < stage_3d.get_camera_world_x(),
-		"T3 阶段1：车向左转向偏离镜头中心")
-	level.step_simulation(0.24)
-	_check(stage_3d.get_turn_phase_name() == "camera_following",
-		"T3 阶段2：3D 摄像机横向跟进")
-	level.step_simulation(0.15)
-	_check(stage_3d.get_turn_phase_name() == "recentering"
-		and absf(stage_3d.get_train_contact_screen_position().x - 661.5) < 40.0,
-		"T3 阶段3：回中阶段仍在收镜头与偏航，车头已接近画面中央")
-	level.step_simulation(0.21)
-	_check(stage_3d.get_turn_phase_name() == "idle"
-		and is_equal_approx(stage_3d.get_train_world_x(), stage_3d.get_camera_world_x())
-		and stage_3d.get_train_lane() == -1,
-		"T3 阶段3：车回到屏幕中央原位并稳定在左轨")
-	_check_turn_interruptions(level, stage_3d)
-
-	# ===== T4: 去轨道草稿 + 3D 直道与景物统一无限循环 =====
-	_check(stage_3d.loaded_textures.has("res://assets/sprites/track/track_unit_straight.png")
-		and stage_3d.loaded_textures.has("res://assets/sprites/track/track_unit_cliff.png")
-		and stage_3d.loaded_textures.has("res://assets/sprites/bg/bg_ground_tile_3d.png")
-		and stage_3d.loaded_textures.has("res://assets/sprites/bg/bg_side_pillar_left.png")
-		and stage_3d.loaded_textures.has("res://assets/sprites/bg/bg_side_pillar_right.png"),
-		"T4 单节直轨、地面与两侧循环景物均已加载至 3D 舞台")
-	_check_world_movement(level, stage_3d)
+	_check_train_art(world)
+	_check_turn_interruptions(level, world)
+	_check_world_movement(level, world)
 
 	# ===== T10 (live gameplay collision): 轨道部件撞击/避让加减分 =====
 	level.restart_level()
@@ -235,7 +207,7 @@ func _run_checks() -> void:
 	var v_right: Chart.VisualTrackSegmentData = editor.paint_visual_track_segment(1.0, 5.0, 1, "straight")
 	_check(v_left != null and v_right != null and chart.get_visual_tracks_at(3.0).size() == 3,
 		"T5 画面三轨笔刷支持左/中/右三轨道并存刷入")
-	_check_visual_brush(level, stage_3d)
+	_check_visual_brush(level, world)
 
 	var cliff_seg: Chart.TrackSegmentData = editor.paint_segment(6.0, 8.0, "cliff")
 	editor.set_current_time(6.2, false)
@@ -252,7 +224,7 @@ func _run_checks() -> void:
 		and added_prop.hit_score_delta == -60 and added_prop.miss_score_delta == 10,
 		"T10 制谱器轨道部件轨支持放置蝙蝠并自定义撞击/未撞分值")
 
-	_check_track_prop_editor(level, stage_3d, added_prop)
+	_check_track_prop_editor(level, world, added_prop)
 
 	# 序列化往返验证（含 visual_tracks / metronome_segments / track_props / perspective）
 	var encoded: Dictionary = ChartLoader.to_dict(chart)
@@ -260,9 +232,9 @@ func _run_checks() -> void:
 	_check(decoded.ok and decoded.data != null and ChartLoader.to_dict(decoded.data) == encoded,
 		"T5/T7/T10 新扩展谱面字段完整往返序列化")
 
-	_check_perspective_editor(level, stage_3d)
+	_check_perspective_editor(level, world)
 	_check_bgm_import(level, bgm)
-	_check_track_prop_contacts(level, stage_3d, bgm)
+	_check_track_prop_contacts(level, world, bgm)
 
 	level.set_chart_editor_open(false)
 
@@ -281,64 +253,97 @@ func _run_checks() -> void:
 	_finish(level)
 
 
-func _check_perspective_editor(level: Level, stage: Stage3D) -> void:
+func _check_perspective_editor(level: Level, stage: WorldStage) -> void:
 	var editor: ChartEditor = level.chart_editor
 	editor.set_perspective_tool_open(true)
-	var config: PerspectiveMath.PerspectiveConfig = level.get_perspective_config()
+	var config := level.get_perspective_config()
 	config.reset_defaults()
 	editor.bind_perspective_config(config)
-	for field: String in ["camera_fov", "camera_height", "camera_pitch_deg", "world_scroll_speed"]:
-		var slider: HSlider = editor._persp_sliders[field]["slider"]
-		slider.value = {"camera_fov": 66.0, "camera_height": 5.5, "camera_pitch_deg": -15.0, "world_scroll_speed": 18.5}[field]
-	var camera: Camera3D = stage.get_node("StageCamera3D")
-	_check(is_equal_approx(camera.fov, 66.0) and is_equal_approx(camera.position.y, 5.5)
-		and is_equal_approx(camera.rotation_degrees.x, -15.0) and is_equal_approx(stage.get_world_scroll_speed(), 18.5),
-		"T9 编辑器滑杆驱动实时 FOV、高度、俯仰与统一速度")
-
+	var rail := stage.get_node("TrackPerspectiveLayer/PaintedRail_center") as Polygon2D
+	var train := stage.get_node("Pseudo3DTrainLayer") as Node2D
+	var original_rail := rail.polygon
+	var original_y := train.position.y
 	var guide: ChartEditor.PerspectiveAreaGuide = editor.get_node("PerspectiveAreaGuide")
-	var points: PackedVector2Array = config.get_area_trapezoid(guide.size)
-	var horizon: Vector2 = points[0].lerp(points[1], 0.5)
-	var horizon_pixel: Vector2 = camera.unproject_position(camera.position + Vector3(0.0, 0.0, -10000.0))
-	_check(absf(horizon_pixel.y - horizon.y) < 0.1, "T9 指南消失点与实时相机投影一致")
-	_drag_perspective_handle(guide, horizon, Vector2(0.0, 48.0))
-	_check(is_equal_approx(camera.fov, 66.0) and camera.rotation_degrees.x > -15.0,
-		"T9 消失点拖拽实时调整俯仰")
+	var points := config.get_area_trapezoid(guide.size)
+	_drag_perspective_handle(guide, points[0].lerp(points[1], 0.5), Vector2(0.0, 48.0))
+	_check(train.position.y > original_y and rail.polygon != original_rail,
+		"T9 消失点拖拽实时移动手绘轨道与车头接触点")
+	var mesh_before := rail.polygon
 	points = config.get_area_trapezoid(guide.size)
 	_drag_perspective_handle(guide, points[1], Vector2(26.0, 0.0))
-	_check(camera.fov < 66.0, "T9 远端宽度拖拽实时调整 FOV")
+	_check(config.far_width > PerspectiveMath.PerspectiveConfig.DEFAULT_FAR_WIDTH
+		and rail.polygon[2].x < mesh_before[2].x, "T9 远端宽度拖拽实时展宽远端轨道")
 	points = config.get_area_trapezoid(guide.size)
-	var old_distance: float = camera.position.z
+	mesh_before = rail.polygon
 	_drag_perspective_handle(guide, points[2], Vector2(-36.0, 0.0))
-	_check(camera.position.z > old_distance, "T9 近端宽度拖拽实时调整相机距离")
+	_check(config.near_width < PerspectiveMath.PerspectiveConfig.DEFAULT_NEAR_WIDTH
+		and rail.polygon[-1].x < mesh_before[-1].x, "T9 近端宽度拖拽实时压窄近端轨道")
 
-	var customized: Dictionary = config.to_dict()
+	var chart := Chart.new()
+	var node := Chart.ChartNodeData.new()
+	node.id = "scale_node"
+	node.time_sec = 1.3
+	node.part_id = "cyan_arch"
+	chart.nodes.append(node)
+	var prop := Chart.TrackPropData.new()
+	prop.id = "scale_prop"
+	prop.time_sec = 1.3
+	prop.prop_type = "weed"
+	chart.track_props.append(prop)
+	stage.sync_props(1.0, chart, {}, {})
+	var node_sprite := stage.get_node("WorldPropsLayer/NodeProps/NodeProp_scale_node") as Sprite2D
+	var prop_sprite := stage.get_node("WorldPropsLayer/TrackProps/TrackProp_scale_prop") as Sprite2D
+	var before_y := node_sprite.position.y
+	var before_prop_y := prop_sprite.position.y
+	var speed: HSlider = editor._persp_sliders["world_scroll_speed"]["slider"]
+	speed.value = 12.0
+	_check(is_equal_approx(config.world_scroll_speed, 12.0) and node_sprite.position.y > before_y
+		and prop_sprite.position.y > before_prop_y, "T9 速度滑条实时驱动元件与部件退行")
+	stage.sync_props(1.0, chart, {}, {})
+	var node_scale := node_sprite.scale
+	var prop_scale := prop_sprite.scale
+	var scale_slider: HSlider = editor._persp_sliders["prop_scale"]["slider"]
+	scale_slider.value = 1.5
+	_check(node_sprite.scale.is_equal_approx(node_scale * 1.5)
+		and prop_sprite.scale.is_equal_approx(prop_scale * 1.5), "T9 缩放滑条实时驱动元件与部件")
+
+	var customized := config.to_dict()
 	editor._on_save_perspective_pressed(TMP_PERSP_CFG)
 	_check(level.chart.perspective == customized, "T9 编辑器保存透视到谱面元数据")
 	_check(ChartLoader.save_to_file(level.chart, TMP_EDITED_CHART) == OK, "T9/T10 保存带透视和部件的 JSON")
-	var reloaded: ChartLoader.LoadResult = ChartLoader.load_from_file(TMP_EDITED_CHART)
+	var reloaded := ChartLoader.load_from_file(TMP_EDITED_CHART)
 	_check(reloaded.ok and ChartLoader.to_dict(reloaded.data) == ChartLoader.to_dict(level.chart),
 		"T9/T10 透视和已编辑部件的磁盘 JSON 完整往返")
 	editor._on_reset_perspective_pressed()
-	_check(is_equal_approx(camera.fov, PerspectiveMath.PerspectiveConfig.DEFAULT_CAMERA_FOV)
-		and is_equal_approx(stage.get_world_scroll_speed(), PerspectiveMath.PerspectiveConfig.DEFAULT_WORLD_SCROLL_SPEED),
-		"T9 恢复默认实时更新镜头与速度")
+	_check(rail.polygon == original_rail and is_equal_approx(train.position.y, original_y)
+		and is_equal_approx(config.world_scroll_speed, PerspectiveMath.PerspectiveConfig.DEFAULT_WORLD_SCROLL_SPEED),
+		"T9 恢复手绘轨道默认投影与退行速度")
 	editor._on_load_perspective_pressed(TMP_PERSP_CFG)
-	_check(config.to_dict() == customized and level.chart.perspective == customized,
-		"T9 编辑器读取配置后恢复拖拽与滑杆设置")
+	_check(config.to_dict() == customized and level.chart.perspective == customized
+		and rail.polygon != original_rail, "T9 从文件恢复实时 2D 透视")
+	var legacy := PerspectiveMath.PerspectiveConfig.new()
+	legacy.apply_dict({"camera_fov": 50.0, "camera_height": 5.5, "camera_distance": 15.0,
+		"camera_pitch_deg": -15.0, "world_scroll_speed": 12.0, "prop_scale": 1.4})
+	_check(legacy.far_width != PerspectiveMath.PerspectiveConfig.DEFAULT_FAR_WIDTH
+		and legacy.world_scroll_speed == 12.0 and legacy.prop_scale == 1.4,
+		"T9 旧 JSON 摄像机参数迁移为 2D 透视并保留速度与缩放")
 	editor._on_reset_perspective_pressed()
-
+	level.scrub_to_time(editor.get_current_time())
 
 func _drag_perspective_handle(guide: ChartEditor.PerspectiveAreaGuide, start: Vector2, offset: Vector2) -> void:
 	var button := InputEventMouseButton.new()
 	button.button_index = MOUSE_BUTTON_LEFT
 	button.pressed = true
-	button.position = start
-	guide._gui_input(button)
+	button.position = guide.get_global_transform() * start
+	root.push_input(button, true)
 	var motion := InputEventMouseMotion.new()
-	motion.position = start + offset
-	guide._gui_input(motion)
+	motion.position = button.position + offset
+	motion.relative = offset
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
+	button.position = motion.position
 	button.pressed = false
-	guide._gui_input(button)
+	root.push_input(button, true)
 
 
 func _check_bgm_import(level: Level, bgm: AudioStreamPlayer) -> void:
@@ -399,7 +404,7 @@ func _check_bgm_import(level: Level, bgm: AudioStreamPlayer) -> void:
 	editor.import_bgm_and_generate_chart(TMP_BGM_WAV)
 
 
-func _check_track_prop_editor(level: Level, stage: Stage3D, added: Chart.TrackPropData) -> void:
+func _check_track_prop_editor(level: Level, stage: WorldStage, added: Chart.TrackPropData) -> void:
 	var editor: ChartEditor = level.chart_editor
 	var track: ChartEditor.TimelineTrackControl = editor._timeline_track
 	var picker: OptionButton = editor.find_child("TrackPropPicker", true, false)
@@ -437,21 +442,28 @@ func _check_track_prop_editor(level: Level, stage: Stage3D, added: Chart.TrackPr
 	click.position = Vector2(track._time_to_x(bat.time_sec), track.PROP_TOP + track.PROP_LANE_HEIGHT * 1.5)
 	track._gui_input(click)
 	_check(picker.get_selected_metadata() == bat.id, "T10 同一秒的不同轨部件可独立选择")
-	var middle: Sprite3D = stage.get_node_or_null("TrackProps3D/TrackProp_%s" % bat.id)
-	var right: Sprite3D = stage.get_node_or_null("TrackProps3D/TrackProp_%s" % added.id)
-	var scale: float = stage.perspective_config.prop_scale
+	var middle := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % bat.id) as Sprite2D
+	var right := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % added.id) as Sprite2D
+	var procedural := stage.get_procedural_track_layer() as ProceduralTrack
 	_check(middle != null and right != null and middle.visible and right.visible
-		and middle.position.is_equal_approx(Vector3(0.0, 1.45 * scale, Stage3D.Z_TRAIN))
-		and right.position.is_equal_approx(Vector3(Stage3D.LANE_SPACING, 0.85 * scale, Stage3D.Z_TRAIN))
-		and middle.texture == stage.loaded_textures["res://assets/sprites/props/prop_bat.png"]
-		and right.texture == stage.loaded_textures["res://assets/sprites/props/prop_weed.png"],
-		"T10 杂草与蝙蝠使用真实贴图，在指定轨道准时经过列车位置")
+		and is_equal_approx(middle.position.x, procedural.project_lane(1.0, 0).x)
+		and is_equal_approx(right.position.x, procedural.project_lane(1.0, 1).x)
+		and middle.position.x < right.position.x and middle.position.y < right.position.y
+		and middle.texture == stage._loaded_tex_paths[WorldStage.PROP_PATH + "prop_bat.png"]
+		and right.texture == stage._loaded_tex_paths[WorldStage.PROP_PATH + "prop_weed.png"],
+		"T10 杂草与蝙蝠沿所属轨道准时经过车头区域")
+	var pose := right.transform
+	level.scrub_to_time(added.time_sec - 0.3)
+	_check(right.visible and right.position.y > pose.origin.y and right.scale.x > pose.x.length(),
+		"T10 部件从近端推进并缩小")
+	level.scrub_to_time(added.time_sec)
+	_check(right.transform == pose, "T10 拖回同一时间确定性恢复部件投影")
 	delete.pressed.emit()
 	_check(not level.chart.track_props.has(bat) and level.chart.track_props.has(added) and not middle.visible,
-		"T10 删除时只移除选中部件及其 3D 预览")
+		"T10 删除时只移除选中部件及其 2D 预览")
 
 
-func _check_track_prop_contacts(level: Level, stage: Stage3D, bgm: AudioStreamPlayer) -> void:
+func _check_track_prop_contacts(level: Level, stage: WorldStage, bgm: AudioStreamPlayer) -> void:
 	var editor: ChartEditor = level.chart_editor
 	var chart: Chart = level.chart
 	editor.set_current_time(0.5)
@@ -470,6 +482,8 @@ func _check_track_prop_contacts(level: Level, stage: Stage3D, bgm: AudioStreamPl
 		and level.resolved_prop_ids.get(bat.id) == "avoided"
 		and "撞到杂草 +50" in level.get_last_feedback_text() and "避开蝙蝠 +7" in level.get_last_feedback_text(),
 		"T10 掉帧跨过同秒部件仍按轨道分别结分，并显示实际分差")
+	var collided := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % weed.id) as Sprite2D
+	_check(collided != null and not collided.visible, "T10 碰撞后立即隐藏部件贴图")
 	level.step_simulation(0.10)
 	_check(level.score == 57 and level.prop_hit_count == 1 and level.prop_avoid_count == 1,
 		"T10 重复推进不会重复触发")
@@ -479,7 +493,7 @@ func _check_track_prop_contacts(level: Level, stage: Stage3D, bgm: AudioStreamPl
 
 	level.set_chart_editor_open(true)
 	level.scrub_to_time(weed.time_sec)
-	var sprite: Sprite3D = stage.get_node_or_null("TrackProps3D/TrackProp_%s" % weed.id)
+	var sprite := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % weed.id) as Sprite2D
 	_check(sprite != null and sprite.visible and level.score == 44 and not level._prop_feedback_label.visible,
 		"T10 拖回已撞位置恢复部件预览且无碰撞或得分副作用")
 	level.set_chart_editor_open(false)
@@ -742,183 +756,104 @@ func _check_map_geometry() -> void:
 	tracker.free()
 
 
-func _check_train_panels(stage: Stage3D) -> void:
-	var train := stage.get_node("Train3D") as Node3D
-	var parts: Dictionary = {
-		"TrainFrontFacePanel": ["train_front_face.png", Vector3.BACK, Vector3.UP],
-		"TrainRoofPanel": ["train_roof_body.png", Vector3.UP, Vector3.FORWARD],
-		"TrainSideLeftCabPanel": ["train_side_left.png", Vector3.LEFT, Vector3.UP],
-		"TrainSideRightPanel": ["train_side_right.png", Vector3.RIGHT, Vector3.UP],
-		"ConnectorRoof": ["train_connector.png", Vector3.UP, Vector3.FORWARD],
-	}
-	for panel_name: String in parts:
-		var part: Array = parts[panel_name]
-		var panel := train.get_node(panel_name) as MeshInstance3D
-		var mat := panel.material_override as StandardMaterial3D
-		_check(stage.loaded_textures.has(Stage3D.TRAIN_PATH + part[0]) and panel.mesh is QuadMesh
-			and mat.albedo_texture != null and mat.albedo_texture.get_image().get_used_rect().has_area()
-			and mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			and mat.cull_mode == BaseMaterial3D.CULL_BACK
-			and panel.basis.z.is_equal_approx(part[1]) and panel.basis.y.is_equal_approx(part[2]),
-			"T3 %s 使用真实拆件、向外法线、正向 UV 和深度裁切" % panel_name)
-	_check(is_equal_approx(stage.get_train_contact_screen_position().x, 661.5),
-		"T3 实际投影中车头位于画面中央")
+func _check_train_art(stage: WorldStage) -> void:
+	var train := stage.get_node("Pseudo3DTrainLayer/TrainComposite") as Polygon2D
+	_check(train.texture == stage._loaded_tex_paths[WorldStage.TRAIN_PATH + "train_full_composite.png"]
+		and train.polygon.size() == 4 and train.uv.size() == 4, "T3 手绘列车使用整图 UV 网格")
+	for file: String in ["train_front_face.png", "train_roof_body.png", "train_side_left.png",
+			"train_side_right.png", "train_connector.png"]:
+		_check(stage._loaded_tex_paths.has(WorldStage.TRAIN_PATH + file), "T3 保留列车拆件 " + file)
 
+func _check_turn_interruptions(level: Level, stage: WorldStage) -> void:
+	var train := stage.get_node("Pseudo3DTrainLayer") as Node2D
+	var track := stage.get_node("TrackPerspectiveLayer") as Node2D
+	var anchor := stage.train_nose_contact_anchor
+	level.submit_lever_input("left")
+	level.step_simulation(0.12)
+	_check(stage.get_turn_phase_name() == "turning" and train.position.x < anchor.x
+		and train.rotation < 0.0 and track.position == Vector2.ZERO, "T3 2D 车身先偏移并倾斜")
+	level.step_simulation(0.24)
+	_check(stage.get_turn_phase_name() == "camera_following" and track.position.x > 0.0,
+		"T3 2D 轨道和场景随转向跟进")
+	level.step_simulation(0.15)
+	_check(stage.get_turn_phase_name() == "recentering" and absf(train.position.x - anchor.x) < 35.0,
+		"T3 回中阶段车头逐渐归位")
+	level.step_simulation(0.21)
+	_check(stage.get_turn_phase_name() == "idle" and stage.get_train_lane() == -1
+		and train.position == anchor and train.rotation == 0.0 and track.position == Vector2.ZERO,
+		"T3 左轨落定后恢复完全稳态")
 
-func _check_turn_interruptions(level: Level, stage: Stage3D) -> void:
-	var train := stage.get_node("Train3D") as Node3D
-	var camera := stage.get_node("StageCamera3D") as Camera3D
-	stage.set_train_lane_immediate(0)
-	stage.trigger_train_turn("left", -1)
-	stage.advance_animation(0.36)
-	var train_before: Transform3D = train.transform
-	var camera_before: Transform3D = camera.transform
+	stage.trigger_train_turn("left", -2)
+	stage.set_running_visual(false, 0.30)
+	var before := train.transform
+	var track_before := track.transform
 	stage.trigger_train_turn("right", 0)
-	stage.advance_animation(0.0)
-	_check(train_before.is_equal_approx(train.transform) and camera_before.is_equal_approx(camera.transform),
-		"T3 镜头跟进时反向，车身、偏航与镜头从实际姿态继续")
-	stage.advance_animation(Stage3D.TURN_TOTAL_SEC)
-	_check(stage.get_train_lane() == 0 and train.rotation.is_zero_approx()
-		and is_equal_approx(stage.get_train_contact_screen_position().x, 661.5),
-		"T3 快速反向后在最新目标轨摆正并居中")
+	stage.set_running_visual(false, 0.0)
+	_check(train.transform == before and track.transform == track_before and stage.get_train_lane() == 0,
+		"T3 边界限位与反向输入从当前姿态平滑衔接")
+	stage.set_running_visual(false, WorldStage.TURN_TOTAL_SEC)
+	_check(train.position == anchor and track.position == Vector2.ZERO, "T3 反向后回中")
 
-	for lane: int in [-1, 1]:
-		stage.set_train_lane_immediate(lane)
-		var lane_x: float = lane * Stage3D.LANE_SPACING
-		stage.trigger_train_turn("left" if lane == -1 else "right", lane * 2)
-		stage.advance_animation(0.16)
-		_check(stage.get_train_lane() == lane and (train.position.x - lane_x) * lane > 0.0
-			and is_equal_approx(camera.position.x, lane_x),
-			"T3 边界 %d 保持有效轨道并先演出车身偏移" % lane)
-		stage.advance_animation(0.20)
-		_check((camera.position.x - lane_x) * lane > 0.0, "T3 边界 %d 镜头横向跟进" % lane)
-		stage.advance_animation(0.30)
-		_check(is_equal_approx(train.position.x, lane_x) and is_equal_approx(camera.position.x, lane_x)
-			and train.rotation.is_zero_approx(), "T3 边界 %d 回中摆正" % lane)
-
-	stage.trigger_train_turn("left", 0)
-	stage.advance_animation(0.14)
-	stage.set_hazard_state("cliff_fall")
-	stage.advance_animation(0.18)
-	_check(train.position.y < 0.0 and train.rotation.x > 0.0
-		and stage.get_turn_phase_name() == "idle", "T3 掉崖时停止转向并触发 3D 下坠")
-	stage.trigger_train_turn("left", -1)
-	stage.set_hazard_state("blackout")
-	stage.set_hazard_state("recover")
-	_check(train.position.y < 0.0 and train.rotation.is_zero_approx()
-		and is_equal_approx(train.position.x, camera.position.x), "T3 恢复从目标轨开始，已清除掉崖及转向旋转")
-	stage.set_hazard_state("normal")
-	_check(is_zero_approx(train.position.y) and stage.get_train_lane() == -1
-		and stage.get_turn_phase_name() == "idle", "T3 恢复结束回到稳定车姿")
-
-	var chart: Chart = level.get_chart()
-	stage.set_deterministic_state(5.0, chart, {}, {})
-	var seek_train: Transform3D = train.transform
-	var seek_camera: Transform3D = camera.transform
-	stage.set_hazard_state("cliff_fall")
-	stage.set_deterministic_state(5.0, chart, {}, {})
-	_check(train.transform == seek_train and camera.transform == seek_camera
-		and stage.get_train_lane() == Stage3D.compute_expected_lane_at(chart, 5.0),
-		"T3 拖回同一歌曲时间恢复相同车道、车姿与镜头")
-	level.restart_level()
-	_check(stage.get_train_lane() == 0 and stage.get_turn_phase_name() == "idle"
-		and train.transform.is_equal_approx(Transform3D.IDENTITY) and is_zero_approx(camera.position.x),
-		"T3 关卡重开清理转向、下坠与镜头跟进状态")
-
-
-func _check_world_movement(level: Level, stage: Stage3D) -> void:
-	var world := level.world_view
-	for file: String in ["track_straight_tile.png", "track_branch_left.png", "track_branch_right.png", "track_cliff_break.png"]:
-		var path: String = Stage3D.TRACK_PATH + file
-		_check(not stage.loaded_textures.has(path) and not world._loaded_tex_paths.has(path),
-			"T4 3D 舞台和 2D 掉崖层均未加载 %s" % file)
-	_check(world.find_child("SliceOverlayRoot", true, false) == null
-		and world.find_child("ProceduralCliffOverlay", true, false) == null,
-		"T4 主舞台没有旧轨道图层")
-
-	var chart := Chart.new()
-	var node := Chart.ChartNodeData.new()
-	node.id = "speed_check"
-	node.time_sec = 2.0
-	node.part_id = "cyan_arch"
-	chart.nodes.append(node)
-	var prop := Chart.TrackPropData.new()
-	prop.id = "speed_check"
-	prop.time_sec = 2.1
-	chart.track_props.append(prop)
-
-	var original: PerspectiveMath.PerspectiveConfig = stage.perspective_config
-	var cfg := PerspectiveMath.PerspectiveConfig.new()
-	cfg.world_scroll_speed = 23.5
-	stage.apply_perspective_config(cfg)
-	world.sync_props(2.0, chart, {}, {})
-	var movers: Array[Node3D] = [
-		stage.get_node("GroundLoop3D/GroundTile_00"),
-		stage.get_node("TracksLoop3D/TrackLane1_Unit_00"),
-		stage.get_node("SideSceneryLoop3D/LeftScenery_00"),
-		stage.get_node("SideSceneryLoop3D/RightScenery_00"),
-		stage.get_node_or_null("NodeProps3D/NodeProp_speed_check"),
-		stage.get_node_or_null("TrackProps3D/TrackProp_speed_check"),
-	]
-	var before: Array[float] = []
-	for item: Node3D in movers:
-		if item != null:
-			before.append(item.position.z)
-	_check(before.size() == movers.size() and is_zero_approx(before[4]), "T4 元件在对应歌曲时间到达列车平面")
-	world.set_running_visual(true, 0.45)
-	world.sync_props(2.04, chart, {}, {})
-	if before.size() == movers.size():
-		for i: int in range(movers.size()):
-			_check(absf(movers[i].position.z - before[i] + 0.04 * cfg.world_scroll_speed) < 0.0001,
-				"T4 %s 按歌曲时间和相同 world_scroll_speed 位移" % movers[i].name)
-	_check(is_equal_approx(world.get_scroll_phase(), 2.04), "T4 不同帧步长不改变舞台的歌曲时间")
-
-	var ground_root := stage.get_node("GroundLoop3D")
-	var track_root := stage.get_node("TracksLoop3D")
-	var pillar := stage.get_node("SideSceneryLoop3D/LeftScenery_00") as Node3D
-	var pillar_image := pillar.get_child(0) as Sprite3D
-	var wrap_sec: float = Stage3D.SCENERY_COUNT * Stage3D.SCENERY_STEP / cfg.world_scroll_speed
-	stage.sync_timeline(wrap_sec - 0.001, null, {}, {})
-	var far_z: float = pillar.position.z
-	var far_alpha: float = pillar_image.modulate.a
-	stage.sync_timeline(wrap_sec + 0.001, null, {}, {})
-	_check(far_z < -150.0 and pillar.position.z > 25.0
-		and far_alpha < 0.001 and pillar_image.modulate.a < 0.001,
-		"T4 侧景在远端和近端均已淡出才复用")
-	var ground_wrap: float = Stage3D.GROUND_TILE_COUNT * Stage3D.GROUND_TILE_LEN / cfg.world_scroll_speed
-	var track_wrap: float = Stage3D.TRACK_UNIT_COUNT * Stage3D.TRACK_UNIT_LEN / cfg.world_scroll_speed
-	for time: float in [0.0, ground_wrap - 0.001, ground_wrap + 0.001,
-			track_wrap - 0.001, track_wrap + 0.001, 501.245]:
-		stage.sync_timeline(time, null, {}, {})
-		_check(_contiguous_planes(ground_root, false) and _contiguous_planes(track_root, true),
-			"T4 %.3fs 地面和中轨池单元完整接合，无重叠和缝隙" % time)
 	stage.trigger_train_turn("right", 1)
-	stage.advance_animation(Stage3D.TURN_TOTAL_SEC)
-	stage.sync_timeline(501.245, null, {}, {})
-	_check(is_zero_approx(movers[0].position.x), "T4 镜头变轨时地面保持固定世界横坐标")
+	stage.set_running_visual(false, 0.12)
+	stage.set_hazard_state("cliff_fall")
+	stage.set_running_visual(false, 0.18)
+	var cliff_fx := stage.get_node("WorldPropsLayer/CliffBreak") as Sprite2D
+	_check(train.position.y > anchor.y and stage.get_turn_phase_name() == "idle"
+		and cliff_fx.visible and cliff_fx.global_position == train.global_position,
+		"T3 掉崖取消转向且接触点特效随车")
+	stage.set_hazard_state("blackout")
+	_check(stage.modulate.r < 0.2, "T3 掉崖后黑屏")
+	stage.set_hazard_state("recover")
+	stage.set_running_visual(false, 0.65)
+	stage.set_hazard_state("normal")
+	_check(stage.modulate == Color.WHITE and train.position == anchor and train.rotation == 0.0,
+		"T3 恢复后车头回到接触点")
 
-	stage.apply_perspective_config(original)
+	stage.set_scroll_phase_deterministic(5.0, level.chart)
+	var seek_pose := train.transform
+	stage.set_hazard_state("cliff_fall")
+	stage.set_scroll_phase_deterministic(5.0, level.chart)
+	_check(train.transform == seek_pose and stage.get_train_lane() == -1,
+		"T3 重复拖到同一时间还原相同轨道与车姿")
+	level.restart_level()
+	_check(stage.get_train_lane() == 0 and stage.get_turn_phase_name() == "idle",
+		"T3 关卡重开清理转向与车道状态")
+
+func _check_world_movement(level: Level, stage: WorldStage) -> void:
+	for file: String in ["bg_tunnel_base.png", "bg_ground_base.png",
+			"bg_left_slope_tile.png", "bg_right_wall_tile.png"]:
+		_check(stage._loaded_tex_paths.has(WorldStage.BG_PATH + file), "T4 恢复手绘背景 " + file)
+	for file: String in ["track_straight_tile.png", "track_branch_left.png", "track_branch_right.png",
+			"track_cliff_break.png", "track_connect_fx.png"]:
+		_check(stage._loaded_tex_paths.has(WorldStage.TRACK_PATH + file), "T4 恢复手绘轨道 " + file)
+	var procedural := stage.get_procedural_track_layer() as ProceduralTrack
+	for layer: String in ["SliceOverlayRoot", "AutoBrushSeamOverlay", "ProceduralCliffOverlay",
+			"ProceduralRepairOverlay", "TurnIndicatorLayer"]:
+		_check(procedural.has_node(layer), "T4 2D 轨道叠加层 " + layer)
+	_check(procedural.get_slice_count() >= 30, "T4 透视轨道纹理切片就绪")
+
+	var base := stage.get_node("BackgroundLayer") as Node2D
+	var slope := stage._left_tiles[0]
+	var before := slope.position
+	var wrap := 1.0 / 0.14
+	stage.set_scroll_phase_deterministic(wrap - 0.001, null)
+	var far := slope.position
+	var far_alpha := slope.self_modulate.a
+	stage.set_scroll_phase_deterministic(wrap + 0.001, null)
+	_check(far.y < slope.position.y and far_alpha < 0.001 and slope.self_modulate.a < 0.001
+		and slope.position.distance_to(before) < 1.0 and base.position == Vector2.ZERO,
+		"T4 背景固定，两侧透明景物在远近端渐隐循环")
+
+	var first := level.chart.nodes[0]
+	stage.sync_props(first.time_sec - 0.29, level.chart, {}, {})
+	var indicator := procedural.get_node("TurnIndicatorLayer") as ProceduralTrack.TurnIndicatorLayer
+	_check(indicator.active and not indicator.is_in_judge_zone(), "T4 接近转向时显示提示牌")
+	stage.sync_props(first.time_sec - 0.27, level.chart, {}, {})
+	_check(indicator.is_in_judge_zone(), "T4 进入 0.28 秒窗口时高亮提示牌")
 	level.restart_level()
 
-
-func _contiguous_planes(parent: Node, center_lane_only: bool) -> bool:
-	var intervals: Array[Vector2] = []
-	for mesh: MeshInstance3D in parent.get_children():
-		if not mesh.visible or (center_lane_only and not is_zero_approx(mesh.position.x)):
-			continue
-		var plane := mesh.mesh as PlaneMesh
-		var half_extent: float = plane.size.y * mesh.scale.z * 0.5
-		intervals.append(Vector2(mesh.position.z - half_extent, mesh.position.z + half_extent))
-	intervals.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
-	if intervals.size() < 2 or intervals[0].x > -150.0 or intervals[-1].y < 20.0:
-		return false
-	for i: int in range(1, intervals.size()):
-		if absf(intervals[i - 1].y - intervals[i].x) > 0.001:
-			return false
-	return true
-
-
-func _check_visual_brush(level: Level, stage: Stage3D) -> void:
+func _check_visual_brush(level: Level, stage: WorldStage) -> void:
 	var editor: ChartEditor = level.chart_editor
 	var chart: Chart = level.get_chart()
 	var timeline := editor._timeline_track
@@ -941,23 +876,29 @@ func _check_visual_brush(level: Level, stage: Stage3D) -> void:
 	_check(chart.segments == logic_before, "T5 画面刷入保持逻辑轨道区间")
 
 	level.scrub_to_time(5.2)
-	var speed: float = stage.get_world_scroll_speed()
-	var clipped: Array[Vector2] = _style_intervals(stage, 1, stage._mat_track_cliff)
-	var expected := Vector2(-0.02, 0.03) * speed
+	var speed := stage.get_perspective_config().scroll_multiplier() / ProceduralTrack.BRUSH_LEAD_SEC
+	var clipped: Array[Vector2] = _style_intervals(stage, 1, "cliff_gap")
+	var expected := Vector2.ONE + Vector2(-0.03, 0.02) * speed
 	_check(clipped.size() == 1 and clipped[0].distance_to(expected) < 0.001,
-		"T5 短区间确实生成 3D 断轨，起止点与笔刷时间精确对应")
+		"T5 短区间确实生成 2D 断轨，起止点与笔刷时间精确对应")
+	var procedural := stage.get_procedural_track_layer() as ProceduralTrack
+	_check(not _style_intervals(stage, -1, "straight").is_empty()
+		and not _style_intervals(stage, 0, "straight").is_empty()
+		and procedural.project_lane(0.6, -1).x < procedural.project_lane(0.6, 0).x
+		and procedural.project_lane(0.6, 0).x < procedural.project_lane(0.6, 1).x,
+		"T5 左中右画面轨同时存在并分开投影")
 	level.scrub_to_time(1.2)
-	_check(_style_intervals(stage, 1, stage._mat_track_cliff).is_empty(), "T5 尚未进入生成窗口的画面轨没有出现在池内")
+	_check(_style_intervals(stage, 1, "cliff_gap").is_empty(), "T5 尚未进入生成窗口的画面轨没有出现在池内")
 	level.world_view.set_running_visual(true, 0.8)
 	level.world_view.sync_props(5.2, chart, {}, {})
-	_check(_style_intervals(stage, 1, stage._mat_track_cliff) == clipped,
+	_check(_style_intervals(stage, 1, "cliff_gap") == clipped,
 		"T5 同一歌曲时间的运行更新与编辑器拖动生成相同轨道")
 	level.scrub_to_time(5.26)
-	var moved: Array[Vector2] = _style_intervals(stage, 1, stage._mat_track_cliff)
-	_check(moved.size() == 1 and moved[0].distance_to(expected - Vector2.ONE * 0.06 * speed) < 0.001,
+	var moved: Array[Vector2] = _style_intervals(stage, 1, "cliff_gap")
+	_check(moved.size() == 1 and moved[0].distance_to(expected + Vector2.ONE * 0.06 * speed) < 0.001,
 		"T5 画面轨沿相同世界速度退远，区间长度保持")
 	level.scrub_to_time(5.2)
-	_check(_style_intervals(stage, 1, stage._mat_track_cliff) == clipped, "T5 来回拖动精确还原轨形")
+	_check(_style_intervals(stage, 1, "cliff_gap") == clipped, "T5 来回拖动精确还原轨形")
 
 	var repair: Chart.VisualTrackSegmentData = editor.paint_visual_track_segment(5.19, 5.25, 1, "repair_bridge")
 	_check(repair != null and chart.get_visual_track_at(5.185, 1) != null
@@ -965,12 +906,12 @@ func _check_visual_brush(level: Level, stage: Stage3D) -> void:
 		and chart.get_visual_track_at(5.19, 1) == repair
 		and chart.get_visual_track_at(5.20, 0) != null,
 		"T5 同轨覆盖保留短余段，区间采用左闭右开，其他轨照常显示")
-	_check(not _style_intervals(stage, 1, stage._mat_track_repair).is_empty(),
+	_check(not _style_intervals(stage, 1, "repair_bridge").is_empty(),
 		"T5 补道桥画面样式实时应用")
 	editor.set_current_time(5.2, true)
 	_check(editor.clear_visual_track_at_current_time(1) and chart.get_visual_track_at(5.2, 1) == null
 		and chart.get_visual_track_at(5.2, 0) != null
-		and _style_intervals(stage, 1, stage._mat_track_repair).is_empty(),
+		and _style_intervals(stage, 1, "repair_bridge").is_empty(),
 		"T5 清除指定车道区间后预览立即移除该轨，邻轨保留")
 
 	var authored := Chart.new()
@@ -987,37 +928,27 @@ func _check_visual_brush(level: Level, stage: Stage3D) -> void:
 	var loaded: ChartLoader.LoadResult = ChartLoader.load_from_file(TMP_VISUAL_CHART)
 	if _check(loaded.ok and loaded.data.uses_visual_tracks() and loaded.data.visual_tracks.is_empty(),
 			"T5 显式空 visual_tracks 持久化"):
-		stage.sync_timeline(2.0, loaded.data, {}, {})
-		var authored_has_rail: bool = _lane_has_rail_at_train(stage, 0)
+		stage.sync_props(2.0, loaded.data, {}, {})
+		var base_rail := stage.get_node("TrackPerspectiveLayer/PaintedRail_center") as Polygon2D
+		var authored_has_rail := base_rail.visible
 		var payload: Dictionary = ChartLoader.to_dict(loaded.data)
 		payload.erase("visual_tracks")
 		var legacy: ChartLoader.LoadResult = ChartLoader.parse_dict(payload)
-		stage.sync_timeline(2.0, legacy.data, {}, {})
-		_check(not authored_has_rail and legacy.ok and _lane_has_rail_at_train(stage, 0),
+		stage.sync_props(2.0, legacy.data, {}, {})
+		_check(not authored_has_rail and legacy.ok and base_rail.visible,
 			"T5 显式空谱面保持擦除，旧谱面仍使用默认直轨")
 	level.scrub_to_time(5.2)
 
 
-func _style_intervals(stage: Stage3D, lane: int, material: StandardMaterial3D) -> Array[Vector2]:
+func _style_intervals(stage: WorldStage, lane: int, style: String) -> Array[Vector2]:
 	var intervals: Array[Vector2] = []
-	for mesh: MeshInstance3D in stage.get_node("TracksLoop3D").get_children():
-		if not mesh.visible or not is_equal_approx(mesh.position.x, lane * Stage3D.LANE_SPACING):
-			continue
-		if material != null and mesh.material_override != material:
-			continue
-		var half_length: float = Stage3D.TRACK_UNIT_LEN * mesh.scale.z * 0.5
-		intervals.append(Vector2(mesh.position.z - half_length, mesh.position.z + half_length))
+	var procedural := stage.get_procedural_track_layer() as ProceduralTrack
+	for span: Dictionary in procedural.get_brush_spans():
+		if span["lane"] == lane and span["style"] == style:
+			intervals.append(span["depths"])
 	return intervals
 
-
-func _lane_has_rail_at_train(stage: Stage3D, lane: int) -> bool:
-	for interval: Vector2 in _style_intervals(stage, lane, null):
-		if interval.x <= 0.0 and interval.y >= 0.0:
-			return true
-	return false
-
-
-func _check_gate_chart_inputs(level: Level, stage: Stage3D) -> void:
+func _check_gate_chart_inputs(level: Level, stage: WorldStage) -> void:
 	var chart: Chart = level.get_chart()
 	var payload: Dictionary = ChartLoader.to_dict(chart)
 	var first_node: Dictionary = payload["nodes"][0]
@@ -1039,9 +970,9 @@ func _check_gate_chart_inputs(level: Level, stage: Stage3D) -> void:
 
 	var injected: Chart = ChartLoader.parse_dict(ChartLoader.to_dict(chart)).data
 	var first: Chart.ChartNodeData = injected.nodes[0]
-	var prop_path: String = "NodeProps3D/NodeProp_%s" % first.id
+	var prop_path: String = "WorldPropsLayer/NodeProps/NodeProp_%s" % first.id
 	level.world_view.sync_props(first.time_sec, injected, {})
-	var sprite := stage.get_node_or_null(prop_path) as Sprite3D
+	var sprite := stage.get_node_or_null(prop_path) as Sprite2D
 	_check(sprite != null and sprite.visible, "T2 正常谱面元件可生成")
 	first.part_id = "prop_yellow_barrier"
 	level.world_view.sync_props(first.time_sec, injected, {})
@@ -1049,7 +980,7 @@ func _check_gate_chart_inputs(level: Level, stage: Stage3D) -> void:
 	level.restart_level()
 
 
-func _check_gate_editor(level: Level, stage: Stage3D, bgm: AudioStreamPlayer) -> void:
+func _check_gate_editor(level: Level, stage: WorldStage, bgm: AudioStreamPlayer) -> void:
 	level.start_level()
 	level.step_simulation(0.25)
 	level.set_chart_editor_open(true)
@@ -1081,20 +1012,17 @@ func _check_gate_editor(level: Level, stage: Stage3D, bgm: AudioStreamPlayer) ->
 		"T2 从制谱器重开回到可发车的关闭待机")
 
 
-func _check_gate_and_cruise(level: Level, stage: Stage3D, bgm: AudioStreamPlayer) -> void:
+func _check_gate_and_cruise(level: Level, stage: WorldStage, bgm: AudioStreamPlayer) -> void:
 	var world := level.world_view
-	var gate := stage.get_node("StartupYellowGate3D") as Node3D
-	var arm := gate.get_node("GateArmPivot") as Node3D
-	var beam := arm.get_node("YellowBarrierBeam") as MeshInstance3D
-	var gate_material := beam.material_override as StandardMaterial3D
-	var train := stage.get_node("Train3D") as Node3D
-	var camera := stage.get_node("StageCamera3D") as Camera3D
-	var ground := stage.get_node("GroundLoop3D/GroundTile_00") as Node3D
-	var track := stage.get_node("TracksLoop3D/TrackLane1_Unit_00") as Node3D
-	var scenery := stage.get_node("SideSceneryLoop3D/LeftScenery_00") as Node3D
-	var scenery_positions: Array[Vector3] = [ground.position, track.position, scenery.position]
-	var train_pose: Transform3D = train.transform
-	var camera_pose: Transform3D = camera.transform
+	var arm := stage.get_node("WorldPropsLayer/StartupYellowGate") as Node2D
+	var beam := arm.get_node("YellowBarrier") as Sprite2D
+	var train := stage.get_node("Pseudo3DTrainLayer") as Node2D
+	var background := stage.get_node("BackgroundLayer") as Node2D
+	var sleeper := stage._sleepers[0]
+	var scenery := stage._left_tiles[0]
+	var scenery_positions: Array[Vector2] = [sleeper.position, scenery.position]
+	var train_pose := train.transform
+	var background_pose := background.transform
 	var canvas_items: Array[Node] = level.get_node("HudLayer/HudRoot").find_children("*", "Control", true, false)
 	canvas_items.append_array(world.get_node("SwitchmanLayer").get_children())
 	var canvas_poses: Dictionary = {}
@@ -1105,9 +1033,9 @@ func _check_gate_and_cruise(level: Level, stage: Stage3D, bgm: AudioStreamPlayer
 		and level.tuning_panel.get_slider("train_sway_intensity") == null,
 		"T1 已移除速度线与车身摇晃的调参入口")
 	_check(level.get_game_state() == Level.GameState.IDLE and stage.is_startup_gate_visible()
-		and stage.get_startup_gate_progress() == 0.0 and arm.rotation.z == 0.0
-		and gate.get_child_count() == 1 and gate_material.albedo_texture != null
-		and stage.loaded_textures.has("res://assets/sprites/props/prop_yellow_barrier.png")
+		and stage.get_startup_gate_progress() == 0.0 and arm.rotation == 0.0
+		and arm.get_child_count() == 1
+		and beam.texture == stage._loaded_tex_paths[WorldStage.PROP_PATH + "prop_yellow_barrier.png"]
 		and level.speed_kmh == 0.0 and world.get_scroll_phase() == 0.0
 		and level.audio_clock.get_song_time_sec() == 0.0 and not level.audio_clock.is_playing() and not bgm.playing,
 		"T2 初始闭门使用黄色栏子贴图，列车停在零秒")
@@ -1116,7 +1044,7 @@ func _check_gate_and_cruise(level: Level, stage: Stage3D, bgm: AudioStreamPlayer
 	level.step_simulation(0.25)
 	level.restart_level()
 	_check(level.get_game_state() == Level.GameState.IDLE and not level.start_button.disabled
-		and stage.is_startup_gate_visible() and arm.rotation.z == 0.0 and level.gate_open_elapsed == 0.0,
+		and stage.is_startup_gate_visible() and arm.rotation == 0.0 and level.gate_open_elapsed == 0.0,
 		"T2 抬杆中途重开可干净复位")
 	level.start_button.pressed.emit()
 	level.step_simulation(0.35)
@@ -1130,12 +1058,12 @@ func _check_gate_and_cruise(level: Level, stage: Stage3D, bgm: AudioStreamPlayer
 		root.push_input(event)
 	_check(level.get_game_state() == Level.GameState.STARTING and level.start_button.disabled
 		and level.pause_button.disabled and not level.pause_overlay.visible
-		and stage.is_startup_gate_visible() and arm.rotation.z > 0.0
+		and stage.is_startup_gate_visible() and arm.rotation < 0.0
 		and is_equal_approx(progress, 0.5) and stage.get_startup_gate_progress() == progress
 		and level.audio_clock.get_song_time_sec() == 0.0 and level.speed_kmh == 0.0
 		and not level.audio_clock.is_playing() and not bgm.playing
-		and world.get_scroll_phase() == 0.0 and train.transform == train_pose and camera.transform == camera_pose
-		and [ground.position, track.position, scenery.position] == scenery_positions,
+		and world.get_scroll_phase() == 0.0 and train.transform == train_pose and background.transform == background_pose
+		and [sleeper.position, scenery.position] == scenery_positions,
 		"T2 启动锁定，Esc/P/暂停键不打断抬杆，BGM、计时和场景保持静止")
 	level.step_simulation(Level.STARTUP_GATE_DURATION_SEC * 0.9995 - level.gate_open_elapsed)
 	_check(level.get_game_state() == Level.GameState.STARTING
@@ -1152,14 +1080,13 @@ func _check_gate_and_cruise(level: Level, stage: Stage3D, bgm: AudioStreamPlayer
 		level.step_simulation(0.03)
 		steady = steady and level.get_game_state() == Level.GameState.RUNNING
 		steady = steady and level.get_hazard_state() == Level.HazardState.NORMAL
-		steady = steady and train.transform == train_pose and camera.transform == camera_pose
+		steady = steady and train.transform == train_pose and background.transform == background_pose
 		for item: CanvasItem in canvas_poses:
 			steady = steady and item.get_global_transform() == canvas_poses[item]
-	_check(steady, "T1 巡航时逐帧核对列车、镜头、扳道工、操作台和 HUD 的实际变换")
+	_check(steady, "T1 巡航时逐帧核对列车、背景、扳道工、操作台和 HUD 的实际变换")
 	_check(level.audio_clock.get_song_time_sec() > 0.0 and world.get_scroll_phase() > 0.0
-		and ground.position.z < scenery_positions[0].z and track.position.z < scenery_positions[1].z
-		and scenery.position.z < scenery_positions[2].z and not stage.is_startup_gate_visible(),
-		"T1/T2 开闸后由地面、轨道和侧景的 3D 位移表现前进，闸门持续隐藏")
+		and sleeper.position.y < scenery_positions[0].y and scenery.position.y < scenery_positions[1].y and not stage.is_startup_gate_visible(),
+		"T1/T2 开闸后由枕木与两侧叠图退行表现前进，闸门持续隐藏")
 
 
 func _step_to(level: Level, target_sec: float) -> void:

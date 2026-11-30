@@ -10,19 +10,21 @@ static func world_z_at(event_sec: float, song_time_sec: float, speed: float) -> 
 	return (event_sec - song_time_sec) * speed
 
 
-# T9: 可自主操控的透视面积与 3D 摄像机视角配置（支持实时预览与持久化）
+# The legacy camera fields remain readable in saved configurations.
 class PerspectiveConfig extends RefCounted:
 	const DEFAULT_CAMERA_FOV: float = 38.0
 	const DEFAULT_CAMERA_HEIGHT: float = 5.4
 	const DEFAULT_CAMERA_DISTANCE: float = 16.4
 	const DEFAULT_CAMERA_PITCH_DEG: float = -14.0
-	# Ground-level props clear the lower frustum roughly 1.2 seconds before contact.
 	const DEFAULT_WORLD_SCROLL_SPEED: float = 6.6
 	const DEFAULT_PROP_SCALE: float = 1.0
-	const GUIDE_SPAN: float = 10.0
 	const GUIDE_FAR_DEPTH: float = 35.0
 	const GUIDE_TOP_MIN: float = 0.08
 	const GUIDE_BOTTOM: float = 0.71
+	const DEFAULT_HORIZON: float = 0.14
+	const DEFAULT_FAR_WIDTH: float = 270.0
+	const DEFAULT_NEAR_WIDTH: float = 620.0
+	const MAX_HORIZON: float = 0.54
 
 	var camera_fov: float = DEFAULT_CAMERA_FOV
 	var camera_height: float = DEFAULT_CAMERA_HEIGHT
@@ -30,6 +32,9 @@ class PerspectiveConfig extends RefCounted:
 	var camera_pitch_deg: float = DEFAULT_CAMERA_PITCH_DEG
 	var world_scroll_speed: float = DEFAULT_WORLD_SCROLL_SPEED
 	var prop_scale: float = DEFAULT_PROP_SCALE
+	var horizon: float = DEFAULT_HORIZON
+	var far_width: float = DEFAULT_FAR_WIDTH
+	var near_width: float = DEFAULT_NEAR_WIDTH
 
 
 	func reset_defaults() -> void:
@@ -39,6 +44,9 @@ class PerspectiveConfig extends RefCounted:
 		camera_pitch_deg = DEFAULT_CAMERA_PITCH_DEG
 		world_scroll_speed = DEFAULT_WORLD_SCROLL_SPEED
 		prop_scale = DEFAULT_PROP_SCALE
+		horizon = DEFAULT_HORIZON
+		far_width = DEFAULT_FAR_WIDTH
+		near_width = DEFAULT_NEAR_WIDTH
 
 	func clamp_values() -> void:
 		camera_fov = _clamp_finite(camera_fov, 25.0, 88.0, DEFAULT_CAMERA_FOV)
@@ -47,6 +55,9 @@ class PerspectiveConfig extends RefCounted:
 		camera_pitch_deg = _clamp_finite(camera_pitch_deg, -45.0, 4.0, DEFAULT_CAMERA_PITCH_DEG)
 		world_scroll_speed = _clamp_finite(world_scroll_speed, 5.0, 36.0, DEFAULT_WORLD_SCROLL_SPEED)
 		prop_scale = _clamp_finite(prop_scale, 0.4, 2.2, DEFAULT_PROP_SCALE)
+		horizon = _clamp_finite(horizon, GUIDE_TOP_MIN, MAX_HORIZON, DEFAULT_HORIZON)
+		far_width = _clamp_finite(far_width, 140.0, 440.0, DEFAULT_FAR_WIDTH)
+		near_width = _clamp_finite(near_width, 450.0, 840.0, DEFAULT_NEAR_WIDTH)
 
 	func to_dict() -> Dictionary:
 		clamp_values()
@@ -57,6 +68,9 @@ class PerspectiveConfig extends RefCounted:
 			"camera_pitch_deg": camera_pitch_deg,
 			"world_scroll_speed": world_scroll_speed,
 			"prop_scale": prop_scale,
+			"horizon": horizon,
+			"far_width": far_width,
+			"near_width": near_width,
 		}
 
 	func apply_dict(data: Dictionary) -> void:
@@ -71,32 +85,56 @@ class PerspectiveConfig extends RefCounted:
 		prop_scale = _read_num(data, "prop_scale", prop_scale)
 		clamp_values()
 
-	# Godot's camera keeps the vertical FOV. Derive the guide from that projection
-	# so camera sliders and drag handles always read the same camera settings.
+		if data.has("camera_fov") or data.has("camera_height") or data.has("camera_distance") or data.has("camera_pitch_deg"):
+			var defaults := PerspectiveConfig.new()
+			horizon = DEFAULT_HORIZON + _legacy_horizon() - defaults._legacy_horizon()
+			far_width = DEFAULT_FAR_WIDTH * _legacy_width(GUIDE_FAR_DEPTH) / defaults._legacy_width(GUIDE_FAR_DEPTH)
+			near_width = DEFAULT_NEAR_WIDTH * _legacy_width(0.0) / defaults._legacy_width(0.0)
+		horizon = _read_num(data, "horizon", horizon)
+		far_width = _read_num(data, "far_width", far_width)
+		near_width = _read_num(data, "near_width", near_width)
+		clamp_values()
+
 	func get_horizon_ratio() -> float:
-		return 0.5 + tan(deg_to_rad(camera_pitch_deg)) / (2.0 * tan(deg_to_rad(camera_fov * 0.5)))
+		return horizon
 
 	func set_guide_horizon(y_ratio: float) -> void:
-		camera_pitch_deg = rad_to_deg(atan((y_ratio - 0.5) * 2.0 * tan(deg_to_rad(camera_fov * 0.5))))
+		horizon = y_ratio
 		clamp_values()
 
 	func get_guide_width(far: bool, vp_size: Vector2) -> float:
-		var depth: float = _camera_depth(GUIDE_FAR_DEPTH if far else 0.0)
-		return GUIDE_SPAN * vp_size.y / (2.0 * tan(deg_to_rad(camera_fov * 0.5)) * depth)
+		return (far_width if far else near_width) * vp_size.x / VIEWPORT_SIZE.x
 
 	func set_guide_width(width: float, far: bool, vp_size: Vector2) -> void:
-		var desired_width: float = maxf(width, 1.0)
+		var reference_width := width * VIEWPORT_SIZE.x / maxf(vp_size.x, 1.0)
 		if far:
-			camera_fov = rad_to_deg(2.0 * atan(GUIDE_SPAN * vp_size.y / (2.0 * desired_width * _camera_depth(GUIDE_FAR_DEPTH))))
+			far_width = reference_width
 		else:
-			var pitch: float = deg_to_rad(camera_pitch_deg)
-			var depth: float = GUIDE_SPAN * vp_size.y / (2.0 * desired_width * tan(deg_to_rad(camera_fov * 0.5)))
-			camera_distance = (depth + camera_height * sin(pitch)) / cos(pitch)
+			near_width = reference_width
 		clamp_values()
 
-	func _camera_depth(further: float) -> float:
-		var pitch: float = deg_to_rad(camera_pitch_deg)
-		return (camera_distance + further) * cos(pitch) - camera_height * sin(pitch)
+	func _legacy_horizon() -> float:
+		return 0.5 + tan(deg_to_rad(camera_pitch_deg)) / (2.0 * tan(deg_to_rad(camera_fov * 0.5)))
+
+	func _legacy_width(further: float) -> float:
+		var pitch := deg_to_rad(camera_pitch_deg)
+		var depth := (camera_distance + further) * cos(pitch) - camera_height * sin(pitch)
+		return 1.0 / (tan(deg_to_rad(camera_fov * 0.5)) * depth)
+
+	func scroll_multiplier() -> float:
+		return world_scroll_speed / DEFAULT_WORLD_SCROLL_SPEED
+
+	func event_depth(event_sec: float, song_time_sec: float, lead_sec: float) -> float:
+		return 1.0 - (event_sec - song_time_sec) * scroll_multiplier() / lead_sec
+
+	func width_multiplier(foreground_weight: float) -> float:
+		return lerpf(far_width / DEFAULT_FAR_WIDTH, near_width / DEFAULT_NEAR_WIDTH, foreground_weight)
+
+	func project_art_point(point: Vector2, anchor: Vector2) -> Vector2:
+		var depth := clampf(inverse_lerp(anchor.y, VIEWPORT_SIZE.y, point.y), 0.0, 1.0)
+		var horizon_shift := (horizon - DEFAULT_HORIZON) * VIEWPORT_SIZE.y
+		var y_weight := 1.0 - depth if point.y >= anchor.y else clampf(point.y / maxf(anchor.y, 1.0), 0.0, 1.0)
+		return Vector2(anchor.x + (point.x - anchor.x) * width_multiplier(depth), point.y + horizon_shift * y_weight)
 
 	func get_area_trapezoid(vp_size: Vector2 = VIEWPORT_SIZE) -> PackedVector2Array:
 		var cx: float = vp_size.x * 0.5

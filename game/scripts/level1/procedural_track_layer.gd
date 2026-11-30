@@ -47,17 +47,59 @@ const TRACK_TEXTURES_SPEC: Dictionary = {
 	SEGMENT_REPAIR: "track_connect_fx.png",
 }
 
+const BRUSH_LEAD_SEC: float = 1.8
+const BRUSH_FAR_Z: float = 1.24
+
 @export var train_nose_contact_anchor: Vector2 = Vector2(695.0, 405.0)
 
-var _built: bool = false
-var _slice_cache: Dictionary = {}
+var perspective_config := _PERSPECTIVE_MATH.PerspectiveConfig.new()
+var _brush_spans: Array[Dictionary] = []
 
+var _built: bool = false
+var _source_textures: Dictionary = {}
+var _slice_cache: Dictionary = {}
+var _slices_by_type: Dictionary = {}
+
+var _slice_overlay_root: Node2D
+var _slice_sprites: Array[Polygon2D] = []
+var _seam_overlay: SeamOverlayNode
+var _cliff_sprite: Sprite2D
+var _repair_sprite: Sprite2D
 var _turn_indicator_layer: TurnIndicatorLayer
 
 var _active_segment_type: String = SEGMENT_STRAIGHT
 var _active_transitions: Array[Dictionary] = []
+var _seam_highlights: Array[Dictionary] = []
 var _song_time_sec: float = 0.0
 var _scroll_phase: float = 0.0
+
+
+class SeamOverlayNode extends Node2D:
+	var highlights: Array[Dictionary] = []
+	var song_time: float = 0.0
+
+	func _draw() -> void:
+		for item: Dictionary in highlights:
+			var y: float = float(item.get("y", 600.0))
+			var center_x: float = float(item.get("x", 600.0))
+			var half_w: float = float(item.get("half_width", 110.0))
+			var color: Color = item.get("color", Color("#5be5ff"))
+			var fx_mode: String = String(item.get("fx_mode", "seam_smooth"))
+			var alpha: float = clampf(float(item.get("alpha", 0.65)), 0.0, 1.0)
+			var p0: Vector2 = Vector2(center_x - half_w, y)
+			var p1: Vector2 = Vector2(center_x + half_w, y)
+
+			if fx_mode == "cliff_warning_cut":
+				var pulse: float = 0.65 + 0.35 * sin(song_time * 16.0)
+				draw_line(p0, p1, Color(color, 0.35 * alpha * pulse), 16.0, true)
+				draw_dashed_line(p0, p1, Color(color, 0.92 * alpha), 4.0, 12.0)
+			elif fx_mode == "repair_bridge_glow":
+				var glow: float = 0.72 + 0.28 * sin(song_time * 11.0)
+				draw_line(p0, p1, Color(color, 0.30 * alpha * glow), 18.0, true)
+				draw_line(p0, p1, Color(Color.WHITE, 0.80 * alpha * glow), 3.0, true)
+			else:
+				draw_line(p0, p1, Color(color, 0.28 * alpha), 10.0, true)
+				draw_line(p0, p1, Color(color, 0.72 * alpha), 2.5, true)
 
 
 class TurnIndicatorLayer extends Node2D:
@@ -67,7 +109,6 @@ class TurnIndicatorLayer extends Node2D:
 	var approach_progress: float = 0.0
 	var time_to_node: float = 0.0
 	var has_target_node: bool = false
-	var scroll_phase: float = 0.0
 	var song_time: float = 0.0
 	var contact_anchor: Vector2 = Vector2(695.0, 405.0)
 	var left_arrow_tex: Texture2D
@@ -80,7 +121,6 @@ class TurnIndicatorLayer extends Node2D:
 		progress: float,
 		dt_to_node: float,
 		from_node: bool,
-		phase: float,
 		t_sec: float,
 		anchor: Vector2
 	) -> void:
@@ -90,11 +130,13 @@ class TurnIndicatorLayer extends Node2D:
 		approach_progress = clampf(progress, 0.0, 1.15)
 		time_to_node = dt_to_node
 		has_target_node = from_node
-		scroll_phase = phase
 		song_time = t_sec
 		contact_anchor = anchor
 		visible = active
 		queue_redraw()
+
+	func is_in_judge_zone() -> bool:
+		return active and has_target_node and absf(time_to_node) <= 0.28
 
 	func _draw() -> void:
 		if not active:
@@ -102,82 +144,11 @@ class TurnIndicatorLayer extends Node2D:
 
 		var is_left: bool = direction == "left"
 		var accent: Color = LEFT_ACCENT if is_left else RIGHT_ACCENT
-		var intensity: float = lerpf(0.55, 1.0, clampf(approach_progress, 0.0, 1.0)) if has_target_node else 0.78
-		var in_judge_zone: bool = has_target_node and absf(time_to_node) <= 0.28
-		var pulse: float = 0.86 + 0.14 * sin(song_time * (14.0 if in_judge_zone else 6.0))
-		# T1 & T4: 去掉旧 2D 斜轨引导丝带，保留稳态转向提示牌
+		var intensity: float = lerpf(0.45, 1.0, clampf(approach_progress, 0.0, 1.0)) if has_target_node else 0.72
+		var in_judge_zone: bool = has_target_node and is_in_judge_zone()
+		var pulse: float = 0.78 + 0.22 * sin(song_time * (18.0 if in_judge_zone else 9.0))
+
 		_draw_floating_sign(is_left, accent, intensity, pulse, in_judge_zone)
-
-	func _draw_guidance_light_strip(is_left: bool, accent: Color, intensity: float, pulse: float) -> void:
-		var anchor_delta: Vector2 = contact_anchor - Vector2(TRACK_CENTER_ROWS[0].y, TRACK_CENTER_ROWS[0].x)
-		var left_edge: PackedVector2Array = PackedVector2Array()
-		var right_edge: PackedVector2Array = PackedVector2Array()
-		var center_pts: PackedVector2Array = PackedVector2Array()
-
-		var row_count: int = TRACK_CENTER_ROWS.size()
-		for i: int in range(row_count):
-			var row: Vector3 = TRACK_CENTER_ROWS[i]
-			var depth_from_nose: float = float(i) / float(row_count - 1) # 0 at nose, 1 at bottom
-			var progress: float = 1.0 - depth_from_nose
-			var base_x: float = row.y if is_left else row.z
-			var center: Vector2 = Vector2(base_x, row.x) + anchor_delta * progress
-			var half_w: float = lerpf(24.0, 92.0, depth_from_nose)
-			center_pts.append(center)
-			left_edge.append(center - Vector2(half_w, 0.0))
-			right_edge.append(center + Vector2(half_w, 0.0))
-
-		# Translucent perspective ribbon polygon along the target branch rail.
-		for i: int in range(row_count - 1):
-			var d0: float = float(i) / float(row_count - 1)
-			var d1: float = float(i + 1) / float(row_count - 1)
-			var wave0: float = 0.65 + 0.35 * sin((d0 * 5.0 + song_time * 4.5) * PI)
-			var wave1: float = 0.65 + 0.35 * sin((d1 * 5.0 + song_time * 4.5) * PI)
-			var fade0: float = smoothstep(0.0, 0.12, d0) * smoothstep(0.0, 0.14, 1.0 - d0)
-			var fade1: float = smoothstep(0.0, 0.12, d1) * smoothstep(0.0, 0.14, 1.0 - d1)
-			var a0: float = 0.24 * intensity * pulse * wave0 * maxf(fade0, 0.18)
-			var a1: float = 0.24 * intensity * pulse * wave1 * maxf(fade1, 0.18)
-			var quad: PackedVector2Array = PackedVector2Array([
-				left_edge[i], right_edge[i], right_edge[i + 1], left_edge[i + 1],
-			])
-			var colors: PackedColorArray = PackedColorArray([
-				Color(accent, a0), Color(accent, a0), Color(accent, a1), Color(accent, a1),
-			])
-			draw_polygon(quad, colors)
-
-		# Glowing guide rails on left/right borders and crisp centerline.
-		draw_polyline(left_edge, Color(accent, 0.58 * intensity * pulse), 3.0, true)
-		draw_polyline(right_edge, Color(accent, 0.58 * intensity * pulse), 3.0, true)
-		draw_polyline(center_pts, Color(Color.WHITE, 0.32 * intensity * pulse), 2.2, true)
-
-	func _draw_flowing_arrows(is_left: bool, accent: Color, intensity: float, pulse: float) -> void:
-		var arrow_tex: Texture2D = left_arrow_tex if is_left else right_arrow_tex
-		var arrow_count: int = 5
-		var flow_rate: float = scroll_phase * 0.75 + song_time * 0.35
-		for i: int in range(arrow_count):
-			var z: float = fposmod(float(i) / float(arrow_count) + flow_rate, 1.0)
-			var p0: Vector2 = _sample_rail_center(z, direction, contact_anchor)
-			var p1: Vector2 = _sample_rail_center(minf(z + 0.05, 1.0), direction, contact_anchor)
-			var tangent: Vector2 = p1 - p0
-			var edge_fade: float = smoothstep(0.0, 0.12, z) * smoothstep(0.0, 0.15, 1.0 - z)
-			var depth_scale: float = lerpf(1.15, 0.44, z)
-			var arrow_alpha: float = edge_fade * intensity * (0.65 + 0.35 * pulse)
-			if arrow_alpha <= 0.02:
-				continue
-
-			if arrow_tex != null:
-				var draw_sz: Vector2 = Vector2(58.0, 34.0) * depth_scale
-				var tint: Color = Color(accent.lerp(Color.WHITE, 0.38), arrow_alpha)
-				draw_texture_rect(arrow_tex, Rect2(p0 - draw_sz * 0.5, draw_sz), false, tint)
-			else:
-				var forward: Vector2 = tangent.normalized() if tangent.length_squared() > 0.001 else Vector2(0.0, -1.0)
-				var side: Vector2 = Vector2(-forward.y, forward.x)
-				var sz: float = 24.0 * depth_scale
-				var chevron: PackedVector2Array = PackedVector2Array([
-					p0 - forward * sz * 0.45 - side * sz * 0.85,
-					p0 + forward * sz * 0.55,
-					p0 - forward * sz * 0.45 + side * sz * 0.85,
-				])
-				draw_polyline(chevron, Color(accent, arrow_alpha), maxf(2.5, 4.5 * depth_scale), true)
 
 	func _draw_floating_sign(
 		is_left: bool,
@@ -250,24 +221,6 @@ class TurnIndicatorLayer extends Node2D:
 		var bar_color: Color = Color.WHITE if in_judge_zone and pulse > 0.88 else accent
 		draw_rect(fill_rect, Color(bar_color, 0.95 * intensity))
 
-	static func _sample_rail_center(z: float, turn_dir: String, anchor: Vector2) -> Vector2:
-		var proj: Dictionary = _PERSPECTIVE_MATH.project_track_point(z, anchor)
-		var scale_factor: float = float(proj["scale"])
-		var progress: float = clampf(inverse_lerp(1.35, 0.36, scale_factor), 0.0, 1.0)
-		var first: Vector3 = TRACK_CENTER_ROWS[0]
-		var last: Vector3 = TRACK_CENTER_ROWS[TRACK_CENTER_ROWS.size() - 1]
-		var y: float = lerpf(last.x, first.x, progress)
-		var x: float = first.y if turn_dir == "left" else first.z
-		for i: int in range(1, TRACK_CENTER_ROWS.size()):
-			var lower: Vector3 = TRACK_CENTER_ROWS[i]
-			if y <= lower.x:
-				var upper: Vector3 = TRACK_CENTER_ROWS[i - 1]
-				var t: float = inverse_lerp(upper.x, lower.x, y)
-				x = lerpf(upper.y, lower.y, t) if turn_dir == "left" else lerpf(upper.z, lower.z, t)
-				break
-		return Vector2(x, y) + (anchor - Vector2(first.y, first.x)) * progress
-
-
 func _ready() -> void:
 	_ensure_built()
 
@@ -276,6 +229,40 @@ func _ensure_built() -> void:
 	if _built:
 		return
 	_built = true
+
+	_slice_overlay_root = Node2D.new()
+	_slice_overlay_root.name = "SliceOverlayRoot"
+	_slice_overlay_root.z_index = 1
+	add_child(_slice_overlay_root)
+
+	_load_and_slice_track_textures()
+
+	var band_count: int = SLICE_Y_BOUNDS.size() - 1
+	for i: int in range(band_count):
+		var sp := Polygon2D.new()
+		sp.name = "TrackSlice_%02d" % i
+		sp.visible = false
+		_slice_overlay_root.add_child(sp)
+		_slice_sprites.append(sp)
+
+	_seam_overlay = SeamOverlayNode.new()
+	_seam_overlay.name = "AutoBrushSeamOverlay"
+	_seam_overlay.z_index = 2
+	add_child(_seam_overlay)
+
+	_cliff_sprite = Sprite2D.new()
+	_cliff_sprite.name = "ProceduralCliffOverlay"
+	_cliff_sprite.texture = _source_textures.get(SEGMENT_CLIFF)
+	_cliff_sprite.z_index = 3
+	_cliff_sprite.visible = false
+	add_child(_cliff_sprite)
+
+	_repair_sprite = Sprite2D.new()
+	_repair_sprite.name = "ProceduralRepairOverlay"
+	_repair_sprite.texture = _source_textures.get(SEGMENT_REPAIR)
+	_repair_sprite.z_index = 4
+	_repair_sprite.visible = false
+	add_child(_repair_sprite)
 
 	_turn_indicator_layer = TurnIndicatorLayer.new()
 	_turn_indicator_layer.name = "TurnIndicatorLayer"
@@ -287,10 +274,10 @@ func _ensure_built() -> void:
 	reset_state()
 
 
-# Legacy slice inspection API. The live stage never instantiates draft sprites.
 func _load_and_slice_track_textures() -> void:
-	if not _slice_cache.is_empty():
-		return
+	_source_textures.clear()
+	_slice_cache.clear()
+	_slices_by_type.clear()
 
 	var band_count: int = SLICE_Y_BOUNDS.size() - 1
 	var total_depth_h: float = SLICE_Y_BOUNDS[band_count] - SLICE_Y_BOUNDS[0]
@@ -302,9 +289,11 @@ func _load_and_slice_track_textures() -> void:
 		var tex: Texture2D = _load_tex(TRACK_PATH + file_name, prefer_source)
 		if tex == null:
 			continue
+		_source_textures[track_type] = tex
 		var tex_size: Vector2 = tex.get_size()
 		var is_full_viewport: bool = tex_size.y >= SLICE_Y_BOUNDS[band_count] - 1.0
 
+		var list: Array[AtlasTexture] = []
 		for i: int in range(band_count):
 			var y0: float = SLICE_Y_BOUNDS[i]
 			var y1: float = SLICE_Y_BOUNDS[i + 1]
@@ -318,17 +307,19 @@ func _load_and_slice_track_textures() -> void:
 			atlas.atlas = tex
 			atlas.region = Rect2(0.0, y0, tex_size.x, y1 - y0)
 			atlas.filter_clip = true
+			list.append(atlas)
 			_slice_cache["%s:%d" % [track_type, i]] = atlas
+		_slices_by_type[track_type] = list
 
 
 func get_slice_texture(track_type: String, slice_index: int) -> AtlasTexture:
-	_load_and_slice_track_textures()
+	_ensure_built()
 	var key: String = "%s:%d" % [normalize_segment_type(track_type), slice_index]
 	return _slice_cache.get(key) as AtlasTexture
 
 
 func get_slice_count() -> int:
-	_load_and_slice_track_textures()
+	_ensure_built()
 	return _slice_cache.size()
 
 
@@ -350,10 +341,21 @@ func reset_state() -> void:
 	_ensure_built()
 	_active_segment_type = SEGMENT_STRAIGHT
 	_active_transitions.clear()
+	_brush_spans.clear()
+	queue_redraw()
+	_seam_highlights.clear()
 	_song_time_sec = 0.0
 	_scroll_phase = 0.0
+	_hide_all_slice_sprites()
+	if _cliff_sprite != null:
+		_cliff_sprite.visible = false
+	if _repair_sprite != null:
+		_repair_sprite.visible = false
+	_seam_overlay.highlights = []
+	_seam_overlay.song_time = _song_time_sec
+	_seam_overlay.queue_redraw()
 	if _turn_indicator_layer != null:
-		_turn_indicator_layer.configure_state(false, "left", 0, 0.0, 0.0, false, 0.0, 0.0, train_nose_contact_anchor)
+		_turn_indicator_layer.configure_state(false, "left", 0, 0.0, 0.0, false, 0.0, train_nose_contact_anchor)
 
 
 func sync_timeline(
@@ -367,12 +369,17 @@ func sync_timeline(
 	_ensure_built()
 	_song_time_sec = maxf(song_time_sec, 0.0)
 	_scroll_phase = scroll_phase
+	_sync_visual_brush(chart)
+	_hide_all_slice_sprites()
+	_seam_highlights.clear()
+	_cliff_sprite.visible = false
+	_repair_sprite.visible = false
 
 	var normalized_lever: String = lever_state if lever_state == "left" or lever_state == "right" else "center"
 	var chart_segments: Array = _extract_chart_segments(chart)
 	_active_transitions = resolve_auto_brush_transitions(chart_segments)
 
-	# 1. Inspect upcoming chart node for turn guidance.
+	# 1. Inspect upcoming chart node for pre-lay branch slices & turn guidance.
 	var next_node_info: Dictionary = _find_upcoming_turn_node(_song_time_sec, chart, resolved_ids)
 	var has_upcoming_node: bool = bool(next_node_info.get("found", false))
 	var upcoming_dir: String = String(next_node_info.get("direction", "left"))
@@ -404,7 +411,16 @@ func sync_timeline(
 	else:
 		_active_segment_type = SEGMENT_STRAIGHT
 
-	# T4: 轨道本体已切换至 3D 舞台单节直轨拼接渲染，不再叠加旧 2D 草稿轨道切片。
+	# 4. Render procedural perspective slices & rule-tile overlays ONLY when needed
+	#    (keeps normal straight cruising visually clean without obstructing base art).
+	if _active_segment_type == SEGMENT_CLIFF or (seg_is_approaching and seg_type == SEGMENT_CLIFF):
+		var cliff_z: float = 0.92 if hazard_state == "cliff_fall" else clampf(seg_z, 0.08, 0.96)
+		_render_cliff_overlay(cliff_z, normalized_lever, hazard_state == "cliff_fall")
+	elif _active_segment_type == SEGMENT_REPAIR or (seg_is_approaching and seg_type == SEGMENT_REPAIR):
+		var repair_z: float = 0.85 if hazard_state == "recover" else clampf(seg_z, 0.08, 0.95)
+		_render_repair_overlay(repair_z, normalized_lever, hazard_state == "recover")
+
+	# Turn nodes take precedence over the explicit segment preview.
 	var turn_type: String = SEGMENT_STRAIGHT
 	var turn_z: float = 0.0
 	if has_upcoming_node:
@@ -420,9 +436,34 @@ func sync_timeline(
 
 	var has_turn: bool = turn_type != SEGMENT_STRAIGHT
 	var turn_direction: String = "left" if turn_type == SEGMENT_LEFT_TURN else "right"
+	if has_turn:
+		if normalized_lever != turn_direction:
+			_render_prelay_branch_slices(turn_type, turn_z, turn_direction)
+		else:
+			_render_locked_turn_seam(turn_z, turn_direction)
 
+	# Render any auto-brush transition seams approaching within 1.8s.
+	for transition: Dictionary in _active_transitions:
+		var t_sec: float = float(transition.get("transition_time_sec", -999.0))
+		var dt_tr: float = t_sec - _song_time_sec
+		if dt_tr >= -0.15 and dt_tr <= 1.8:
+			var tz: float = clampf(1.0 - dt_tr / 1.8, 0.05, 0.98)
+			var dir_hint: String = "left" if String(transition.get("to_type", "")) == SEGMENT_LEFT_TURN else "right"
+			var pt: Vector2 = _project_rail(tz, dir_hint)
+			_seam_highlights.append({
+				"x": pt.x,
+				"y": pt.y,
+				"half_width": lerpf(120.0, 42.0, tz),
+				"color": transition.get("accent_color", LEFT_ACCENT),
+				"fx_mode": String(transition.get("fx_mode", "seam_smooth")),
+				"alpha": smoothstep(0.0, 0.15, tz) * smoothstep(0.0, 0.12, 1.0 - tz),
+			})
 
-	# 仅保留转向浮动提示牌（去掉旧 2D 草稿贴片和地毯式斜带）
+	_seam_overlay.highlights = _seam_highlights
+	_seam_overlay.song_time = _song_time_sec
+	_seam_overlay.queue_redraw()
+
+	# Keep the sign aligned with the current perspective projection.
 	_turn_indicator_layer.configure_state(
 		has_turn or normalized_lever != "center",
 		turn_direction if has_turn else normalized_lever,
@@ -430,10 +471,106 @@ func sync_timeline(
 		turn_z if has_turn else 0.65,
 		upcoming_dt if has_upcoming_node else 0.0,
 		has_upcoming_node,
-		_scroll_phase,
 		_song_time_sec,
-		train_nose_contact_anchor
+		perspective_config.project_art_point(train_nose_contact_anchor, train_nose_contact_anchor)
 	)
+
+
+func _render_prelay_branch_slices(track_type: String, approach_z: float, direction: String) -> void:
+	var slices: Variant = _slices_by_type.get(track_type)
+	if not (slices is Array):
+		return
+	var slice_list: Array = slices
+	var band_count: int = slice_list.size()
+	if band_count == 0:
+		return
+
+	# approach_z goes 0.0 (foreground/bottom slice band_count-1) -> 1.0 (nose/top slice 0).
+	var center_band_f: float = lerpf(float(band_count - 1), 0.0, clampf(approach_z, 0.0, 1.0))
+	var accent: Color = LEFT_ACCENT if direction == "left" else RIGHT_ACCENT
+	var tint: Color = Color.WHITE.lerp(accent, 0.25)
+
+	for i: int in range(mini(band_count, _slice_sprites.size())):
+		var dist: float = absf(float(i) - center_band_f)
+		if dist > 2.6:
+			continue
+		var weight: float = clampf(1.0 - dist / 2.6, 0.0, 1.0)
+		var alpha: float = weight * lerpf(0.32, 0.62, clampf(approach_z, 0.0, 1.0))
+		var sp := _slice_sprites[i]
+		sp.texture = slice_list[i] as Texture2D
+		var pos := Vector2(0.0, SLICE_Y_BOUNDS[i])
+		update_art_mesh(sp, Rect2(pos, Vector2(sp.texture.get_width(), SLICE_Y_BOUNDS[i + 1] - pos.y)))
+		sp.modulate = Color(tint.r, tint.g, tint.b, alpha)
+		sp.visible = alpha > 0.03
+
+	var seam_pt: Vector2 = _project_rail(clampf(approach_z, 0.05, 0.96), direction)
+	_seam_highlights.append({
+		"x": seam_pt.x,
+		"y": seam_pt.y,
+		"half_width": lerpf(118.0, 40.0, clampf(approach_z, 0.0, 1.0)),
+		"color": accent,
+		"fx_mode": "turn_feather",
+		"alpha": 0.72,
+	})
+
+
+func _render_locked_turn_seam(approach_z: float, direction: String) -> void:
+	var accent: Color = LEFT_ACCENT if direction == "left" else RIGHT_ACCENT
+	var seam_pt: Vector2 = _project_rail(clampf(approach_z, 0.05, 0.96), direction)
+	_seam_highlights.append({
+		"x": seam_pt.x,
+		"y": seam_pt.y,
+		"half_width": lerpf(104.0, 34.0, clampf(approach_z, 0.0, 1.0)),
+		"color": accent,
+		"fx_mode": "seam_smooth",
+		"alpha": 0.55,
+	})
+
+
+func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool) -> void:
+	var dir_hint: String = "left" if lever_state == "left" else "right"
+	var proj_pt: Vector2 = _project_rail(cliff_z, dir_hint)
+	var depth_scale: float = lerpf(1.25, 0.48, cliff_z)
+	if _cliff_sprite.texture != null:
+		_cliff_sprite.position = proj_pt
+		_cliff_sprite.scale = Vector2.ONE * (depth_scale * 0.85)
+		_cliff_sprite.modulate = Color(1.0, 0.88, 0.85, 0.95 if is_falling else 0.82)
+		_cliff_sprite.visible = true
+
+	_seam_highlights.append({
+		"x": proj_pt.x,
+		"y": proj_pt.y,
+		"half_width": lerpf(135.0, 52.0, cliff_z),
+		"color": CLIFF_ACCENT,
+		"fx_mode": "cliff_warning_cut",
+		"alpha": 0.95,
+	})
+
+
+func _render_repair_overlay(repair_z: float, lever_state: String, is_recovering: bool) -> void:
+	var dir_hint: String = "left" if lever_state == "left" else "right"
+	var proj_pt: Vector2 = _project_rail(repair_z, dir_hint)
+	var depth_scale: float = lerpf(1.20, 0.46, repair_z)
+	if _repair_sprite.texture != null:
+		var shimmer: float = 0.72 + 0.28 * sin(_song_time_sec * 12.0)
+		_repair_sprite.position = proj_pt
+		_repair_sprite.scale = Vector2.ONE * (depth_scale * 0.92)
+		_repair_sprite.modulate = Color(0.85, 1.0, 0.96, (0.92 if is_recovering else 0.78) * shimmer)
+		_repair_sprite.visible = true
+
+	_seam_highlights.append({
+		"x": proj_pt.x,
+		"y": proj_pt.y,
+		"half_width": lerpf(130.0, 48.0, repair_z),
+		"color": REPAIR_ACCENT,
+		"fx_mode": "repair_bridge_glow",
+		"alpha": 0.90,
+	})
+
+
+func _hide_all_slice_sprites() -> void:
+	for sp: Polygon2D in _slice_sprites:
+		sp.visible = false
 
 
 func _find_upcoming_turn_node(song_time_sec: float, chart: _CHART_DATA, resolved_ids: Dictionary) -> Dictionary:
@@ -444,7 +581,7 @@ func _find_upcoming_turn_node(song_time_sec: float, chart: _CHART_DATA, resolved
 	var best_lead: float = 2.0
 
 	for node: _CHART_DATA.ChartNodeData in chart.nodes:
-		if node == null or node.direction not in ["left", "right"]:
+		if node == null or node.direction not in ["left", "right"] or _CHART_DATA.is_startup_gate_part(node.part_id):
 			continue
 		if resolved_ids.has(node.id) and (resolved_ids[node.id] != "hit" or song_time_sec > node.time_sec):
 			continue
@@ -578,14 +715,145 @@ static func resolve_auto_brush_transitions(segments: Array) -> Array[Dictionary]
 	return transitions
 
 
+func _project_rail(z: float, direction: String) -> Vector2:
+	return perspective_config.project_art_point(
+		sample_rail_center(z, direction, train_nose_contact_anchor), train_nose_contact_anchor
+	)
+
+
+func project_lane(z: float, lane: int) -> Vector2:
+	var base := _project_rail(z, "center")
+	var left := _project_rail(z, "left")
+	var far_width := perspective_config.width_multiplier(0.0)
+	var spacing := clampf(base.x - left.x, 54.0 * far_width, 198.0 * perspective_config.width_multiplier(1.0))
+	if lane < 0:
+		base.x = minf(left.x, base.x - 54.0 * far_width)
+	else:
+		base.x += lane * spacing
+	return base
+
+
+func update_art_mesh(mesh: Polygon2D, art_rect: Rect2) -> void:
+	# Keep UVs in painted coordinates and deform the rows in screen space.
+	var rows: Array[float] = [art_rect.position.y, art_rect.end.y]
+	for row: Vector3 in TRACK_CENTER_ROWS:
+		if row.x > art_rect.position.y and row.x < art_rect.end.y:
+			rows.append(row.x)
+	var anchor_y := train_nose_contact_anchor.y
+	if anchor_y > art_rect.position.y and anchor_y < art_rect.end.y and not rows.has(anchor_y):
+		rows.append(anchor_y)
+	rows.sort()
+	var vertices := PackedVector2Array()
+	var uv := PackedVector2Array()
+	var bands: Array[PackedInt32Array] = []
+	for y: float in rows:
+		for x: float in [art_rect.position.x, art_rect.end.x]:
+			var point := Vector2(x, y)
+			vertices.append(perspective_config.project_art_point(point, train_nose_contact_anchor))
+			uv.append((point - art_rect.position) / art_rect.size * mesh.texture.get_size())
+	for i: int in range(0, vertices.size() - 2, 2):
+		bands.append(PackedInt32Array([i, i + 1, i + 3, i + 2]))
+	mesh.polygon = vertices
+	mesh.uv = uv
+	mesh.polygons = bands
+
+
+func get_brush_spans() -> Array[Dictionary]:
+	return _brush_spans.duplicate(true)
+
+
+func _sync_visual_brush(chart: _CHART_DATA) -> void:
+	_brush_spans.clear()
+	queue_redraw()
+	if chart == null:
+		return
+	for segment: _CHART_DATA.VisualTrackSegmentData in chart.visual_tracks:
+		if segment == null:
+			continue
+		var near_z := perspective_config.event_depth(segment.end_sec, _scroll_phase, BRUSH_LEAD_SEC)
+		var far_z := perspective_config.event_depth(segment.start_sec, _scroll_phase, BRUSH_LEAD_SEC)
+		var clipped := Vector2(maxf(0.0, near_z), minf(BRUSH_FAR_Z, far_z))
+		if clipped.x >= clipped.y:
+			continue
+		_brush_spans.append({
+			"lane": segment.lane, "style": segment.style, "depths": clipped, "segment_near": near_z,
+		})
+	_brush_spans.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["depths"].y > b["depths"].y
+	)
+
+
+func _draw() -> void:
+	for span: Dictionary in _brush_spans:
+		var lane: int = span["lane"]
+		var depths: Vector2 = span["depths"]
+		var style: String = span["style"]
+		var bed := Color(0.24, 0.22, 0.20, 0.56)
+		var bed_width := 1.0
+		if style == "cliff_gap":
+			bed = Color("#231a20")
+			bed_width = 1.85
+		elif style == "repair_bridge":
+			bed = Color("#635143")
+		var rail_color := Color("#d1a98a") if style == "repair_bridge" else Color("#9a9281")
+		var steps := maxi(1, ceili((depths.y - depths.x) * 28.0))
+		# Back-to-front strips track the curved painted rail and its changing width.
+		for i: int in range(steps, 0, -1):
+			var far_z := lerpf(depths.x, depths.y, float(i) / steps)
+			var near_z := lerpf(depths.x, depths.y, float(i - 1) / steps)
+			_draw_brush_strip(lane, near_z, far_z, -bed_width, bed_width, bed)
+			if style != "cliff_gap":
+				for rail: float in [-0.63, 0.63]:
+					_draw_brush_strip(lane, near_z, far_z, rail - 0.10, rail + 0.10, rail_color)
+		if style == "cliff_gap":
+			var segment_near: float = span["segment_near"]
+			if is_equal_approx(depths.x, segment_near):
+				var edge_end := minf(depths.x + 0.035, depths.y)
+				_draw_brush_strip(lane, depths.x, edge_end, -bed_width, bed_width, Color("#bc7162"))
+		else:
+			_draw_brush_sleepers(lane, depths, span["segment_near"], style == "repair_bridge")
+
+
+func _draw_brush_sleepers(lane: int, depths: Vector2, segment_near: float, bridge: bool) -> void:
+	var step := (0.11 if bridge else 0.19) * perspective_config.scroll_multiplier()
+	var far_z := depths.x + fposmod(segment_near - depths.x, step)
+	while far_z < depths.y:
+		var point := project_lane(far_z, lane)
+		var width := _brush_half_width(far_z) * (0.98 if bridge else 0.86)
+		var color := Color("#d2a36a") if bridge else Color("#8a7661")
+		draw_line(point - Vector2(width, 0.0), point + Vector2(width, 0.0), color, maxf(1.0, width * 0.11), true)
+		far_z += step
+
+
+func _draw_brush_strip(lane: int, near_z: float, far_z: float, left: float, right: float, color: Color) -> void:
+	var near := project_lane(near_z, lane)
+	var far := project_lane(far_z, lane)
+	if absf(near.y - far.y) < 0.02:
+		return
+	var near_width := _brush_half_width(near_z)
+	var far_width := _brush_half_width(far_z)
+	draw_colored_polygon(PackedVector2Array([
+		near + Vector2(left * near_width, 0.0), near + Vector2(right * near_width, 0.0),
+		far + Vector2(right * far_width, 0.0), far + Vector2(left * far_width, 0.0),
+	]), color)
+
+
+func _brush_half_width(z: float) -> float:
+	var scale_factor := float(_PERSPECTIVE_MATH.project_track_point(z, train_nose_contact_anchor)["scale"])
+	var foreground := clampf(inverse_lerp(0.36, 1.35, scale_factor), 0.0, 1.0)
+	return scale_factor * perspective_config.width_multiplier(foreground) * 36.0
+
+
 static func sample_rail_center(z: float, direction: String, contact_anchor: Vector2) -> Vector2:
 	var proj: Dictionary = _PERSPECTIVE_MATH.project_track_point(z, contact_anchor)
 	var scale_factor: float = float(proj["scale"])
-	var progress: float = clampf(inverse_lerp(1.35, 0.36, scale_factor), 0.0, 1.0)
+	var progress: float = inverse_lerp(1.35, 0.36, scale_factor)
 	var first: Vector3 = TRACK_CENTER_ROWS[0]
 	var last: Vector3 = TRACK_CENTER_ROWS[TRACK_CENTER_ROWS.size() - 1]
 	var y: float = lerpf(last.x, first.x, progress)
 	var x: float = first.y if direction == "left" else first.z
+	if z >= 1.0:
+		return Vector2(contact_anchor.x, y + contact_anchor.y - first.x)
 	for i: int in range(1, TRACK_CENTER_ROWS.size()):
 		var lower: Vector3 = TRACK_CENTER_ROWS[i]
 		if y <= lower.x:

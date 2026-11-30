@@ -62,15 +62,11 @@ const TRACK_PROP_IDS: PackedStringArray = Chart.VALID_TRACK_PROP_TYPES
 const TRACK_PROP_LABELS: PackedStringArray = ["杂草 (+)", "蝙蝠 (-)"]
 
 
-# T9: 交互式透视面积可视化拖拽框（实时控制 3D 摄像机视角与元件缩小区域）
+# T9: 交互式透视面积可视化拖拽框（实时控制 2D 舞台投影与元件缩放）
 class PerspectiveAreaGuide extends Control:
 	signal area_edited()
 
 	const HANDLE_RADIUS: float = 18.0
-	# Keep the width handles and their hit areas clear of the right rhythm chart.
-	const MAX_GUIDE_HALF_WIDTH: float = 1110.0 - VIEWPORT_SIZE.x * 0.5 - HANDLE_RADIUS - 4.0
-	const GUIDE_COMPRESSION_START: float = 360.0
-
 	var config: PerspectiveMathLib.PerspectiveConfig = null
 	var _drag_handle: String = ""
 	var _drag_offset: float = 0.0
@@ -80,23 +76,7 @@ class PerspectiveAreaGuide extends Control:
 		visible = false
 
 	func _stage_quad() -> PackedVector2Array:
-		var quad: PackedVector2Array = config.get_area_trapezoid(size)
-		var center_x: float = size.x * 0.5
-		var far_half: float = _stage_half_width(config.get_guide_width(true, size) * 0.5)
-		var near_half: float = _stage_half_width(config.get_guide_width(false, size) * 0.5)
-		quad[0].x = center_x - far_half
-		quad[1].x = center_x + far_half
-		quad[2].x = center_x + near_half
-		quad[3].x = center_x - near_half
-		return quad
-
-	func _stage_half_width(projected_half_width: float) -> float:
-		# Compress wide projections so the handle keeps moving as the camera changes.
-		if projected_half_width <= GUIDE_COMPRESSION_START:
-			return maxf(projected_half_width, 30.0)
-		var excess: float = projected_half_width - GUIDE_COMPRESSION_START
-		var clearance: float = MAX_GUIDE_HALF_WIDTH - GUIDE_COMPRESSION_START
-		return GUIDE_COMPRESSION_START + clearance * excess / (clearance + excess)
+		return config.get_area_trapezoid(size)
 
 	func _has_point(point: Vector2) -> bool:
 		if config == null:
@@ -117,16 +97,15 @@ class PerspectiveAreaGuide extends Control:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
 					var quad: PackedVector2Array = _stage_quad()
-					var projected: PackedVector2Array = config.get_area_trapezoid(size)
 					if mb.position.distance_to(quad[0].lerp(quad[1], 0.5)) <= HANDLE_RADIUS:
 						_drag_handle = "vanish_y"
 						_drag_offset = config.get_horizon_ratio() - mb.position.y / size.y
 						accept_event()
-					elif _hits_width_handle(mb.position, quad, projected, 0, 1):
+					elif _hits_width_handle(mb.position, quad, 0, 1):
 						_drag_handle = "far_w"
 						_drag_offset = config.get_guide_width(true, size) - 2.0 * absf(mb.position.x - size.x * 0.5)
 						accept_event()
-					elif _hits_width_handle(mb.position, quad, projected, 3, 2):
+					elif _hits_width_handle(mb.position, quad, 3, 2):
 						_drag_handle = "near_w"
 						_drag_offset = config.get_guide_width(false, size) - 2.0 * absf(mb.position.x - size.x * 0.5)
 						accept_event()
@@ -145,9 +124,8 @@ class PerspectiveAreaGuide extends Control:
 			area_edited.emit()
 			accept_event()
 
-	func _hits_width_handle(point: Vector2, quad: PackedVector2Array, projected: PackedVector2Array, left: int, right: int) -> bool:
-		return point.distance_to(quad[left]) <= HANDLE_RADIUS or point.distance_to(quad[right]) <= HANDLE_RADIUS \
-			or point.distance_to(projected[left]) <= HANDLE_RADIUS or point.distance_to(projected[right]) <= HANDLE_RADIUS
+	func _hits_width_handle(point: Vector2, quad: PackedVector2Array, left: int, right: int) -> bool:
+		return point.distance_to(quad[left]) <= HANDLE_RADIUS or point.distance_to(quad[right]) <= HANDLE_RADIUS
 
 	func _draw() -> void:
 		if not visible or config == null:
@@ -1278,11 +1256,10 @@ func _build_perspective_panel() -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	pad.add_child(vbox)
 
-	vbox.add_child(_make_label("3D 镜头 · 拖拽消失点与近远端宽度", 13, Color(0.42, 0.94, 1.0, 1.0)))
-	_add_persp_slider(vbox, "视角 FOV (°)", "camera_fov", 25.0, 88.0, 0.5)
-	_add_persp_slider(vbox, "摄像机高度", "camera_height", 1.8, 11.0, 0.1)
-	_add_persp_slider(vbox, "摄像机距离", "camera_distance", 4.5, 18.0, 0.1)
-	_add_persp_slider(vbox, "俯仰角 (°)", "camera_pitch_deg", -45.0, 4.0, 0.5)
+	vbox.add_child(_make_label("2D 透视 · 拖拽消失点与近远端宽度", 13, Color(0.42, 0.94, 1.0, 1.0)))
+	_add_persp_slider(vbox, "消失点高度", "horizon", 0.08, 0.54, 0.01)
+	_add_persp_slider(vbox, "远端宽度", "far_width", 140.0, 440.0, 1.0)
+	_add_persp_slider(vbox, "近端宽度", "near_width", 450.0, 840.0, 1.0)
 	_add_persp_slider(vbox, "统一退行速度", "world_scroll_speed", 5.0, 36.0, 0.5)
 	_add_persp_slider(vbox, "元件/部件缩放", "prop_scale", 0.4, 2.2, 0.05)
 
@@ -1523,7 +1500,7 @@ func _build_bottom_dock() -> void:
 	clear_v_btn.pressed.connect(func() -> void: clear_visual_track_at_current_time(_selected_visual_lane))
 	visual_row.add_child(clear_v_btn)
 
-	_visual_info_label = _make_label("左/中/右三轨可并存，按统一 3D 透视退行", 12, Color(0.75, 0.92, 0.98))
+	_visual_info_label = _make_label("左/中/右三轨可并存，按统一 2D 透视退行", 12, Color(0.75, 0.92, 0.98))
 	_visual_info_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	visual_row.add_child(_visual_info_label)
 
@@ -1887,7 +1864,7 @@ func _on_reset_perspective_pressed() -> void:
 	_refresh_perspective_sliders()
 	if _perspective_guide != null:
 		_perspective_guide.queue_redraw()
-	set_status_message("已恢复默认透视与 3D 镜头参数")
+	set_status_message("已恢复默认 2D 透视")
 	perspective_changed.emit(_perspective_config)
 
 

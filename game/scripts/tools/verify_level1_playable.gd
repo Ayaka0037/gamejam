@@ -44,6 +44,14 @@ func _run_checks() -> void:
 		_finish(level)
 		return
 
+	# This harness advances the clock by hand. The audio server is covered by the V3 harness.
+	level.set_process(false)
+	var offline_audio := Node.new()
+	for child: Node in clock.get_children():
+		if child is AudioStreamPlayer:
+			clock.remove_child(child)
+			offline_audio.add_child(child)
+
 	# 2. Idle.
 	var stats: Dictionary = level.get_stats()
 	_check(level.get_game_state() == LevelControllerScript.GameState.IDLE, "02 初始待机")
@@ -59,9 +67,6 @@ func _run_checks() -> void:
 	level.step_simulation(LevelControllerScript.STARTUP_GATE_DURATION_SEC + 0.05)
 	_check(level.get_game_state() == LevelControllerScript.GameState.RUNNING, "03 栏子打开后进入行驶")
 	_check(clock.is_playing(), "03 音频时钟正在播放")
-	# Drive the logical clock only for exact input timestamps in the test.
-	var bgm := clock.get_node("BGM") as AudioStreamPlayer
-	bgm.stop()
 	# Advance to the first slot sample before retrying so a reset to zero is observable.
 	level.step_simulation(0.1)
 	var before_retry: float = clock.get_song_time_sec()
@@ -182,7 +187,6 @@ func _run_checks() -> void:
 	# 12. On a clean run, hit every later node 0.15s after the line.
 	level.start_level()
 	level.step_simulation(LevelControllerScript.STARTUP_GATE_DURATION_SEC + 0.05)
-	bgm.stop()
 	for index: int in range(chart.nodes.size()):
 		var node: Chart.ChartNodeData = chart.nodes[index]
 		var input_time := node.time_sec if index == 0 else node.time_sec + 0.15
@@ -194,20 +198,24 @@ func _run_checks() -> void:
 			and level.get_hazard_state() == LevelControllerScript.HazardState.NORMAL,
 			"12 %s 在 %.2fs 命中且未坠崖" % [node.id, input_time])
 
-	level.set_process(false)
 	clock.stop_and_reset()
-	# Let the audio server retire stopped playbacks before SceneTree quits.
-	await create_timer(0.10).timeout
+	offline_audio.free()
 	_finish(level)
 
 
 func _check_stage_layers(world: WorldStageViewScript) -> void:
-	var stage_3d := world.get_stage_3d()
-	_check(stage_3d != null and not stage_3d.uses_composite_train_texture()
-		and stage_3d.get_train_piece_mesh_count() >= 5,
-		"04 3D 舞台挂载并采用拆件方块列车")
-	_check(world.get_node_or_null("Stage3DViewport") is SubViewport, "04 3D 渲染视口就绪")
-	_check(world.get_node_or_null("SwitchmanLayer") != null, "04 扳道工稳态层就绪")
+	var layers := {
+		"BackgroundLayer": 0, "TrackPerspectiveLayer": 10, "ProceduralTrackLayer": 15,
+		"Pseudo3DTrainLayer": 20, "SwitchmanLayer": 30, "WorldPropsLayer": 40,
+	}
+	for layer_name: String in layers:
+		var layer := world.get_node_or_null(layer_name) as Node2D
+		_check(layer != null and layer.z_index == layers[layer_name], "04 2D 舞台层 " + layer_name)
+	var train := world.get_node_or_null("Pseudo3DTrainLayer/TrainComposite") as Polygon2D
+	_check(train != null and train.texture != null and train.uv.size() == 4
+		and train.get_parent().position == Vector2(695.0, 405.0)
+		and world.get_loaded_texture_count() >= 15, "04 手绘列车网格、车头锚点和舞台贴图就绪")
+	_check(world.get_switchman_position() == Vector2(900.0, 595.0), "04 扳道工稳态原位")
 
 
 func _check_perspective(anchor: Vector2) -> void:
