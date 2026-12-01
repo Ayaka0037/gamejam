@@ -41,22 +41,29 @@ func _run_checks() -> void:
 	bgm_player.stop()
 	_check("扳动拉杆" in level.get_guide_text(), "0~4s 显示转向引导文案")
 	_step_to(level, 5.0)
-	_check("杂物" in level.get_guide_text(), "4~9s 显示撞碎杂物引导文案")
+	_check("障碍" in level.get_guide_text(), "4~9s 显示另一条岔路障碍引导文案")
 	_step_to(level, 10.0)
 	_check("轨道接上" in level.get_guide_text(), "9~13s 显示悬崖接轨引导文案")
 	level.set_guided_mode(false)
 	_check(not level.is_guided_mode() and level.get_guide_text().is_empty(), "切换到开发者模式后隐藏引导文案")
 	level.set_guided_mode(true)
 
-	# 3. 杂草撞碎压扁动画 & 悬崖接轨由近到远补桥擦除
+	# 3. 障碍在另一条岔路 & 选对路线后视线左下拉回位 & 悬崖接轨由近到远补桥擦除
 	level.restart_level()
 	level.start_level()
 	level.step_simulation(Level.STARTUP_GATE_DURATION_SEC + 0.05)
 	bgm_player.stop()
-	_step_to(level, 2.62)
-	_check(level.world_view.has_active_crush_fx(), "撞到杂草 prop_01 后触发 0.12s 压扁动效")
-	level.step_simulation(0.15)
-	_check(not level.world_view.has_active_crush_fx(), "压扁动效在 0.12s 后正常结束")
+	var obs_node: Chart.ChartNodeData = level.get_chart().nodes[0]
+	_step_to(level, obs_node.time_sec - 0.5)
+	var obs_sprite := level.world_view.get_node_or_null("WorldPropsLayer/NodeProps/NodeProp_%s" % obs_node.id) as Sprite2D
+	var expected_obs_dir: String = "right" if obs_node.direction == "left" else "left"
+	var z_now: float = level.world_view.get_perspective_config().event_depth(
+		obs_node.time_sec, level.world_view.get_scroll_phase(), level.get_chart().get_node_lead_time(obs_node)
+	)
+	var expected_obs_pos: Vector2 = level.world_view._project_rail(z_now, expected_obs_dir)["pos"]
+	_check(obs_sprite != null and obs_sprite.visible and obs_sprite.position.distance_to(expected_obs_pos) < 2.0,
+		"节点障碍物显示在相反的另一条岔路上")
+	_check(level.get_chart().track_props.is_empty(), "第一关谱面已删除杂草与蝙蝠")
 
 	level.world_view.trigger_rail_connect_fx()
 	level.step_simulation(0.10)

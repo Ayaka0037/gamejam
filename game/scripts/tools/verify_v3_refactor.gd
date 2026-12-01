@@ -109,18 +109,17 @@ func _run_checks() -> void:
 	_check_turn_interruptions(level, world)
 	_check_world_movement(level, world)
 
-	# ===== T10 (live gameplay collision): 轨道部件撞击/避让加减分 =====
+	# ===== T10 (已移除杂草与蝙蝠): 验证第一关无草/蝙蝠干扰且正常接轨计分 =====
 	level.restart_level()
 	level.start_level()
 	level.step_simulation(0.75)
 	bgm.stop()
 	level.track_slots.set_slot_order([4, 2, 3, 1])
-	# 保持中轨(0)通过 t=2.6s 的杂草 prop_01 (+50)
 	_step_to(level, 2.65)
 	var s1: Dictionary = level.get_stats()
-	_check(int(s1["score"]) == 50 and int(s1["prop_hit_count"]) == 1,
-		"T10 中轨撞到杂草 prop_01 正确加 50 分")
-	# 在 t=4.25s 正常左转进入左轨(-1)并命中 node_01 (+100 -> 150)
+	_check(int(s1["score"]) == 0 and int(s1["prop_hit_count"]) == 0,
+		"T10 第一关已删除杂草与蝙蝠，无多余部件加减分")
+	# 在 t=4.25s 正常左转进入左轨(-1)并命中 node_01 (+100 -> 100)
 	_step_to(level, 4.25)
 	var key := InputEventKey.new()
 	key.keycode = KEY_W
@@ -131,14 +130,13 @@ func _run_checks() -> void:
 	key.keycode = KEY_W
 	Input.parse_input_event(key)
 	Input.flush_buffered_events()
-	_check(int(level.get_stats()["score"]) == 150 and level.get_current_lane() == -1
+	_check(int(level.get_stats()["score"]) == 100 and level.get_current_lane() == -1
 		and level.track_slots.get_active_slot() == 1,
 		"T6 槽位调序后，真实键盘按下立即按指针所在槽号判定并进入左轨")
-	# 在左轨通过 t=5.4s：撞到左轨杂草 prop_02 (+50 -> 200)，同时避开中轨蝙蝠 prop_03 (不扣分!)
 	_step_to(level, 5.60)
 	var s2: Dictionary = level.get_stats()
-	_check(int(s2["score"]) == 200 and int(s2["prop_hit_count"]) == 2 and int(s2["prop_avoid_count"]) == 1,
-		"T10 左轨撞到杂草(+50)且自然避开中轨蝙蝠(不扣分)")
+	_check(int(s2["score"]) == 100 and int(s2["prop_hit_count"]) == 0,
+		"T10 巡航期间无草/蝙蝠触发")
 
 	# ===== T6: 判定放宽、转向优先但错槽仍扣分掉崖 + 4 槽位自定义 =====
 	_check(is_equal_approx(FeelTuning.DEFAULT_JUDGE_WINDOW_SEC, 0.28)
@@ -150,7 +148,7 @@ func _run_checks() -> void:
 	_step_to(level, 6.48)
 	level.submit_lever_input("right")
 	_check(level.get_hazard_state() == Level.HazardState.CLIFF_FALL
-		and int(level.get_stats()["score"]) == 150
+		and int(level.get_stats()["score"]) == 50
 		and int(level.get_stats()["combo"]) == 0
 		and "槽位错" in level.get_last_feedback_text() and "方向正确" in level.get_last_feedback_text(),
 		"T6 方向正确但选轨槽未对齐：依旧失败扣分掉崖，并明确区分反馈为「方向正确·槽位错」")
@@ -288,7 +286,7 @@ func _check_perspective_editor(level: Level, stage: WorldStage) -> void:
 	var prop := Chart.TrackPropData.new()
 	prop.id = "scale_prop"
 	prop.time_sec = 1.3
-	prop.prop_type = "weed"
+	prop.prop_type = "mirror"
 	chart.track_props.append(prop)
 	stage.sync_props(1.0, chart, {}, {})
 	var node_sprite := stage.get_node("WorldPropsLayer/NodeProps/NodeProp_scale_node") as Sprite2D
@@ -436,7 +434,7 @@ func _check_track_prop_editor(level: Level, stage: WorldStage, added: Chart.Trac
 		and added.hit_score_delta == 53 and added.miss_score_delta == -7,
 		"T10 已选部件的时间、轨道、类型与整数分值可编辑")
 
-	# Same-time props remain individually selectable on adjacent lanes.
+	# Same-time props remain individually selectable on adjacent lanes; weed/bat are not rendered.
 	var bat: Chart.TrackPropData = editor.add_track_prop_at_current_time("bat", 0)
 	_check(bat.hit_score_delta == -50 and bat.miss_score_delta == 0, "T10 蝙蝠使用默认 -50 / 0")
 	click.position = Vector2(track._time_to_x(bat.time_sec), track.PROP_TOP + track.PROP_LANE_HEIGHT * 1.5)
@@ -444,33 +442,20 @@ func _check_track_prop_editor(level: Level, stage: WorldStage, added: Chart.Trac
 	_check(picker.get_selected_metadata() == bat.id, "T10 同一秒的不同轨部件可独立选择")
 	var middle := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % bat.id) as Sprite2D
 	var right := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % added.id) as Sprite2D
-	var procedural := stage.get_procedural_track_layer() as ProceduralTrack
-	_check(middle != null and right != null and middle.visible and right.visible
-		and is_equal_approx(middle.position.x, procedural.project_lane(1.0, 0).x)
-		and is_equal_approx(right.position.x, procedural.project_lane(1.0, 1).x)
-		and middle.position.x < right.position.x and middle.position.y < right.position.y
-		and middle.texture == stage._loaded_tex_paths[WorldStage.PROP_PATH + "prop_bat.png"]
-		and right.texture == stage._loaded_tex_paths[WorldStage.PROP_PATH + "prop_weed.png"],
-		"T10 杂草与蝙蝠沿所属轨道准时经过车头区域")
-	var pose := right.transform
-	level.scrub_to_time(added.time_sec - 0.3)
-	_check(right.visible and right.position.y > pose.origin.y and right.scale.x > pose.x.length(),
-		"T10 部件从近端推进并缩小")
-	level.scrub_to_time(added.time_sec)
-	_check(right.transform == pose, "T10 拖回同一时间确定性恢复部件投影")
+	_check((middle == null or not middle.visible) and (right == null or not right.visible),
+		"T10 草与蝙蝠已移除，舞台不再渲染")
 	delete.pressed.emit()
-	_check(not level.chart.track_props.has(bat) and level.chart.track_props.has(added) and not middle.visible,
-		"T10 删除时只移除选中部件及其 2D 预览")
+	_check(not level.chart.track_props.has(bat) and level.chart.track_props.has(added),
+		"T10 删除时只移除选中部件")
 
 
 func _check_track_prop_contacts(level: Level, stage: WorldStage, bgm: AudioStreamPlayer) -> void:
 	var editor: ChartEditor = level.chart_editor
 	var chart: Chart = level.chart
 	editor.set_current_time(0.5)
+	var mirror_prop: Chart.TrackPropData = editor.add_track_prop_at_current_time("mirror", 0)
 	var weed: Chart.TrackPropData = editor.add_track_prop_at_current_time("weed", 0)
-	var bat: Chart.TrackPropData = editor.add_track_prop_at_current_time("bat", -1, -50, 7)
-	editor.set_current_time(chart.duration_sec)
-	var last: Chart.TrackPropData = editor.add_track_prop_at_current_time("bat", 0, -13)
+	var bat: Chart.TrackPropData = editor.add_track_prop_at_current_time("bat", 0, -50, 0)
 	level.set_chart_editor_open(false)
 	level.start_level()
 	level.step_simulation(Level.STARTUP_GATE_DURATION_SEC + 0.05)
@@ -478,32 +463,21 @@ func _check_track_prop_contacts(level: Level, stage: WorldStage, bgm: AudioStrea
 	level.step_simulation(0.49)
 	_check(level.resolved_prop_ids.is_empty() and level.score == 0, "T10 到达前不提前裁定")
 	level.step_simulation(0.60)
-	_check(level.score == 57 and level.resolved_prop_ids.get(weed.id) == "hit"
-		and level.resolved_prop_ids.get(bat.id) == "avoided"
-		and "撞到杂草 +50" in level.get_last_feedback_text() and "避开蝙蝠 +7" in level.get_last_feedback_text(),
-		"T10 掉帧跨过同秒部件仍按轨道分别结分，并显示实际分差")
-	var collided := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % weed.id) as Sprite2D
-	_check(collided != null and not collided.visible, "T10 碰撞后立即隐藏部件贴图")
-	level.step_simulation(0.10)
-	_check(level.score == 57 and level.prop_hit_count == 1 and level.prop_avoid_count == 1,
-		"T10 重复推进不会重复触发")
-	level.step_simulation(2.0)
-	_check(level.get_game_state() == Level.GameState.FINISHED and level.score == 44
-		and level.resolved_prop_ids.get(last.id) == "hit", "T10 音频终点的蝙蝠正常扣分")
-
+	_check(level.score == 0 and level.get_mirror_parity() == 1
+		and level.resolved_prop_ids.get(mirror_prop.id) == "hit"
+		and level.resolved_prop_ids.get(weed.id) == "avoided"
+		and level.resolved_prop_ids.get(bat.id) == "avoided",
+		"T10 镜子门正常触发且草/蝙蝠不再结算加减分")
+	var collided := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % mirror_prop.id) as Sprite2D
+	_check(collided != null and not collided.visible, "T10 穿过镜子门后立即隐藏贴图")
 	level.set_chart_editor_open(true)
-	level.scrub_to_time(weed.time_sec)
-	var sprite := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % weed.id) as Sprite2D
-	_check(sprite != null and sprite.visible and level.score == 44 and not level._prop_feedback_label.visible,
-		"T10 拖回已撞位置恢复部件预览且无碰撞或得分副作用")
+	level.scrub_to_time(mirror_prop.time_sec)
+	var sprite := stage.get_node_or_null("WorldPropsLayer/TrackProps/TrackProp_%s" % mirror_prop.id) as Sprite2D
+	_check(sprite != null and sprite.visible and level.score == 0 and not level._prop_feedback_label.visible,
+		"T10 拖回镜子门位置恢复预览且无得分副作用")
 	level.set_chart_editor_open(false)
 	_check(level.resolved_prop_ids.is_empty() and level.prop_hit_count == 0 and level.prop_avoid_count == 0,
 		"T10 重启清空部件判定与计数")
-	level.start_level()
-	level.step_simulation(Level.STARTUP_GATE_DURATION_SEC + 0.05)
-	bgm.stop()
-	level.step_simulation(0.5)
-	_check(level.score == 57 and level.prop_hit_count == 1, "T10 重启后同一个部件可以再次触发")
 	level.restart_level()
 	chart.track_props.clear()
 	level.start_level()
@@ -512,25 +486,6 @@ func _check_track_prop_contacts(level: Level, stage: WorldStage, bgm: AudioStrea
 	level.step_simulation(3.0)
 	_check(level.get_game_state() == Level.GameState.FINISHED and level.score == 0 and level.resolved_prop_ids.is_empty(),
 		"T10 零部件谱面可正常完成")
-
-	level.restart_level()
-	var turn := Chart.ChartNodeData.new()
-	turn.id = "simultaneous_turn"
-	turn.time_sec = 0.5
-	turn.direction = "left"
-	turn.target_slot = level.track_slots.get_slot_at_time(turn.time_sec, chart.timing.slot_step_sec)
-	chart.nodes.append(turn)
-	weed.time_sec = 0.495
-	bat.time_sec = 0.5
-	chart.track_props.assign([weed, bat])
-	level.start_level()
-	level.step_simulation(Level.STARTUP_GATE_DURATION_SEC + 0.05)
-	level.audio_clock.seek_to(turn.time_sec, true)
-	level.submit_lever_input("left")
-	_check(level.resolved_prop_ids.get(weed.id) == "hit" and level.resolved_prop_ids.get(bat.id) == "hit"
-		and level.feedback_label.visible and "接轨" in level.feedback_label.text
-		and level._prop_feedback_label.visible and "撞到蝙蝠" in level._prop_feedback_label.text,
-		"T10 转向前后按实际轨道裁定，同时保留接轨和部件反馈")
 	level.restart_level()
 
 
@@ -769,30 +724,34 @@ func _check_turn_interruptions(level: Level, stage: WorldStage) -> void:
 	var track := stage.get_node("TrackPerspectiveLayer") as Node2D
 	var anchor := stage.train_nose_contact_anchor
 	level.submit_lever_input("left")
-	level.step_simulation(0.12)
+	level.step_simulation(0.08)
 	_check(stage.get_turn_phase_name() == "turning" and train.position.x < anchor.x
 		and train.rotation < 0.0 and track.position == Vector2.ZERO, "T3 2D 车身先偏移并倾斜")
-	level.step_simulation(0.24)
-	_check(stage.get_turn_phase_name() == "camera_following" and track.position.x > 0.0,
-		"T3 2D 轨道和场景随转向跟进")
-	level.step_simulation(0.15)
+	level.step_simulation(0.14)
+	_check(stage.get_turn_phase_name() == "camera_following" and track.position.x > 0.0 and track.position.y < 0.0,
+		"T3 2D 视线往左下拉，轨道和场景向右上跟进")
+	level.step_simulation(0.12)
 	_check(stage.get_turn_phase_name() == "recentering" and absf(train.position.x - anchor.x) < 35.0,
 		"T3 回中阶段车头逐渐归位")
-	level.step_simulation(0.21)
+	level.step_simulation(0.14)
 	_check(stage.get_turn_phase_name() == "idle" and stage.get_train_lane() == -1
 		and train.position == anchor and train.rotation == 0.0 and track.position == Vector2.ZERO,
 		"T3 左轨落定后恢复完全稳态")
 
 	stage.trigger_train_turn("left", -2)
-	stage.set_running_visual(false, 0.30)
+	stage.set_running_visual(false, 0.20)
 	var before := train.transform
 	var track_before := track.transform
-	stage.trigger_train_turn("right", 0)
+	var rejected: bool = not stage.trigger_train_turn("right", 0)
 	stage.set_running_visual(false, 0.0)
-	_check(train.transform == before and track.transform == track_before and stage.get_train_lane() == 0,
-		"T3 边界限位与反向输入从当前姿态平滑衔接")
+	_check(rejected and train.transform == before and track.transform == track_before and stage.get_train_lane() == -1,
+		"T3 上一次偏转结束前拒绝再次偏转并保持当前姿态")
 	stage.set_running_visual(false, WorldStage.TURN_TOTAL_SEC)
-	_check(train.position == anchor and track.position == Vector2.ZERO, "T3 反向后回中")
+	_check(not stage.is_turning() and train.position == anchor and track.position == Vector2.ZERO, "T3 偏转完成后回中并解锁")
+	var accepted_after: bool = stage.trigger_train_turn("right", 0)
+	_check(accepted_after and stage.is_turning() and stage.get_train_lane() == 0, "T3 偏转结束后允许再次偏转")
+	stage.set_running_visual(false, WorldStage.TURN_TOTAL_SEC)
+	_check(train.position == anchor and track.position == Vector2.ZERO, "T3 再次偏转后回中")
 
 	stage.trigger_train_turn("right", 1)
 	stage.set_running_visual(false, 0.12)

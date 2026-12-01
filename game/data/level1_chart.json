@@ -37,14 +37,7 @@
     {"id": "mseg_01", "start_sec": 9.5, "end_sec": 15.2, "linked_segment_id": "seg_02"},
     {"id": "mseg_02", "start_sec": 15.5, "end_sec": 18.5, "linked_segment_id": "seg_03"}
   ],
-  "track_props": [
-    {"id": "prop_01", "time_sec": 2.6, "lane": 0, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0},
-    {"id": "prop_02", "time_sec": 5.4, "lane": -1, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0},
-    {"id": "prop_03", "time_sec": 5.4, "lane": 0, "prop_type": "bat", "hit_score_delta": -50, "miss_score_delta": 0},
-    {"id": "prop_04", "time_sec": 10.2, "lane": 1, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0},
-    {"id": "prop_05", "time_sec": 13.6, "lane": 1, "prop_type": "bat", "hit_score_delta": -50, "miss_score_delta": 0},
-    {"id": "prop_06", "time_sec": 19.2, "lane": 0, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0}
-  ],
+  "track_props": [],
   "nodes": [
     {
       "id": "node_01",

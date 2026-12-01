@@ -20,7 +20,11 @@ const SLEEPER_COUNT: int = 10
 const SLEEPER_COLOR: Color = Color(0.55, 0.50, 0.44, 0.65)
 const TRACK_CENTER_ROWS = _PROCEDURAL_TRACK_SCRIPT.TRACK_CENTER_ROWS
 const CONNECT_DURATION: float = 0.45
-const TURN_TOTAL_SEC: float = 0.62
+const TURN_TOTAL_SEC: float = 0.42
+const TURN_PHASE1_END: float = 0.14
+const TURN_PHASE2_END: float = 0.28
+const CAMERA_PULL_LEFT_X: float = -58.0
+const CAMERA_PULL_DOWN_Y: float = 48.0
 
 var _built: bool = false
 var _loaded_tex_paths: Dictionary[String, Texture2D] = {}
@@ -43,11 +47,11 @@ var _train_lane: int = 0
 var _turn_phase: String = "idle"
 var _turn_elapsed: float = 0.0
 var _turn_start_offset: float = 0.0
-var _turn_start_camera: float = 0.0
+var _turn_start_camera: Vector2 = Vector2.ZERO
 var _turn_start_angle: float = 0.0
 var _turn_peak: float = 0.0
 var _turn_offset: float = 0.0
-var _turn_camera: float = 0.0
+var _turn_camera: Vector2 = Vector2.ZERO
 var _turn_angle: float = 0.0
 var _gate_progress: float = 0.0
 var _mirror_parity: int = 0
@@ -231,29 +235,13 @@ func _refresh_timeline() -> void:
 		if z < 0.0 or z > 1.24:
 			continue
 		var texture: Texture2D = _prop_textures.get(node.part_id, _prop_textures["cyan_arch"])
-		var proj := _project_rail(z, node.direction)
+		# 障碍出现在另一条（错误的）岔路上，玩家选择没有障碍的那条路通过。
+		var obstacle_direction: String = "right" if node.direction == "left" else "left"
+		var proj := _project_rail(z, obstacle_direction)
 		_show_prop(_node_prop_pool, _node_props_root, node.id, texture, proj["pos"], float(proj["scale"]) * 0.78, z)
 
 	for prop: _CHART_DATA.TrackPropData in _last_chart.track_props:
-		if prop == null:
-			continue
-		if _crushing_props.has(prop.id):
-			var info: Dictionary = _crushing_props[prop.id]
-			var t_crush: float = clampf(float(info["elapsed"]) / maxf(float(info["duration"]), 0.01), 0.0, 1.0)
-			var base_scale: Vector2 = info["base_scale"]
-			var crush_sprite: Sprite2D = _crush_fx_pool.get(prop.id)
-			if crush_sprite == null:
-				crush_sprite = _add_sprite(_crush_fx_root, info["texture"])
-				crush_sprite.name = "CrushFx_" + prop.id.validate_node_name()
-				_crush_fx_pool[prop.id] = crush_sprite
-			crush_sprite.texture = info["texture"]
-			crush_sprite.position = info["pos"]
-			crush_sprite.scale = Vector2(
-				base_scale.x * lerpf(1.0, 0.75, t_crush),
-				base_scale.y * lerpf(1.0, 0.03, t_crush)
-			)
-			crush_sprite.self_modulate = Color(1.0, 1.0, 1.0, lerpf(1.0, 0.15, t_crush))
-			crush_sprite.show()
+		if prop == null or prop.prop_type != "mirror":
 			continue
 		if _last_resolved_props.get(prop.id) == "hit":
 			continue
@@ -264,12 +252,12 @@ func _refresh_timeline() -> void:
 		if z < 0.0 or z > 1.24 or texture == null:
 			continue
 		var depth_scale := _projected_scale(z)
-		var y_lift := 73.0 if prop.prop_type == "bat" else (88.0 if prop.prop_type == "mirror" else 29.0)
-		var size_mul := 0.56 if prop.prop_type == "mirror" else 0.45
+		var y_lift := 88.0
+		var size_mul := 0.56
 		var point := _procedural_track_layer.project_lane(z, prop.lane)
 		point.y -= depth_scale * _perspective_config.prop_scale * y_lift
 		_show_prop(_track_prop_pool, _track_props_root, prop.id, texture, point, depth_scale * size_mul, z)
-		if prop.prop_type == "mirror" and _mirror_parity % 2 == 1:
+		if _mirror_parity % 2 == 1:
 			var twin_lane: int = _CHART_DATA.second_mirror_lane(prop.lane)
 			var twin_point := _procedural_track_layer.project_lane(z, twin_lane)
 			twin_point.y -= depth_scale * _perspective_config.prop_scale * y_lift
@@ -348,19 +336,27 @@ func get_startup_gate_progress() -> float:
 	return _gate_progress
 
 
-func trigger_train_turn(direction: String, target_lane: int) -> void:
+func is_turning() -> bool:
+	return _turn_phase != "idle"
+
+
+func trigger_train_turn(direction: String, target_lane: int) -> bool:
 	_ensure_built()
+	# 上一次偏转结束前，不允许再次偏转。
+	if _turn_phase != "idle":
+		return false
 	var lane := clampi(target_lane, -1, 1)
 	var distance := 76.0 if lane != _train_lane else 36.0
 	_train_lane = lane
 	if _hazard_state != "normal":
-		return
+		return true
 	_turn_start_offset = _turn_offset
 	_turn_start_camera = _turn_camera
 	_turn_start_angle = _turn_angle
 	_turn_peak = -distance if direction == "left" else distance
 	_turn_elapsed = 0.0
 	_turn_phase = "turning"
+	return true
 
 
 func set_train_lane_immediate(lane: int) -> void:
@@ -392,7 +388,7 @@ func _clear_turn() -> void:
 	_turn_phase = "idle"
 	_turn_elapsed = 0.0
 	_turn_offset = 0.0
-	_turn_camera = 0.0
+	_turn_camera = Vector2.ZERO
 	_turn_angle = 0.0
 
 
@@ -401,24 +397,27 @@ func _advance_turn(delta: float) -> void:
 		return
 	_turn_elapsed += delta
 	var peak_angle := _turn_peak * 0.0016
+	var pull_target := Vector2(CAMERA_PULL_LEFT_X, CAMERA_PULL_DOWN_Y)
 	if _turn_elapsed >= TURN_TOTAL_SEC:
 		_clear_turn()
-	elif _turn_elapsed < 0.20:
-		var t := smoothstep(0.0, 0.20, _turn_elapsed)
+	elif _turn_elapsed < TURN_PHASE1_END:
+		var t := smoothstep(0.0, TURN_PHASE1_END, _turn_elapsed)
 		_turn_offset = lerpf(_turn_start_offset, _turn_peak, t)
 		_turn_camera = _turn_start_camera
 		_turn_angle = lerpf(_turn_start_angle, peak_angle, t)
-	elif _turn_elapsed < 0.40:
+	elif _turn_elapsed < TURN_PHASE2_END:
+		# 选择对的路后，视线往左下拉，将镜头拉过当前岔路口。
 		_turn_phase = "camera_following"
-		var t := smoothstep(0.20, 0.40, _turn_elapsed)
+		var t := smoothstep(TURN_PHASE1_END, TURN_PHASE2_END, _turn_elapsed)
 		_turn_offset = _turn_peak
-		_turn_camera = lerpf(_turn_start_camera, _turn_peak * 0.7, t)
+		_turn_camera = _turn_start_camera.lerp(pull_target, t)
 		_turn_angle = lerpf(peak_angle, peak_angle * 0.35, t)
 	else:
+		# 列车平滑回到刚才选择时的位置，面前依旧是一条岔路口。
 		_turn_phase = "recentering"
-		var remaining := 1.0 - smoothstep(0.40, TURN_TOTAL_SEC, _turn_elapsed)
+		var remaining := 1.0 - smoothstep(TURN_PHASE2_END, TURN_TOTAL_SEC, _turn_elapsed)
 		_turn_offset = _turn_peak * remaining
-		_turn_camera = _turn_offset * 0.7
+		_turn_camera = pull_target * remaining
 		_turn_angle = peak_angle * 0.35 * remaining
 
 
@@ -609,7 +608,7 @@ func _build_props() -> void:
 	_crush_fx_root = Node2D.new()
 	_crush_fx_root.name = "CrushFxProps"
 	_props_layer.add_child(_crush_fx_root)
-	for part_id: String in ["cyan_arch", "track_junction", "weed", "bat"]:
+	for part_id: String in ["cyan_arch", "track_junction"]:
 		var asset_id := "prop_" + part_id
 		var texture := _load_stage_tex(PROP_PATH + asset_id + ".png")
 		_prop_textures[part_id] = texture
@@ -706,7 +705,7 @@ func _update_lever() -> void:
 
 
 func _update_train() -> void:
-	var offset := Vector2(_turn_offset - _turn_camera, 0.0)
+	var offset := Vector2(_turn_offset - _turn_camera.x, -_turn_camera.y * 0.45)
 	var angle := _turn_angle
 	var tint := Color.WHITE
 	var shake_weight := 1.0
@@ -731,8 +730,9 @@ func _update_train() -> void:
 	var shake := _dynamics_fx.compute_stage_offset(
 		_timeline_time_sec, _is_moving, _lever_state, _hazard_state
 	) * shake_weight
-	var follow := Vector2(-_turn_camera, 0.0)
-	_bg_layer.position = follow * 0.22 + shake * 0.22
+	# 视线往左下拉时，背景、铁轨与前景向右上平滑退去，回中后恢复岔路口原位。
+	var follow := -_turn_camera
+	_bg_layer.position = follow * 0.28 + shake * 0.22
 	_track_layer.position = follow
 	_procedural_track_layer.position = follow
 	_props_layer.position = follow

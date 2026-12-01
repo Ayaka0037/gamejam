@@ -210,6 +210,7 @@ func _build_hud(hud: Control) -> void:
 		hud, "PauseButton", HUD_PATH + "ui_pause_btn.png", Rect2(29, 25, 54, 54)
 	)
 	_style_pause_button()
+	pause_button.focus_mode = Control.FOCUS_NONE
 	pause_button.tooltip_text = "暂停"
 	pause_button.pressed.connect(toggle_pause)
 	var station_label: Label = _add_label(hud, "StationLabel", _station_name(), Rect2(94, 16, 258, 72), 28)
@@ -278,6 +279,7 @@ func _build_hud(hud: Control) -> void:
 	start_button = _add_texture_button(
 		hud, "StartButton", START_PATH + "ui_start_btn_normal.png", Rect2(1126, 782, 164, 164)
 	)
+	start_button.focus_mode = Control.FOCUS_NONE
 	start_button.texture_pressed = AssetProviderLib.load_texture(START_PATH + "ui_start_btn_pressed.png")
 	start_button.texture_disabled = start_button.texture_pressed
 	start_button.tooltip_text = "启动"
@@ -753,7 +755,7 @@ func _guide_text_for_time(t: float) -> String:
 	if t < 4.0:
 		return "车开了。到转向的拍子，我要向上或向下扳动拉杆。"
 	if t < 9.0:
-		return "前面有杂物。走到同一条轨道，就能把它撞碎。"
+		return "另一条岔路上有障碍。看清哪边没有障碍，到拍子扳动拉杆切过去。"
 	if t < 13.0:
 		return "路快到头了。等合适的路段转过来，再扳动拉杆把轨道接上。"
 	if dur > 14.0 and t > dur - 6.0:
@@ -874,8 +876,28 @@ func _change_scene_to_main_menu() -> void:
 
 
 func submit_lever_input(direction: String) -> void:
-	if game_state == GameState.RUNNING:
+	if game_state == GameState.RUNNING and (world_view == null or not world_view.is_turning()):
 		blue_lever.trigger_direction(direction)
+
+
+func _input(event: InputEvent) -> void:
+	# 游玩运行态优先拦截转向方向键（支持 ↑/↓/W/S 以及 ←/→/A/D），避免被任何 GUI 按钮/焦点导航吞掉。
+	if editor_mode_active or game_state != GameState.RUNNING or event.is_echo():
+		return
+	if is_tuning_panel_open() or (_slot_custom_panel != null and _slot_custom_panel.visible):
+		return
+	var is_left: bool = event.is_action_pressed(&"steer_left") or (
+		event is InputEventKey and event.pressed and event.keycode in [KEY_LEFT, KEY_A]
+	)
+	var is_right: bool = event.is_action_pressed(&"steer_right") or (
+		event is InputEventKey and event.pressed and event.keycode in [KEY_RIGHT, KEY_D]
+	)
+	if is_left:
+		get_viewport().set_input_as_handled()
+		submit_lever_input("left")
+	elif is_right:
+		get_viewport().set_input_as_handled()
+		submit_lever_input("right")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -947,6 +969,7 @@ func step_simulation(delta: float) -> void:
 func _tick_gameplay(delta: float) -> void:
 	var song_time: float = audio_clock.get_song_time_sec()
 	world_view.set_running_visual(true, delta)
+	blue_lever.set_input_enabled(not world_view.is_turning())
 	_advance_hazard(delta)
 	_advance_feedback(delta)
 	_resolve_overdue_nodes(song_time)
@@ -1295,6 +1318,9 @@ func _on_lever_state_changed(state: String) -> void:
 func _on_lever_triggered(direction: String) -> void:
 	if editor_mode_active or game_state != GameState.RUNNING:
 		return
+	# 上一次偏转结束前，不允许再次偏转。
+	if world_view != null and world_view.is_turning():
+		return
 	var song_time: float = audio_clock.get_song_time_sec()
 	_resolve_overdue_nodes(song_time)
 	# Resolve earlier contacts using the lane before this input.
@@ -1304,6 +1330,8 @@ func _on_lever_triggered(direction: String) -> void:
 	var delta_lane: int = -1 if direction == "left" else 1
 	current_lane = clampi(current_lane + delta_lane, -1, 1)
 	world_view.trigger_train_turn(direction, current_lane)
+	if world_view.is_turning():
+		blue_lever.set_input_enabled(false)
 	_resolve_track_props(song_time)
 
 	var window: float = chart.timing.judge_window_sec
@@ -1317,7 +1345,11 @@ func _on_lever_triggered(direction: String) -> void:
 		_resolve_node(candidate, outcome)
 		_sync_views(song_time)
 		return
-	audio_clock.play_sfx("lever")
+	var lever_pan: float = -0.38 if direction == "left" else 0.38
+	audio_clock.play_sfx_layers([
+		{"id": "lever_click", "volume_db": -1.5, "pitch": 1.0, "pan": lever_pan, "jitter": 0.03},
+		{"id": "lever_thud", "volume_db": -4.0, "pitch": 1.0, "pan": lever_pan, "jitter": 0.025},
+	])
 	_sync_views(song_time)
 
 
@@ -1332,13 +1364,18 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 	if chart == null or chart.track_props.is_empty():
 		return
 	var messages: PackedStringArray = []
-	var hit_this_tick: bool = false
 	var lost_points: bool = false
 	var score_before: int = score
+	var sfx_layers: Array = []
+	var should_duck_bgm: bool = false
 	for prop: Chart.TrackPropData in chart.track_props:
 		if prop.time_sec > song_time or (not include_at_time and prop.time_sec == song_time):
 			break
 		if resolved_prop_ids.has(prop.id):
+			continue
+		# 草和蝙蝠已移除，仅保留镜子门等特殊部件结算。
+		if prop.prop_type != "mirror":
+			resolved_prop_ids[prop.id] = "avoided"
 			continue
 
 		var hit: bool = current_lane == prop.lane
@@ -1347,15 +1384,37 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 		resolved_prop_ids[prop.id] = "hit" if hit else "avoided"
 		prop_hit_count += int(hit)
 		prop_avoid_count += int(not hit)
+		var prop_pan: float = clampf(float(current_lane) * 0.38, -0.38, 0.38)
 		if prop.prop_type == "mirror":
 			if hit:
 				mirror_parity += 1
 				world_view.set_mirror_parity(mirror_parity)
 				messages.append("穿过镜子门 · %s" % ("镜像开启" if mirror_parity % 2 == 1 else "镜像还原"))
-				hit_this_tick = true
+				sfx_layers.append({
+					"id": "mirror_shift",
+					"volume_db": -1.0,
+					"pitch": 1.06 if mirror_parity % 2 == 1 else 0.94,
+					"pan": prop_pan,
+				})
 		else:
 			if hit and prop.prop_type == "weed":
 				world_view.trigger_prop_crush_fx(prop.id)
+				sfx_layers.append({
+					"id": "prop_weed_crush",
+					"volume_db": -1.5,
+					"pitch": 1.0,
+					"pan": prop_pan,
+					"jitter": 0.035,
+				})
+			elif hit and prop.prop_type == "bat":
+				sfx_layers.append({
+					"id": "prop_bat_hit",
+					"volume_db": -0.5,
+					"pitch": 1.0,
+					"pan": prop_pan,
+					"jitter": 0.025,
+				})
+				should_duck_bgm = true
 		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
 		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, chart.scoring.allow_negative_score)
 		score = int(result["score"])
@@ -1364,14 +1423,15 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 			var prop_label: String = "杂草" if prop.prop_type == "weed" else "蝙蝠"
 			messages.append("%s%s %+d" % ["撞到" if hit else "避开", prop_label, int(result["delta"])])
 			lost_points = lost_points or requested_delta < 0
-			hit_this_tick = hit_this_tick or hit
 	if score != score_before:
 		_update_score_labels()
 	if not messages.is_empty():
 		_prop_feedback_remaining = FEEDBACK_DURATION_SEC
 		_set_feedback_label(_prop_feedback_label, " · ".join(messages), Color("#ff6b78") if lost_points else Color("#6cf59d"))
-		if hit_this_tick:
-			audio_clock.play_sfx("prop_bad" if lost_points else "prop_good")
+	if not sfx_layers.is_empty():
+		audio_clock.play_sfx_layers(sfx_layers)
+	if should_duck_bgm:
+		audio_clock.duck_bgm(-4.0, 0.02, 0.16)
 
 
 func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome) -> void:
@@ -1388,16 +1448,28 @@ func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome) -> void:
 		_:
 			return
 
+	var prev_combo: int = combo
 	var score_res: Dictionary = Rules.apply_score(score, combo, max_combo, outcome, chart, node)
 	score = int(score_res["score"])
 	combo = int(score_res["combo"])
 	max_combo = int(score_res["max_combo"])
 	var score_delta: int = int(score_res["delta"])
 	_update_score_labels()
+	var node_pan: float = -0.38 if node.direction == "left" else 0.38
 	if outcome == Rules.Outcome.HIT:
 		world_view.trigger_rail_connect_fx()
 		_show_feedback("接轨 +%d" % score_delta, Color("#68f5c8"))
-		audio_clock.play_sfx("hit")
+		var chime_pitch: float = 1.0 + minf(float(maxi(combo - 1, 0)), 14.0) * 0.024
+		var hit_layers: Array = [
+			{"id": "lever_click", "volume_db": -6.0, "pitch": 1.0, "pan": node_pan, "jitter": 0.02},
+			{"id": "hit_latch", "volume_db": 0.0, "pitch": 1.0, "pan": node_pan, "jitter": 0.018},
+			{"id": "hit_chime", "volume_db": -2.0, "pitch": chime_pitch, "pan": node_pan, "jitter": 0.01},
+		]
+		var seg: Chart.TrackSegmentData = chart.get_segment_at(node.time_sec) if chart != null else null
+		var is_heavy_beat: bool = (seg != null and seg.track_type in ["cliff", "repair"]) or (combo >= 5 and combo % 5 == 0)
+		if is_heavy_beat:
+			hit_layers.append({"id": "hit_accent", "volume_db": -1.5, "pitch": 1.0, "pan": 0.0, "jitter": 0.015})
+		audio_clock.play_sfx_layers(hit_layers)
 		return
 
 	# T6: 方向错、方向对但槽位错、漏按均触发扣分与掉崖，但反馈文案明确区分
@@ -1411,7 +1483,13 @@ func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome) -> void:
 			_show_feedback("方向错 %d" % score_delta, Color("#ff895a"))
 		Rules.Outcome.MISS:
 			_show_feedback("漏按 %d" % score_delta, Color("#ff5b66"))
-	audio_clock.play_sfx("miss")
+	var miss_layers: Array = [
+		{"id": "miss_clank", "volume_db": 0.0, "pitch": 1.0, "pan": 0.0, "jitter": 0.02},
+	]
+	if prev_combo >= 3 and combo == 0:
+		miss_layers.append({"id": "combo_break", "volume_db": -1.5, "pitch": 1.0, "pan": 0.0})
+	audio_clock.play_sfx_layers(miss_layers)
+	audio_clock.duck_bgm(-5.5, 0.03, 0.20)
 
 
 func _enter_cliff_fall() -> void:

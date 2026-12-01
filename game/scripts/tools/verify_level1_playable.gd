@@ -97,9 +97,15 @@ func _run_checks() -> void:
 	for _step: int in range(5):
 		level.step_simulation(0.05)
 	_check(lever.get_lever_state() == "center", "06 0.25s 内拉杆自动回中")
+	# 上一次偏转未结束前拒绝再次偏转，等偏转结束后再向左回中轨。
 	level.submit_lever_input("left")
-	for _step: int in range(5):
+	_check(world.get_train_lane() == 1, "06 偏转未结束前不允许再次偏转")
+	for _step: int in range(9):
 		level.step_simulation(0.05)
+	level.submit_lever_input("left")
+	for _step: int in range(14):
+		level.step_simulation(0.05)
+	_check(world.get_train_lane() == 0, "06 偏转结束后允许向左回中轨")
 	stats = level.get_stats()
 	_check(stats["combo"] == 0 and stats["resolved_count"] == 0,
 		"06 空档输入不消耗谱面节点")
