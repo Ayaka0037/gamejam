@@ -50,6 +50,8 @@ var _turn_offset: float = 0.0
 var _turn_camera: float = 0.0
 var _turn_angle: float = 0.0
 var _gate_progress: float = 0.0
+var _mirror_parity: int = 0
+var _crushing_props: Dictionary = {}
 
 var _bg_layer: Node2D
 var _track_layer: Node2D
@@ -65,9 +67,11 @@ var _lever_textures: Dictionary[String, Texture2D] = {}
 var _props_layer: Node2D
 var _node_props_root: Node2D
 var _track_props_root: Node2D
+var _crush_fx_root: Node2D
 var _prop_textures: Dictionary[String, Texture2D] = {}
 var _node_prop_pool: Dictionary[String, Sprite2D] = {}
 var _track_prop_pool: Dictionary[String, Sprite2D] = {}
+var _crush_fx_pool: Dictionary[String, Sprite2D] = {}
 var _startup_gate: Node2D
 var _connect_fx: Sprite2D
 var _cliff_break: Sprite2D
@@ -87,6 +91,8 @@ func set_running_visual(is_moving: bool, delta: float) -> void:
 		_update_scroll()
 	_hazard_elapsed += elapsed
 	_connect_time_left = maxf(0.0, _connect_time_left - elapsed)
+	_procedural_track_layer.advance_bridge_wipe(elapsed)
+	_advance_crushing_props(elapsed)
 	_advance_turn(elapsed)
 	_dynamics_fx.sync_timeline(_timeline_time_sec, _hazard_state, elapsed)
 	_update_train()
@@ -105,10 +111,75 @@ func set_scroll_phase_deterministic(song_time_sec: float, chart: _CHART_DATA) ->
 	_hazard_state = "normal"
 	_hazard_elapsed = 0.0
 	_connect_time_left = 0.0
+	_crushing_props.clear()
+	_mirror_parity = compute_mirror_parity_at(chart, _timeline_time_sec)
 	_dynamics_fx.reset_state()
 	set_train_lane_immediate(_expected_lane_at(chart, _timeline_time_sec))
 	sync_props(_timeline_time_sec, chart, {}, {})
 	_update_track_fx()
+
+
+func set_mirror_parity(parity: int) -> void:
+	_mirror_parity = maxi(0, parity)
+
+
+func get_mirror_parity() -> int:
+	return _mirror_parity
+
+
+static func compute_mirror_parity_at(chart: _CHART_DATA, time: float) -> int:
+	if chart == null:
+		return 0
+	var lane := 0
+	var parity := 0
+	var events: Array[Dictionary] = []
+	for node: _CHART_DATA.ChartNodeData in chart.nodes:
+		if node != null and node.time_sec < time:
+			events.append({"t": node.time_sec, "kind": "node", "dir": -1 if node.direction == "left" else 1})
+	for prop: _CHART_DATA.TrackPropData in chart.track_props:
+		if prop != null and prop.prop_type == "mirror" and prop.time_sec < time:
+			events.append({"t": prop.time_sec, "kind": "mirror", "lane": prop.lane})
+	events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["t"]) < float(b["t"]))
+	for ev: Dictionary in events:
+		if ev["kind"] == "node":
+			lane = clampi(lane + int(ev["dir"]), -1, 1)
+		else:
+			var p_lane: int = int(ev["lane"])
+			if lane == p_lane or (parity % 2 == 1 and lane == _CHART_DATA.second_mirror_lane(p_lane)):
+				parity += 1
+	return parity
+
+
+func trigger_prop_crush_fx(prop_id: String) -> void:
+	_ensure_built()
+	var sprite: Sprite2D = _track_prop_pool.get(prop_id)
+	if sprite == null or sprite.texture == null:
+		return
+	_crushing_props[prop_id] = {
+		"elapsed": 0.0,
+		"duration": 0.12,
+		"pos": sprite.position,
+		"base_scale": sprite.scale,
+		"texture": sprite.texture,
+	}
+
+
+func has_active_crush_fx() -> bool:
+	return not _crushing_props.is_empty()
+
+
+func _advance_crushing_props(elapsed: float) -> void:
+	if _crushing_props.is_empty() or elapsed <= 0.0:
+		return
+	var done_ids: Array[String] = []
+	for prop_id: String in _crushing_props.keys():
+		var info: Dictionary = _crushing_props[prop_id]
+		var next_elapsed: float = float(info["elapsed"]) + elapsed
+		info["elapsed"] = next_elapsed
+		if next_elapsed >= float(info["duration"]):
+			done_ids.append(prop_id)
+	for prop_id: String in done_ids:
+		_crushing_props.erase(prop_id)
 
 
 func sync_procedural_and_fx(
@@ -145,7 +216,7 @@ func _refresh_timeline() -> void:
 	_procedural_track_layer.sync_timeline(
 		_timeline_time_sec, _scroll_phase, _lever_state, _last_chart, _last_resolved_nodes, _hazard_state
 	)
-	for pool: Dictionary in [_node_prop_pool, _track_prop_pool]:
+	for pool: Dictionary in [_node_prop_pool, _track_prop_pool, _crush_fx_pool]:
 		for sprite: Sprite2D in pool.values():
 			sprite.hide()
 	if _last_chart == null:
@@ -164,7 +235,27 @@ func _refresh_timeline() -> void:
 		_show_prop(_node_prop_pool, _node_props_root, node.id, texture, proj["pos"], float(proj["scale"]) * 0.78, z)
 
 	for prop: _CHART_DATA.TrackPropData in _last_chart.track_props:
-		if prop == null or _last_resolved_props.get(prop.id) == "hit":
+		if prop == null:
+			continue
+		if _crushing_props.has(prop.id):
+			var info: Dictionary = _crushing_props[prop.id]
+			var t_crush: float = clampf(float(info["elapsed"]) / maxf(float(info["duration"]), 0.01), 0.0, 1.0)
+			var base_scale: Vector2 = info["base_scale"]
+			var crush_sprite: Sprite2D = _crush_fx_pool.get(prop.id)
+			if crush_sprite == null:
+				crush_sprite = _add_sprite(_crush_fx_root, info["texture"])
+				crush_sprite.name = "CrushFx_" + prop.id.validate_node_name()
+				_crush_fx_pool[prop.id] = crush_sprite
+			crush_sprite.texture = info["texture"]
+			crush_sprite.position = info["pos"]
+			crush_sprite.scale = Vector2(
+				base_scale.x * lerpf(1.0, 0.75, t_crush),
+				base_scale.y * lerpf(1.0, 0.03, t_crush)
+			)
+			crush_sprite.self_modulate = Color(1.0, 1.0, 1.0, lerpf(1.0, 0.15, t_crush))
+			crush_sprite.show()
+			continue
+		if _last_resolved_props.get(prop.id) == "hit":
 			continue
 		var z := _perspective_config.event_depth(
 			prop.time_sec, _scroll_phase, _PROCEDURAL_TRACK_SCRIPT.BRUSH_LEAD_SEC
@@ -173,9 +264,19 @@ func _refresh_timeline() -> void:
 		if z < 0.0 or z > 1.24 or texture == null:
 			continue
 		var depth_scale := _projected_scale(z)
+		var y_lift := 73.0 if prop.prop_type == "bat" else (88.0 if prop.prop_type == "mirror" else 29.0)
+		var size_mul := 0.56 if prop.prop_type == "mirror" else 0.45
 		var point := _procedural_track_layer.project_lane(z, prop.lane)
-		point.y -= depth_scale * _perspective_config.prop_scale * (73.0 if prop.prop_type == "bat" else 29.0)
-		_show_prop(_track_prop_pool, _track_props_root, prop.id, texture, point, depth_scale * 0.45, z)
+		point.y -= depth_scale * _perspective_config.prop_scale * y_lift
+		_show_prop(_track_prop_pool, _track_props_root, prop.id, texture, point, depth_scale * size_mul, z)
+		if prop.prop_type == "mirror" and _mirror_parity % 2 == 1:
+			var twin_lane: int = _CHART_DATA.second_mirror_lane(prop.lane)
+			var twin_point := _procedural_track_layer.project_lane(z, twin_lane)
+			twin_point.y -= depth_scale * _perspective_config.prop_scale * y_lift
+			_show_prop(_track_prop_pool, _track_props_root, prop.id + "__twin", texture, twin_point, depth_scale * size_mul, z)
+			var twin_sprite: Sprite2D = _track_prop_pool.get(prop.id + "__twin")
+			if twin_sprite != null:
+				twin_sprite.self_modulate = Color(0.78, 0.96, 1.0, twin_sprite.self_modulate.a)
 
 
 func _show_prop(
@@ -330,6 +431,7 @@ func set_lever_visual(state: String) -> void:
 func trigger_rail_connect_fx() -> void:
 	_ensure_built()
 	_connect_time_left = CONNECT_DURATION
+	_procedural_track_layer.trigger_bridge_wipe()
 	_dynamics_fx.trigger_connect_burst()
 	_update_track_fx()
 
@@ -373,6 +475,8 @@ func reset_visuals() -> void:
 	_last_resolved_nodes = {}
 	_last_resolved_props = {}
 	_train_lane = 0
+	_mirror_parity = 0
+	_crushing_props.clear()
 	_clear_turn()
 	_procedural_track_layer.reset_state()
 	_dynamics_fx.reset_state()
@@ -502,11 +606,17 @@ func _build_props() -> void:
 	_track_props_root = Node2D.new()
 	_track_props_root.name = "TrackProps"
 	_props_layer.add_child(_track_props_root)
+	_crush_fx_root = Node2D.new()
+	_crush_fx_root.name = "CrushFxProps"
+	_props_layer.add_child(_crush_fx_root)
 	for part_id: String in ["cyan_arch", "track_junction", "weed", "bat"]:
 		var asset_id := "prop_" + part_id
 		var texture := _load_stage_tex(PROP_PATH + asset_id + ".png")
 		_prop_textures[part_id] = texture
 		_prop_textures[asset_id] = texture
+	var mirror_tex := _load_stage_tex(PROP_PATH + "prop_mirror_gate.png", true)
+	_prop_textures["mirror"] = mirror_tex
+	_prop_textures["prop_mirror_gate"] = mirror_tex
 	_startup_gate = Node2D.new()
 	_startup_gate.name = "StartupYellowGate"
 	_props_layer.add_child(_startup_gate)

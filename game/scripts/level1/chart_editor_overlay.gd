@@ -6,10 +6,14 @@ signal scrub_time_changed(time_sec: float)
 signal play_state_changed(is_playing: bool)
 signal chart_changed(chart: Chart)
 signal save_requested(chart: Chart)
+signal audition_requested(time_sec: float)
+signal slot_load_requested(slot: int)
+signal slot_save_requested(slot: int, chart: Chart)
 signal bgm_imported(stream: AudioStream)
 signal perspective_changed(config: PerspectiveMathLib.PerspectiveConfig)
 
 const Chart = preload("res://scripts/data/chart_data.gd")
+const ChartLoaderLib = preload("res://scripts/data/chart_loader.gd")
 const Rules = preload("res://scripts/core/judgment_rules.gd")
 const AudioClockLib = preload("res://scripts/core/audio_clock.gd")
 const PerspectiveMathLib = preload("res://scripts/core/perspective_math.gd")
@@ -59,7 +63,7 @@ const LANE_LABELS: PackedStringArray = ["左轨", "中轨", "右轨"]
 const VISUAL_STYLE_IDS: PackedStringArray = ["straight", "cliff_gap", "repair_bridge"]
 const VISUAL_STYLE_LABELS: PackedStringArray = ["直轨单元", "断崖缺口", "补道桥"]
 const TRACK_PROP_IDS: PackedStringArray = Chart.VALID_TRACK_PROP_TYPES
-const TRACK_PROP_LABELS: PackedStringArray = ["杂草 (+)", "蝙蝠 (-)"]
+const TRACK_PROP_LABELS: PackedStringArray = ["杂草 (+)", "蝙蝠 (-)", "镜子门 (镜像)"]
 
 
 # T9: 交互式透视面积可视化拖拽框（实时控制 2D 舞台投影与元件缩放）
@@ -357,7 +361,11 @@ class TimelineTrackControl extends Control:
 			for prop: Chart.TrackPropData in chart_ref.track_props:
 				var px_prop: float = _time_to_x(prop.time_sec)
 				var is_psel: bool = prop.id == selected_prop_id
-				var pcol: Color = Color(0.36, 0.95, 0.48, 1.0) if prop.prop_type == "weed" else Color(0.98, 0.34, 0.56, 1.0)
+				var pcol: Color = Color(0.36, 0.95, 0.48, 1.0)
+				if prop.prop_type == "bat":
+					pcol = Color(0.98, 0.34, 0.56, 1.0)
+				elif prop.prop_type == "mirror":
+					pcol = Color(0.45, 0.90, 1.0, 1.0)
 				var py: float = PROP_TOP + (prop.lane + 1.5) * PROP_LANE_HEIGHT
 				var r: float = 4.8 if is_psel else 3.8
 				var diamond := PackedVector2Array([
@@ -493,6 +501,11 @@ var _status_label: Label
 var _timeline_track: TimelineTrackControl
 var _timeline_slider: HSlider
 var _bgm_dialog: FileDialog
+var _confirm_dialog: ConfirmationDialog
+var _pending_confirm: Callable
+var _dirty: bool = false
+var _selected_level_slot: int = 1
+var _level_slot_option: OptionButton
 
 var _tab_buttons: Array[Button] = []
 var _tab_panels: Array[Control] = []
@@ -502,6 +515,8 @@ var _direction_option: OptionButton
 var _slot_option: OptionButton
 var _auto_slot_check: CheckBox
 var _effect_option: OptionButton
+var _selector_lead_spin: SpinBox
+var _selected_selector_lead_sec: float = 0.0
 var _selected_node_label: Label
 var _delete_node_button: Button
 
@@ -557,6 +572,7 @@ func _ready() -> void:
 
 func bind_chart(chart: Chart, total_duration_sec: float) -> void:
 	_chart = chart
+	_dirty = false
 	_duration_sec = total_duration_sec if is_finite(total_duration_sec) and total_duration_sec > 0.0 else 22.0
 	_current_time = clampf(_current_time, 0.0, _duration_sec)
 	if _chart != null:
@@ -645,11 +661,41 @@ func get_selected_node() -> Chart.ChartNodeData:
 	return _find_node_by_id(_selected_node_id)
 
 
+func mark_saved() -> void:
+	_dirty = false
+
+
+func is_dirty() -> bool:
+	return _dirty
+
+
+func get_selected_level_slot() -> int:
+	return _selected_level_slot
+
+
+func set_selected_level_slot(slot: int) -> void:
+	_selected_level_slot = clampi(slot, 1, ChartLoaderLib.SLOT_COUNT)
+	if _level_slot_option != null:
+		_level_slot_option.select(_selected_level_slot - 1)
+
+
+func _confirm_if(needed: bool, message: String, action: Callable) -> void:
+	if needed and _confirm_dialog != null:
+		_pending_confirm = action
+		_confirm_dialog.dialog_text = message
+		_confirm_dialog.popup_centered()
+	else:
+		action.call()
+
+
 # T9: 选择/导入 BGM 并自动生成与 BGM 等长的空白谱面
-func import_bgm_and_generate_chart(bgm_path: String) -> float:
+func import_bgm_and_generate_chart(bgm_path: String, cache_external: bool = false) -> float:
 	if _chart == null or bgm_path.strip_edges().is_empty():
 		return -1.0
-	var path: String = ProjectSettings.localize_path(bgm_path.replace("\\", "/")).simplify_path()
+	var raw_path: String = bgm_path.replace("\\", "/")
+	var path: String = ProjectSettings.localize_path(raw_path).simplify_path()
+	if cache_external and not path.begins_with("res://") and not path.begins_with("user://"):
+		path = AudioClockLib.cache_external_audio(raw_path)
 	var stream: AudioStream = AudioClockLib.load_audio_from_any_path(path)
 	if stream == null:
 		set_status_message("无法读取音频时长：%s" % path.get_file())
@@ -668,6 +714,7 @@ func import_bgm_and_generate_chart(bgm_path: String) -> float:
 	_selected_node_id = ""
 	_selected_prop_id = ""
 	_brush_mode = false
+	_dirty = true
 	if _timeline_track != null:
 		_timeline_track.cancel_drag()
 	_duration_sec = duration
@@ -715,10 +762,12 @@ func add_node_at_current_time(
 	node.target_slot = resolved_slot
 	node.part_id = resolved_part
 	node.effect_type = resolved_effect
+	node.selector_lead_sec = _selected_selector_lead_sec if _selected_selector_lead_sec > 0.0 else -1.0
 	node.ext = {"mirror": false, "camera_fx": "", "custom_tag": ""}
 
 	_chart.nodes.append(node)
 	_chart.sort_nodes_and_segments()
+	_dirty = true
 	_selected_node_id = node.id
 	_selected_direction = resolved_direction
 	_selected_slot = resolved_slot
@@ -1151,7 +1200,7 @@ func _build_ui() -> void:
 	_bgm_dialog.current_dir = ProjectSettings.globalize_path("res://")
 	_bgm_dialog.title = "选择 BGM 音频（自动生成等长空白谱面）"
 	_bgm_dialog.filters = PackedStringArray(["*.ogg, *.wav, *.mp3 ; 音频文件"])
-	_bgm_dialog.file_selected.connect(func(path: String) -> void: import_bgm_and_generate_chart(path))
+	_bgm_dialog.file_selected.connect(func(path: String) -> void: import_bgm_and_generate_chart(path, true))
 	add_child(_bgm_dialog)
 	_refresh_prop_editor()
 
@@ -1207,27 +1256,79 @@ func _build_top_toolbar() -> void:
 	row.add_child(step_fwd)
 
 	# T9: 导入 BGM 自动定长
-	var bgm_btn := _make_button("用 BGM 新建谱面", Color(0.28, 0.36, 0.64, 0.98), 104.0)
-	bgm_btn.pressed.connect(func() -> void: _bgm_dialog.popup_centered(Vector2i(760, 520)))
+	var bgm_btn := _make_button("BGM建谱", Color(0.28, 0.36, 0.64, 0.98), 76.0)
+	bgm_btn.pressed.connect(func() -> void:
+		_confirm_if(_dirty, "放弃当前未保存草稿并导入新 BGM 建立空白谱面？", func() -> void:
+			_bgm_dialog.popup_centered(Vector2i(760, 520))
+		)
+	)
 	row.add_child(bgm_btn)
 
+	# 4 关卡槽位读写
+	_level_slot_option = _make_option(PackedStringArray(["第1关", "第2关", "第3关", "第4关"]), 68.0)
+	_level_slot_option.name = "LevelSlotOption"
+	_level_slot_option.select(_selected_level_slot - 1)
+	_level_slot_option.item_selected.connect(func(i: int) -> void: _selected_level_slot = i + 1)
+	row.add_child(_level_slot_option)
+
+	var load_slot_btn := _make_button("读关", Color(0.18, 0.36, 0.52, 0.98), 48.0)
+	load_slot_btn.name = "LoadSlotButton"
+	load_slot_btn.pressed.connect(func() -> void:
+		_confirm_if(_dirty, "放弃当前未保存草稿并读取第 %d 关？" % _selected_level_slot, func() -> void:
+			slot_load_requested.emit(_selected_level_slot)
+		)
+	)
+	row.add_child(load_slot_btn)
+
+	var save_slot_btn := _make_button("存关", Color(0.16, 0.48, 0.44, 0.98), 48.0)
+	save_slot_btn.name = "SaveSlotButton"
+	save_slot_btn.pressed.connect(func() -> void:
+		if _chart == null:
+			return
+		var target_slot: int = _selected_level_slot
+		_confirm_if(ChartLoaderLib.has_slot(target_slot), "覆盖第 %d 关已保存的谱面？" % target_slot, func() -> void:
+			_chart.perspective = _perspective_config.to_dict()
+			_chart.sort_nodes_and_segments()
+			slot_save_requested.emit(target_slot, _chart)
+		)
+	)
+	row.add_child(save_slot_btn)
+
+	var audition_btn := _make_button("从此试玩", Color(0.56, 0.36, 0.14, 0.98), 76.0)
+	audition_btn.name = "AuditionButton"
+	audition_btn.pressed.connect(func() -> void: audition_requested.emit(_current_time))
+	row.add_child(audition_btn)
+
 	# T9: 透视面积控制工具
-	_perspective_toggle_btn = _make_button("透视控制", Color(0.20, 0.48, 0.56, 0.98), 90.0)
+	_perspective_toggle_btn = _make_button("透视控制", Color(0.20, 0.48, 0.56, 0.98), 76.0)
 	_perspective_toggle_btn.pressed.connect(func() -> void: set_perspective_tool_open(not _perspective_tool_open))
 	row.add_child(_perspective_toggle_btn)
 
-	_status_label = _make_label("Space播放 | ←/→微调 | Q左/E右添加 | 1~4槽位", 12, Color(0.68, 0.85, 0.92, 0.92))
+	_status_label = _make_label("Space播放 | ←/→微调 | Q左/E右 | 1~4槽", 12, Color(0.68, 0.85, 0.92, 0.92))
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_label.clip_text = true
 	row.add_child(_status_label)
 
-	var save_btn := _make_button("保存JSON", Color(0.12, 0.52, 0.38, 0.98), 88.0)
+	var save_btn := _make_button("保存JSON", Color(0.12, 0.52, 0.38, 0.98), 78.0)
 	save_btn.pressed.connect(_on_save_pressed)
 	row.add_child(save_btn)
 
-	var close_btn := _make_button("退出(F2)", Color(0.62, 0.20, 0.24, 0.98), 82.0)
+	var close_btn := _make_button("退出(F2)", Color(0.62, 0.20, 0.24, 0.98), 74.0)
 	close_btn.pressed.connect(_request_close)
 	row.add_child(close_btn)
+
+	_confirm_dialog = ConfirmationDialog.new()
+	_confirm_dialog.name = "EditorConfirmDialog"
+	_confirm_dialog.title = "确认操作"
+	_confirm_dialog.ok_button_text = "确认"
+	_confirm_dialog.cancel_button_text = "取消"
+	_confirm_dialog.confirmed.connect(func() -> void:
+		if _pending_confirm.is_valid():
+			var cb: Callable = _pending_confirm
+			_pending_confirm = Callable()
+			cb.call()
+	)
+	add_child(_confirm_dialog)
 
 
 func _build_perspective_panel() -> void:
@@ -1406,9 +1507,30 @@ func _build_bottom_dock() -> void:
 	)
 	node_row.add_child(_auto_slot_check)
 
-	_effect_option = _make_option(EFFECT_LABELS, 116.0)
+	_effect_option = _make_option(EFFECT_LABELS, 102.0)
 	_effect_option.item_selected.connect(func(i: int) -> void: _selected_effect_type = EFFECT_IDS[i])
 	node_row.add_child(_effect_option)
+
+	node_row.add_child(_make_label("选轨提前", 12, Color(0.76, 0.90, 0.98)))
+	_selector_lead_spin = SpinBox.new()
+	_selector_lead_spin.name = "SelectorLeadSpin"
+	_selector_lead_spin.min_value = 0.0
+	_selector_lead_spin.max_value = 30.0
+	_selector_lead_spin.step = 0.05
+	_selector_lead_spin.value = 0.0
+	_selector_lead_spin.tooltip_text = "选轨器提前出现秒数（0 表示跟随节点提前量）"
+	_selector_lead_spin.custom_minimum_size = Vector2(72.0, 30.0)
+	_selector_lead_spin.value_changed.connect(func(v: float) -> void:
+		_selected_selector_lead_sec = v
+		if _updating_ui:
+			return
+		var sel_node: Chart.ChartNodeData = _find_node_by_id(_selected_node_id)
+		if sel_node != null:
+			sel_node.selector_lead_sec = v if v > 0.0 else -1.0
+			_dirty = true
+			chart_changed.emit(_chart)
+	)
+	node_row.add_child(_selector_lead_spin)
 
 	var add_node_btn := _make_button("+ 添加转向元件", Color(0.10, 0.48, 0.68, 0.98), 134.0)
 	add_node_btn.pressed.connect(func() -> void: add_node_at_current_time())
@@ -1980,6 +2102,9 @@ func _on_timeline_node_selected(node_id: String, time_sec: float) -> void:
 		_selected_direction = node.direction if node.direction in DIRECTION_IDS else _selected_direction
 		_selected_effect_type = node.effect_type if node.effect_type in EFFECT_IDS else _selected_effect_type
 		_selected_slot = clampi(node.target_slot, 1, 4)
+		_selected_selector_lead_sec = node.selector_lead_sec if node.selector_lead_sec > 0.0 else 0.0
+		if _selector_lead_spin != null:
+			_selector_lead_spin.set_value_no_signal(_selected_selector_lead_sec)
 	set_current_time(time_sec, true)
 
 
@@ -2034,6 +2159,7 @@ func _apply_track_prop_fields() -> void:
 	prop.prop_type = _selected_prop_type
 	prop.hit_score_delta = _selected_prop_hit_score
 	prop.miss_score_delta = _selected_prop_miss_score
+	_dirty = true
 	_chart.sort_track_props()
 	_refresh_prop_editor()
 	set_current_time(prop.time_sec, true)

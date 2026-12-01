@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="花园路 B1"
-run/main_scene="res://scenes/level1_main.tscn"
+run/main_scene="res://scenes/main_menu.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 
 [debug]

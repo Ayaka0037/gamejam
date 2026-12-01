@@ -7,6 +7,8 @@ const _ASSET_PROVIDER = preload("res://scripts/core/asset_provider.gd")
 
 const SAMPLE_RATE: int = 22050
 const BEAT_SAMPLES: int = 11025
+const DEFAULT_BGM_FALLBACK_PATH: String = "res://assets/audio/bgm/leberch-mysterious-626022.mp3"
+const AUDIO_CACHE_DIR: String = "user://rail_music"
 
 var _bgm_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
@@ -46,8 +48,34 @@ func setup(bgm_path: String, fallback_duration_sec: float, audio_offset_sec: flo
 		setup_stream(stream, audio_offset_sec)
 		return
 	var duration: float = fallback_duration_sec if is_finite(fallback_duration_sec) and fallback_duration_sec > 0.0 else 20.0
+	var bundled_stream: AudioStream = load_audio_from_any_path(DEFAULT_BGM_FALLBACK_PATH)
+	if bundled_stream != null:
+		setup_stream(bundled_stream, audio_offset_sec)
+		_duration_sec = minf(duration, bundled_stream.get_length())
+		return
 	setup_stream(_make_fallback_bgm(maxf(duration, 20.0)), audio_offset_sec)
 	_duration_sec = duration
+
+
+static func cache_external_audio(path: String) -> String:
+	var normalized: String = path.strip_edges().replace("\\", "/")
+	if normalized.is_empty() or normalized.begins_with("res://") or normalized.begins_with("user://"):
+		return normalized
+	var abs_path: String = ProjectSettings.globalize_path(normalized)
+	if not FileAccess.file_exists(abs_path):
+		return normalized
+	var ext: String = abs_path.get_extension().to_lower()
+	if ext not in ["mp3", "ogg", "wav"]:
+		return normalized
+	var hash_hex: String = FileAccess.get_sha256(abs_path)
+	if hash_hex.is_empty():
+		return normalized
+	DirAccess.make_dir_recursive_absolute(AUDIO_CACHE_DIR)
+	var dest: String = "%s/%s.%s" % [AUDIO_CACHE_DIR, hash_hex, ext]
+	if not FileAccess.file_exists(dest):
+		if DirAccess.copy_absolute(abs_path, ProjectSettings.globalize_path(dest)) != OK:
+			return normalized
+	return dest
 
 
 func setup_stream(stream: AudioStream, audio_offset_sec: float = 0.0) -> void:

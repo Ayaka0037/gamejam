@@ -49,6 +49,7 @@ const TRACK_TEXTURES_SPEC: Dictionary = {
 
 const BRUSH_LEAD_SEC: float = 1.8
 const BRUSH_FAR_Z: float = 1.24
+const BRIDGE_WIPE_DURATION_SEC: float = 0.28
 
 @export var train_nose_contact_anchor: Vector2 = Vector2(695.0, 405.0)
 
@@ -64,6 +65,7 @@ var _slice_overlay_root: Node2D
 var _slice_sprites: Array[Polygon2D] = []
 var _seam_overlay: SeamOverlayNode
 var _cliff_sprite: Sprite2D
+var _cliff_wipe_material: ShaderMaterial
 var _repair_sprite: Sprite2D
 var _turn_indicator_layer: TurnIndicatorLayer
 
@@ -72,6 +74,9 @@ var _active_transitions: Array[Dictionary] = []
 var _seam_highlights: Array[Dictionary] = []
 var _song_time_sec: float = 0.0
 var _scroll_phase: float = 0.0
+var _bridge_wipe_active: bool = false
+var _bridge_wipe_elapsed: float = 0.0
+var _last_cliff_z: float = 0.72
 
 
 class SeamOverlayNode extends Node2D:
@@ -255,6 +260,19 @@ func _ensure_built() -> void:
 	_cliff_sprite.texture = _source_textures.get(SEGMENT_CLIFF)
 	_cliff_sprite.z_index = 3
 	_cliff_sprite.visible = false
+	var wipe_shader := Shader.new()
+	wipe_shader.code = """shader_type canvas_item;
+uniform float wipe_progress = 0.0;
+void fragment() {
+	vec4 c = texture(TEXTURE, UV) * COLOR;
+	float reveal = smoothstep(-0.04, 0.0, wipe_progress * 1.15 - (1.0 - UV.y)) * step(0.001, wipe_progress);
+	COLOR = vec4(c.rgb, c.a * (1.0 - reveal));
+}
+"""
+	_cliff_wipe_material = ShaderMaterial.new()
+	_cliff_wipe_material.shader = wipe_shader
+	_cliff_wipe_material.set_shader_parameter("wipe_progress", 0.0)
+	_cliff_sprite.material = _cliff_wipe_material
 	add_child(_cliff_sprite)
 
 	_repair_sprite = Sprite2D.new()
@@ -346,9 +364,14 @@ func reset_state() -> void:
 	_seam_highlights.clear()
 	_song_time_sec = 0.0
 	_scroll_phase = 0.0
+	_bridge_wipe_active = false
+	_bridge_wipe_elapsed = 0.0
+	_last_cliff_z = 0.72
 	_hide_all_slice_sprites()
 	if _cliff_sprite != null:
 		_cliff_sprite.visible = false
+	if _cliff_wipe_material != null:
+		_cliff_wipe_material.set_shader_parameter("wipe_progress", 0.0)
 	if _repair_sprite != null:
 		_repair_sprite.visible = false
 	_seam_overlay.highlights = []
@@ -356,6 +379,31 @@ func reset_state() -> void:
 	_seam_overlay.queue_redraw()
 	if _turn_indicator_layer != null:
 		_turn_indicator_layer.configure_state(false, "left", 0, 0.0, 0.0, false, 0.0, train_nose_contact_anchor)
+
+
+func trigger_bridge_wipe() -> void:
+	_ensure_built()
+	_bridge_wipe_active = true
+	_bridge_wipe_elapsed = 0.0
+	if _cliff_wipe_material != null:
+		_cliff_wipe_material.set_shader_parameter("wipe_progress", 0.01)
+
+
+func advance_bridge_wipe(delta: float) -> void:
+	if not _bridge_wipe_active:
+		return
+	_bridge_wipe_elapsed += maxf(delta, 0.0)
+	if _bridge_wipe_elapsed >= BRIDGE_WIPE_DURATION_SEC:
+		_bridge_wipe_active = false
+		_bridge_wipe_elapsed = 0.0
+		if _cliff_wipe_material != null:
+			_cliff_wipe_material.set_shader_parameter("wipe_progress", 0.0)
+
+
+func get_bridge_wipe_progress() -> float:
+	if not _bridge_wipe_active:
+		return 0.0
+	return clampf(_bridge_wipe_elapsed / BRIDGE_WIPE_DURATION_SEC, 0.0, 1.0)
 
 
 func sync_timeline(
@@ -413,9 +461,13 @@ func sync_timeline(
 
 	# 4. Render procedural perspective slices & rule-tile overlays ONLY when needed
 	#    (keeps normal straight cruising visually clean without obstructing base art).
+	var wipe_progress: float = get_bridge_wipe_progress()
 	if _active_segment_type == SEGMENT_CLIFF or (seg_is_approaching and seg_type == SEGMENT_CLIFF):
 		var cliff_z: float = 0.92 if hazard_state == "cliff_fall" else clampf(seg_z, 0.08, 0.96)
-		_render_cliff_overlay(cliff_z, normalized_lever, hazard_state == "cliff_fall")
+		_last_cliff_z = cliff_z
+		_render_cliff_overlay(cliff_z, normalized_lever, hazard_state == "cliff_fall", wipe_progress)
+	elif _bridge_wipe_active:
+		_render_cliff_overlay(_last_cliff_z, normalized_lever, false, wipe_progress)
 	elif _active_segment_type == SEGMENT_REPAIR or (seg_is_approaching and seg_type == SEGMENT_REPAIR):
 		var repair_z: float = 0.85 if hazard_state == "recover" else clampf(seg_z, 0.08, 0.95)
 		_render_repair_overlay(repair_z, normalized_lever, hazard_state == "recover")
@@ -527,7 +579,7 @@ func _render_locked_turn_seam(approach_z: float, direction: String) -> void:
 	})
 
 
-func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool) -> void:
+func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool, wipe_progress: float = 0.0) -> void:
 	var dir_hint: String = "left" if lever_state == "left" else "right"
 	var proj_pt: Vector2 = _project_rail(cliff_z, dir_hint)
 	var depth_scale: float = lerpf(1.25, 0.48, cliff_z)
@@ -535,16 +587,31 @@ func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool
 		_cliff_sprite.position = proj_pt
 		_cliff_sprite.scale = Vector2.ONE * (depth_scale * 0.85)
 		_cliff_sprite.modulate = Color(1.0, 0.88, 0.85, 0.95 if is_falling else 0.82)
+		if _cliff_wipe_material != null:
+			_cliff_wipe_material.set_shader_parameter("wipe_progress", wipe_progress)
 		_cliff_sprite.visible = true
 
-	_seam_highlights.append({
-		"x": proj_pt.x,
-		"y": proj_pt.y,
-		"half_width": lerpf(135.0, 52.0, cliff_z),
-		"color": CLIFF_ACCENT,
-		"fx_mode": "cliff_warning_cut",
-		"alpha": 0.95,
-	})
+	if wipe_progress > 0.0:
+		# Sweep a bright repair seam from near (bottom) to far (top) as the crack wipes away.
+		var sweep_z: float = clampf(lerpf(maxf(0.08, cliff_z - 0.30), minf(0.98, cliff_z + 0.24), wipe_progress), 0.05, 0.98)
+		var sweep_pt: Vector2 = _project_rail(sweep_z, dir_hint)
+		_seam_highlights.append({
+			"x": sweep_pt.x,
+			"y": sweep_pt.y,
+			"half_width": lerpf(140.0, 48.0, sweep_z),
+			"color": REPAIR_ACCENT,
+			"fx_mode": "repair_bridge_glow",
+			"alpha": clampf(1.0 - wipe_progress * 0.45, 0.35, 1.0),
+		})
+	else:
+		_seam_highlights.append({
+			"x": proj_pt.x,
+			"y": proj_pt.y,
+			"half_width": lerpf(135.0, 52.0, cliff_z),
+			"color": CLIFF_ACCENT,
+			"fx_mode": "cliff_warning_cut",
+			"alpha": 0.95,
+		})
 
 
 func _render_repair_overlay(repair_z: float, lever_state: String, is_recovering: bool) -> void:

@@ -20,6 +20,7 @@ const VALID_VISUAL_TRACK_STYLES: PackedStringArray = [
 const VALID_TRACK_PROP_TYPES: PackedStringArray = [
 	"weed",
 	"bat",
+	"mirror",
 ]
 
 
@@ -49,6 +50,7 @@ class ChartNodeData extends RefCounted:
 	var effect_type: String = "rail_connect"
 	var ext: Dictionary = {}
 	var lead_time_sec: float = -1.0
+	var selector_lead_sec: float = -1.0
 	var score_add: int = -1
 	var score_sub: int = -1
 
@@ -110,7 +112,15 @@ var track_props: Array[TrackPropData] = []
 
 
 static func default_prop_hit_score(prop_type: String) -> int:
-	return -50 if prop_type == "bat" else 50
+	if prop_type == "bat":
+		return -50
+	if prop_type == "mirror":
+		return 0
+	return 50
+
+
+static func second_mirror_lane(first_lane: int) -> int:
+	return 1 if first_lane <= 0 else -1
 
 
 static func is_startup_gate_part(part_id: String) -> bool:
@@ -119,6 +129,12 @@ static func is_startup_gate_part(part_id: String) -> bool:
 
 func get_node_lead_time(node: ChartNodeData) -> float:
 	return node.lead_time_sec if node.lead_time_sec >= 0.0 else timing.note_lead_time_sec
+
+
+func get_node_selector_lead_time(node: ChartNodeData) -> float:
+	if node != null and node.selector_lead_sec > 0.0:
+		return node.selector_lead_sec
+	return get_node_lead_time(node)
 
 
 func get_node_score_add(node: ChartNodeData) -> int:

@@ -5,6 +5,7 @@ game/.godot/
 export_presets.cfg
 builds/
 dist/
+*.zip
 
 # Temporary & OS files
 *.tmp

@@ -21,6 +21,7 @@ const DEFAULT_ICON_PATHS: PackedStringArray = [
 ]
 
 var _active_slot: int = 1
+var _target_hint_slot: int = 0
 var _teleported_on_last_update: bool = false
 var _pointer_slot: float = 1.0
 
@@ -88,9 +89,22 @@ func did_last_update_teleport() -> bool:
 
 func reset_state() -> void:
 	_active_slot = 1
+	_target_hint_slot = 0
 	_teleported_on_last_update = false
 	_pointer_slot = 1.0
 	queue_redraw()
+
+
+func set_target_hint_slot(slot: int) -> void:
+	var clamped: int = slot if slot >= 1 and slot <= SLOT_COUNT else 0
+	if clamped == _target_hint_slot:
+		return
+	_target_hint_slot = clamped
+	queue_redraw()
+
+
+func get_target_hint_slot() -> int:
+	return _target_hint_slot
 
 
 func get_slot_order() -> Array[int]:
@@ -304,6 +318,8 @@ func _draw() -> void:
 		if is_active:
 			draw_rect(box, Color(ACCENT, 0.20))
 			draw_rect(box.grow(-1.5), ACCENT, false, 3.0, true)
+		if index + 1 == _target_hint_slot:
+			draw_rect(box.grow(2.0), Color(POINTER_COLOR, 0.92), false, 3.0, true)
 
 		var icon_center: Vector2 = box.position + box.size * Vector2(0.5, 0.39)
 		var icon_side: float = minf(box.size.x, box.size.y) * 0.55

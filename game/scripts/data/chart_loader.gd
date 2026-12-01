@@ -4,6 +4,7 @@ extends RefCounted
 const Chart = preload("res://scripts/data/chart_data.gd")
 const JUDGMENT_MODE: String = "dual_match_direction_and_slot"
 const SCOREBOARD_ANCHOR: String = "top_right_below_combo"
+const SLOT_COUNT: int = 4
 
 
 class LoadResult extends RefCounted:
@@ -110,6 +111,8 @@ static func to_dict(chart: Chart) -> Dictionary:
 		}
 		if node.lead_time_sec > 0.0:
 			node_dict["lead_time_sec"] = node.lead_time_sec
+		if node.selector_lead_sec > 0.0:
+			node_dict["selector_lead_sec"] = node.selector_lead_sec
 		if node.score_add >= 0:
 			node_dict["score_add"] = node.score_add
 		if node.score_sub >= 0:
@@ -190,12 +193,57 @@ static func save_to_file(chart: Chart, path: String) -> Error:
 	chart.sort_nodes_and_segments()
 	var payload: Dictionary = to_dict(chart)
 	var serialized: String = JSON.stringify(payload, "  ", false, true)
-	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	var tmp_path: String = path + ".tmp"
+	var file: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
 	var written: bool = file.store_string(serialized + "\n")
+	file.flush()
+	var write_err: Error = file.get_error()
 	file.close()
-	return OK if written else ERR_FILE_CANT_WRITE
+	if not written or write_err != OK:
+		return write_err if write_err != OK else ERR_FILE_CANT_WRITE
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	var abs_dst: String = ProjectSettings.globalize_path(path)
+	var rename_err: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if rename_err != OK:
+		# Fallback to direct overwrite if atomic rename fails on target filesystem.
+		var direct: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+		if direct == null:
+			return rename_err
+		var ok: bool = direct.store_string(serialized + "\n")
+		direct.close()
+		DirAccess.remove_absolute(abs_tmp)
+		return OK if ok else ERR_FILE_CANT_WRITE
+	return OK
+
+
+static func slot_path(slot: int) -> String:
+	return "user://rail_level_%d.json" % clampi(slot, 1, SLOT_COUNT)
+
+
+static func has_slot(slot: int) -> bool:
+	return slot >= 1 and slot <= SLOT_COUNT and FileAccess.file_exists(slot_path(slot))
+
+
+static func load_slot(slot: int, default_level1_path: String = "res://data/level1_chart.json") -> LoadResult:
+	var result: LoadResult = LoadResult.new()
+	if slot < 1 or slot > SLOT_COUNT:
+		result.errors.append("关卡槽位必须在 1..%d 之间" % SLOT_COUNT)
+		return result
+	var path: String = slot_path(slot)
+	if FileAccess.file_exists(path):
+		return load_from_file(path)
+	if slot == 1 and not default_level1_path.is_empty() and FileAccess.file_exists(default_level1_path):
+		return load_from_file(default_level1_path)
+	result.errors.append("第 %d 关槽位为空" % slot)
+	return result
+
+
+static func save_slot(slot: int, chart: Chart) -> Error:
+	if slot < 1 or slot > SLOT_COUNT or chart == null:
+		return ERR_INVALID_PARAMETER
+	return save_to_file(chart, slot_path(slot))
 
 
 static func _is_valid_bgm_path(path: String) -> bool:
@@ -301,6 +349,10 @@ static func _parse_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void
 			node.lead_time_sec = _number(fields, "lead_time_sec", prefix, result)
 			if node.lead_time_sec <= 0.0:
 				result.errors.append("%slead_time_sec 必须大于 0" % prefix)
+		if fields.has("selector_lead_sec"):
+			node.selector_lead_sec = _number(fields, "selector_lead_sec", prefix, result)
+			if node.selector_lead_sec <= 0.0:
+				result.errors.append("%sselector_lead_sec 必须大于 0" % prefix)
 		if fields.has("score_add"):
 			node.score_add = _nonnegative_int(fields, "score_add", prefix, result)
 		if fields.has("score_sub"):

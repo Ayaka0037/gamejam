@@ -1,7 +1,7 @@
 class_name AssetManifestLoader
 extends RefCounted
 
-const CATEGORIES: Array[String] = ["bg", "train", "track", "props", "character", "ui", "audio"]
+const CATEGORIES: Array[String] = ["bg", "train", "track", "props", "character", "ui", "audio", "main_menu"]
 
 
 class AssetEntry extends RefCounted:

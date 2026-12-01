@@ -7,7 +7,15 @@ const Rules = preload("res://scripts/core/judgment_rules.gd")
 
 const CHART_PATH: String = "res://data/level1_chart.json"
 const MANIFEST_PATH: String = "res://data/asset_manifest.json"
-const SCENE_PATH: String = "res://scenes/level1_main.tscn"
+const MAIN_SCENE_PATH: String = "res://scenes/main_menu.tscn"
+const LEVEL_SCENE_PATH: String = "res://scenes/level1_main.tscn"
+const EXPECTED_CHART_NODE_COUNT: int = 8
+const EXPECTED_ASSET_COUNT: int = 68
+const EXPECTED_REQUIRED_ASSET_COUNT: int = 47
+const EXPECTED_OPTIONAL_ASSET_COUNT: int = 21
+const EXPECTED_AUDIO_ASSET_COUNT: int = 6
+const EXPECTED_REQUIRED_AUDIO_ASSET_COUNT: int = 1
+const EXPECTED_NON_AUDIO_PNG_COUNT: int = 62
 
 var failures: int = 0
 
@@ -36,7 +44,7 @@ func _check(condition: bool, label: String) -> void:
 func _check_project() -> void:
 	var settings: Dictionary = {
 		"application/config/name": "花园路 B1",
-		"application/run/main_scene": SCENE_PATH,
+		"application/run/main_scene": MAIN_SCENE_PATH,
 		"display/window/size/viewport_width": 1323,
 		"display/window/size/viewport_height": 959,
 		"display/window/stretch/mode": "canvas_items",
@@ -52,14 +60,24 @@ func _check_project() -> void:
 	_check_action(&"steer_right", [KEY_DOWN, KEY_S])
 	_check_action(&"pause_game", [KEY_ESCAPE, KEY_P])
 
-	var packed_scene: PackedScene = load(SCENE_PATH) as PackedScene
-	_check(packed_scene != null, "主场景可加载")
-	if packed_scene != null:
-		var scene: Node = packed_scene.instantiate()
-		_check(scene is Node2D and scene.name == &"Level1Main", "主场景根节点为 Level1Main Node2D")
+	var main_scene: PackedScene = load(MAIN_SCENE_PATH) as PackedScene
+	_check(main_scene != null, "启动主菜单场景可加载")
+	if main_scene != null:
+		var scene: Node = main_scene.instantiate()
+		_check(scene is Control and scene.name == &"MainMenu", "启动场景根节点为 MainMenu Control")
 		var script: Script = scene.get_script() as Script
 		_check(script != null and script.resource_path ==
-			"res://scripts/level1/level1_controller.gd", "主场景挂载关卡控制脚本")
+			"res://scripts/menu/main_menu_controller.gd", "主菜单挂载控制器脚本")
+		scene.free()
+
+	var level_scene: PackedScene = load(LEVEL_SCENE_PATH) as PackedScene
+	_check(level_scene != null, "关卡场景可加载")
+	if level_scene != null:
+		var scene: Node = level_scene.instantiate()
+		_check(scene is Node2D and scene.name == &"Level1Main", "关卡场景根节点为 Level1Main Node2D")
+		var script: Script = scene.get_script() as Script
+		_check(script != null and script.resource_path ==
+			"res://scripts/level1/level1_controller.gd", "关卡场景挂载关卡控制脚本")
 		scene.free()
 
 
@@ -85,8 +103,8 @@ func _check_chart() -> Chart:
 	_check(chart.level_id == "level_1_huayuanlu_b1" and chart.station_name == "花园路B1↑"
 		and chart.audio_offset_sec == 0.0 and chart.bgm_path == "res://assets/audio/bgm/level1_bgm.ogg",
 		"关卡标识与 BGM 配置")
-	_check(chart.nodes.size() == 8, "谱面节点数为 8")
-	if chart.nodes.size() != 8:
+	_check(chart.nodes.size() == EXPECTED_CHART_NODE_COUNT, "谱面节点数为 8")
+	if chart.nodes.size() != EXPECTED_CHART_NODE_COUNT:
 		return chart
 	_check(is_equal_approx(chart.timing.judge_window_sec, 0.28) and chart.timing.slot_step_sec == 0.5
 		and chart.timing.note_lead_time_sec == 2.0 and chart.timing.cliff_fall_duration_sec == 0.4
@@ -139,7 +157,7 @@ func _contains_error(errors: PackedStringArray, prefix: String) -> bool:
 func _check_manifest(chart: Chart) -> void:
 	var report: ManifestReader.ValidationReport = ManifestReader.validate_manifest(MANIFEST_PATH)
 	_check(report.schema_errors.is_empty(), "资源清单结构合法。%s" % "；".join(report.schema_errors))
-	_check(report.total_count == 62, "资源清单包含 62 项")
+	_check(report.total_count == EXPECTED_ASSET_COUNT, "资源清单包含 68 项")
 	if not report.schema_errors.is_empty():
 		return
 
@@ -184,12 +202,14 @@ func _check_manifest(chart: Chart) -> void:
 			else:
 				missing_non_audio.append(path)
 
-	_check(required_count == 41 and assets.size() - required_count == 21, "41 项必需、21 项可选")
+	_check(required_count == EXPECTED_REQUIRED_ASSET_COUNT
+		and assets.size() - required_count == EXPECTED_OPTIONAL_ASSET_COUNT, "47 项必需、21 项可选")
 	_check(bgm_listed, "谱面 BGM 在必需资源中")
-	_check(audio_count == 6 and required_audio_count == 1
+	_check(audio_count == EXPECTED_AUDIO_ASSET_COUNT
+		and required_audio_count == EXPECTED_REQUIRED_AUDIO_ASSET_COUNT
 		and audio_count - required_audio_count == 5, "音频清单为 1 项必需、5 项可选")
-	_check(non_audio_png_count == 56, "资源清单包含 56 项非音频 PNG")
-	_check(missing_non_audio.is_empty(), "56 项非音频 PNG 均就位")
+	_check(non_audio_png_count == EXPECTED_NON_AUDIO_PNG_COUNT, "资源清单包含 62 项非音频 PNG")
+	_check(missing_non_audio.is_empty(), "62 项非音频 PNG 均就位")
 	_check(report.present_count == expected_present, "已就位数量准确")
 	_check(_missing_paths(report.missing_required) == expected_required, "必需缺失列表和数量准确")
 	_check(_missing_paths(report.missing_optional) == expected_optional, "可选缺失列表和数量准确")

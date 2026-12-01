@@ -7,6 +7,7 @@ const ManifestReader = preload("res://scripts/data/asset_manifest_loader.gd")
 const Rules = preload("res://scripts/core/judgment_rules.gd")
 const AssetProviderLib = preload("res://scripts/core/asset_provider.gd")
 const PerspectiveMathLib = preload("res://scripts/core/perspective_math.gd")
+const ProgressStore = preload("res://scripts/core/progress_store.gd")
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const WorldStageViewScript = preload("res://scripts/level1/world_stage_view.gd")
 const BlueLeverControlScript = preload("res://scripts/level1/blue_lever_control.gd")
@@ -26,8 +27,10 @@ const HUD_PATH: String = "res://assets/sprites/ui/hud/"
 const START_PATH: String = "res://assets/sprites/ui/start_button/"
 const RESULT_PATH: String = "res://assets/sprites/ui/result/"
 const SLOT_ICON_NAMES_PATH: String = "user://track_slot_icon_names.cfg"
+const MAIN_MENU_SCENE_PATH: String = "res://scenes/main_menu.tscn"
 const FEEDBACK_DURATION_SEC: float = 1.05
 const STARTUP_GATE_DURATION_SEC: float = 0.70
+const LEVEL_ID: String = "level1"
 
 # T2: 增加 STARTING（开场黄色栏子抬杆打开阶段，完全打开后才进入 RUNNING 开始计时与行驶）
 enum GameState { IDLE, STARTING, RUNNING, PAUSED, FINISHED }
@@ -47,6 +50,7 @@ var miss_count: int = 0
 var prop_hit_count: int = 0
 var prop_avoid_count: int = 0
 var current_lane: int = 0 # -1 = 左轨, 0 = 中轨, +1 = 右轨
+var mirror_parity: int = 0
 var speed_kmh: float = 0.0
 var gate_open_elapsed: float = 0.0
 var hazard_timer: float = 0.0
@@ -56,8 +60,10 @@ var last_feedback_text: String = ""
 var start_locked: bool = false
 var editor_mode_active: bool = false
 var editor_preview_playing: bool = false
+var _returning_to_menu: bool = false
 
-@export var load_saved_feel_tuning: bool = false
+@export var load_saved_feel_tuning: bool = true
+@export var guided_mode: bool = true
 
 var audio_clock: AudioClockScript
 var world_view: WorldStageViewScript
@@ -78,6 +84,8 @@ var combo_label: Label
 var score_label: Label
 var feedback_label: Label
 var _prop_feedback_label: Label
+var _guide_label: Label
+var _mode_toggle_button: Button
 var blackout_rect: ColorRect
 var pause_overlay: CanvasLayer
 var result_overlay: CanvasLayer
@@ -215,9 +223,13 @@ func _build_hud(hud: Control) -> void:
 	var slots_cfg_button: Button = _add_text_button(
 		hud, "SlotsConfigButton", "槽位配置", Rect2(372, 58, 170, 28), toggle_slot_customize_panel, 14
 	)
+	_mode_toggle_button = _add_text_button(
+		hud, "ModeToggleButton", "开发模式 F4", Rect2(372, 90, 170, 26), toggle_guided_mode, 13
+	)
 	editor_button.focus_mode = Control.FOCUS_NONE
 	tuning_button.focus_mode = Control.FOCUS_NONE
 	slots_cfg_button.focus_mode = Control.FOCUS_NONE
+	_mode_toggle_button.focus_mode = Control.FOCUS_NONE
 
 	metronome = MetronomeControlScript.new()
 	_place(hud, metronome, "MetronomeControl", Rect2(554, 16, 248, 146))
@@ -258,6 +270,11 @@ func _build_hud(hud: Control) -> void:
 		hud, "TrackPropFeedback", "", Rect2(378, 148, 506, 42), 22, HORIZONTAL_ALIGNMENT_RIGHT
 	)
 	_prop_feedback_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_guide_label = _add_label(
+		hud, "GuideHintLabel", "", Rect2(260, 186, 800, 44), 20, HORIZONTAL_ALIGNMENT_CENTER
+	)
+	_guide_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_guide_label.add_theme_color_override("font_color", Color("#e8f8ff"))
 	start_button = _add_texture_button(
 		hud, "StartButton", START_PATH + "ui_start_btn_normal.png", Rect2(1126, 782, 164, 164)
 	)
@@ -267,14 +284,14 @@ func _build_hud(hud: Control) -> void:
 	start_button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	start_button.pressed.connect(start_level)
 	_hud_anim_targets = {
-		"top_bar": [top_bar, pause_button, station_label, editor_button, tuning_button, slots_cfg_button],
+		"top_bar": [top_bar, pause_button, station_label, editor_button, tuning_button, slots_cfg_button, _mode_toggle_button],
 		"left_panel": [speed_label, map_tracker, blue_lever],
 		"bottom_slots": [track_slots],
 		"right_panel": [combo_label, scoreboard, rhythm_chart, start_button],
 	}
 	_editor_hud_controls = [
-		top_bar, pause_button, station_label, editor_button, tuning_button, slots_cfg_button,
-		combo_label, scoreboard, track_slots, start_button, blue_lever,
+		top_bar, pause_button, station_label, editor_button, tuning_button, slots_cfg_button, _mode_toggle_button,
+		_guide_label, combo_label, scoreboard, track_slots, start_button, blue_lever,
 	]
 
 
@@ -320,6 +337,9 @@ func _build_tool_overlays() -> void:
 	chart_editor.play_state_changed.connect(_on_editor_play_state_changed)
 	chart_editor.chart_changed.connect(_on_editor_chart_changed)
 	chart_editor.save_requested.connect(_on_editor_save_requested)
+	chart_editor.audition_requested.connect(_on_editor_audition_requested)
+	chart_editor.slot_load_requested.connect(_on_editor_slot_load_requested)
+	chart_editor.slot_save_requested.connect(_on_editor_slot_save_requested)
 	chart_editor.bgm_imported.connect(_on_editor_bgm_imported)
 	chart_editor.perspective_changed.connect(_on_editor_perspective_changed)
 
@@ -527,10 +547,13 @@ func _build_pause_overlay() -> void:
 	card_style.set_border_width_all(2)
 	card_style.set_corner_radius_all(12)
 	card.add_theme_stylebox_override("panel", card_style)
-	_place(overlay, card, "PauseCard", Rect2(461.5, 325, 400, 309))
+	_place(overlay, card, "PauseCard", Rect2(461.5, 287, 400, 385))
 	_add_label(card, "PauseTitle", "暂停", Rect2(24, 24, 352, 64), 38, HORIZONTAL_ALIGNMENT_CENTER)
 	var resume := _add_text_button(card, "ResumeButton", "继续游戏", Rect2(64, 111, 272, 60), toggle_pause)
-	var restart := _add_text_button(card, "RestartButton", "重新开始", Rect2(64, 187, 272, 60), restart_level)
+	var restart := _add_text_button(card, "RestartButton", "重新开始", Rect2(64, 191, 272, 60), restart_level)
+	var return_button := _add_text_button(
+		card, "ReturnMenuButton", "返回主菜单", Rect2(64, 271, 272, 60), return_to_main_menu
+	)
 	var button_style := StyleBoxFlat.new()
 	button_style.bg_color = Color("#21577a")
 	button_style.border_color = Color("#5398bb")
@@ -544,7 +567,7 @@ func _build_pause_overlay() -> void:
 	focus_style.draw_center = false
 	focus_style.border_color = Color("#84e6ff")
 	focus_style.set_border_width_all(2)
-	for button: Button in [resume, restart]:
+	for button: Button in [resume, restart, return_button]:
 		button.add_theme_stylebox_override("normal", button_style)
 		button.add_theme_stylebox_override("hover", hover_style)
 		button.add_theme_stylebox_override("pressed", pressed_style)
@@ -563,7 +586,7 @@ func _build_result_overlay() -> void:
 		overlay, "ResultDetails", "", Rect2(412, 343, 499, 240), 25, HORIZONTAL_ALIGNMENT_CENTER
 	)
 	var restart: TextureButton = _add_texture_button(
-		overlay, "ResultRestartButton", RESULT_PATH + "ui_result_restart_btn.png", Rect2(551, 606, 221, 72)
+		overlay, "ResultRestartButton", RESULT_PATH + "ui_result_restart_btn.png", Rect2(412, 606, 221, 72)
 	)
 	restart.tooltip_text = "重玩"
 	var restart_label := _add_label(
@@ -573,6 +596,17 @@ func _build_result_overlay() -> void:
 	restart_label.add_theme_color_override("font_color", Color("#f4faff"))
 	restart_label.add_theme_constant_override("outline_size", 3)
 	restart.pressed.connect(restart_level)
+	var return_button: TextureButton = _add_texture_button(
+		overlay, "ResultMenuButton", RESULT_PATH + "ui_result_restart_btn.png", Rect2(690, 606, 221, 72)
+	)
+	return_button.tooltip_text = "返回主菜单"
+	var return_label := _add_label(
+		return_button, "ReturnLabel", "返回主菜单", Rect2(Vector2.ZERO, return_button.size), 26, HORIZONTAL_ALIGNMENT_CENTER
+	)
+	return_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return_label.add_theme_color_override("font_color", Color("#f4faff"))
+	return_label.add_theme_constant_override("outline_size", 3)
+	return_button.pressed.connect(return_to_main_menu)
 
 
 func _station_name() -> String:
@@ -664,6 +698,7 @@ func _apply_idle_state() -> void:
 	prop_hit_count = 0
 	prop_avoid_count = 0
 	current_lane = 0
+	mirror_parity = 0
 	feedback_remaining = 0.0
 	last_feedback_text = ""
 	feedback_label.text = ""
@@ -684,14 +719,69 @@ func _apply_idle_state() -> void:
 	_set_hazard_state(HazardState.NORMAL)
 	_update_score_labels()
 	_set_speed(0.0)
+	_update_guide_hint(0.0)
 	# T1: 常规 UI 稳态归位
 	UiAnimatorScript.restore_base_positions(_hud_anim_targets)
+
+
+func toggle_guided_mode() -> void:
+	set_guided_mode(not guided_mode)
+
+
+func set_guided_mode(enabled: bool) -> void:
+	guided_mode = enabled
+	if _mode_toggle_button != null:
+		_mode_toggle_button.text = "开发模式 F4" if guided_mode else "首班引导 F4"
+	var t: float = audio_clock.get_song_time_sec() if audio_clock != null else 0.0
+	_update_guide_hint(t)
+
+
+func is_guided_mode() -> bool:
+	return guided_mode
+
+
+func get_guide_text() -> String:
+	return _guide_label.text if _guide_label != null and _guide_label.visible else ""
+
+
+func _guide_text_for_time(t: float) -> String:
+	if game_state == GameState.IDLE:
+		return "这是今天的第一辆车。现在它要发车了，我应该按下红色按钮。"
+	if game_state != GameState.RUNNING:
+		return ""
+	var dur: float = audio_clock.get_duration_sec() if audio_clock != null else 24.0
+	if t < 4.0:
+		return "车开了。到转向的拍子，我要向上或向下扳动拉杆。"
+	if t < 9.0:
+		return "前面有杂物。走到同一条轨道，就能把它撞碎。"
+	if t < 13.0:
+		return "路快到头了。等合适的路段转过来，再扳动拉杆把轨道接上。"
+	if dur > 14.0 and t > dur - 6.0:
+		return "不用等列车停下。不再有声音出现的时候就可以回去了。"
+	return ""
+
+
+func _update_guide_hint(t: float) -> void:
+	if _guide_label == null:
+		return
+	if _mode_toggle_button != null:
+		_mode_toggle_button.text = "开发模式 F4" if guided_mode else "首班引导 F4"
+	if not guided_mode or editor_mode_active:
+		_guide_label.text = ""
+		_guide_label.hide()
+		return
+	var text: String = _guide_text_for_time(t)
+	_guide_label.text = text
+	_guide_label.visible = not text.is_empty()
 
 
 # T2: 点击启动按钮先播放开场黄色栏子打开动画；栏子完全打开后才开始 BGM 播放、计时与列车行驶
 func start_level() -> void:
 	if editor_mode_active or game_state != GameState.IDLE or start_locked or chart == null:
 		return
+	var progress_error: Error = ProgressStore.mark_level_started(LEVEL_ID)
+	if progress_error != OK:
+		push_warning("保存关卡启动进度失败：%s" % error_string(progress_error))
 	start_locked = true
 	start_button.disabled = true
 	pause_button.disabled = true
@@ -759,6 +849,30 @@ func restart_level() -> void:
 		_restore_hud_after_editor()
 
 
+func return_to_main_menu() -> void:
+	if _returning_to_menu:
+		return
+	_returning_to_menu = true
+	if editor_mode_active:
+		editor_mode_active = false
+		editor_preview_playing = false
+		chart_editor.set_editor_active(false)
+		chart_editor.set_playing_state(false)
+	get_tree().paused = false
+	audio_clock.stop_and_reset()
+	_apply_idle_state()
+	if not _editor_hud_visibility.is_empty():
+		_restore_hud_after_editor()
+	_change_scene_to_main_menu.call_deferred()
+
+
+func _change_scene_to_main_menu() -> void:
+	var error: Error = get_tree().change_scene_to_file(MAIN_MENU_SCENE_PATH)
+	if error != OK:
+		_returning_to_menu = false
+		push_warning("返回主菜单失败：%s" % error_string(error))
+
+
 func submit_lever_input(direction: String) -> void:
 	if game_state == GameState.RUNNING:
 		blue_lever.trigger_direction(direction)
@@ -774,6 +888,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F3:
 				get_viewport().set_input_as_handled()
 				toggle_tuning_panel()
+				return
+			KEY_F4:
+				get_viewport().set_input_as_handled()
+				toggle_guided_mode()
 				return
 	if not editor_mode_active and event.is_action_pressed(&"pause_game") \
 			and game_state in [GameState.STARTING, GameState.RUNNING, GameState.PAUSED]:
@@ -851,9 +969,24 @@ func _sync_views(song_time: float, delta: float = 0.0) -> void:
 		chart, resolved_ids, delta
 	)
 	track_slots.update_cycle(song_time, chart.timing.slot_step_sec, game_state == GameState.RUNNING)
+	track_slots.set_target_hint_slot(_find_selector_hint_slot(song_time))
 	rhythm_chart.sync_notes(song_time, chart, resolved_ids)
 	map_tracker.sync_gameplay(song_time, current_lane, _hazard_state_name(), resolved_ids)
 	_sync_metronome(song_time, game_state == GameState.RUNNING)
+	_update_guide_hint(song_time)
+
+
+func _find_selector_hint_slot(song_time: float) -> int:
+	if chart == null or game_state != GameState.RUNNING:
+		return 0
+	var window: float = chart.timing.judge_window_sec
+	for node: Chart.ChartNodeData in chart.nodes:
+		if node == null or resolved_ids.has(node.id):
+			continue
+		var dt: float = node.time_sec - song_time
+		if dt >= -window and dt <= chart.get_node_selector_lead_time(node):
+			return node.target_slot
+	return 0
 
 
 func _hazard_state_name() -> String:
@@ -1037,9 +1170,78 @@ func _on_editor_perspective_changed(cfg: PerspectiveMathLib.PerspectiveConfig) -
 func _on_editor_save_requested(updated_chart: Chart) -> void:
 	var error: Error = ChartReader.save_to_file(updated_chart, CHART_PATH)
 	if error == OK:
+		chart_editor.mark_saved()
 		chart_editor.set_status_message("已保存谱面：%s" % CHART_PATH)
 	else:
 		chart_editor.set_status_message("保存谱面失败（错误码 %d）" % error)
+
+
+func _on_editor_audition_requested(time_sec: float) -> void:
+	start_audition_at(time_sec)
+
+
+func start_audition_at(time_sec: float) -> void:
+	if chart == null:
+		return
+	var was_editing: bool = editor_mode_active
+	if was_editing:
+		editor_mode_active = false
+		editor_preview_playing = false
+		chart_editor.set_editor_active(false)
+		chart_editor.set_playing_state(false)
+		_restore_hud_after_editor()
+	var duration: float = audio_clock.get_duration_sec()
+	var target_t: float = clampf(time_sec if is_finite(time_sec) else 0.0, 0.0, maxf(0.0, duration - 0.05))
+	audio_clock.stop_and_reset()
+	_apply_idle_state()
+	map_tracker.configure_from_chart(chart, duration)
+	current_lane = WorldStageViewScript._expected_lane_at(chart, target_t)
+	mirror_parity = WorldStageViewScript.compute_mirror_parity_at(chart, target_t)
+	for node: Chart.ChartNodeData in chart.nodes:
+		if node != null and node.time_sec < target_t:
+			resolved_ids[node.id] = "hit"
+	for prop: Chart.TrackPropData in chart.track_props:
+		if prop != null and prop.time_sec < target_t:
+			resolved_prop_ids[prop.id] = "avoided"
+	world_view.set_startup_gate_progress(1.0, false)
+	world_view.set_train_lane_immediate(current_lane)
+	world_view.set_mirror_parity(mirror_parity)
+	start_locked = true
+	start_button.disabled = true
+	pause_button.disabled = false
+	blue_lever.set_input_enabled(true)
+	game_state = GameState.RUNNING
+	audio_clock.seek_to(target_t, true)
+	_tick_gameplay(0.0)
+
+
+func _on_editor_slot_load_requested(slot: int) -> void:
+	var loaded: ChartReader.LoadResult = ChartReader.load_slot(slot, CHART_PATH)
+	if not loaded.ok or loaded.data == null:
+		chart_editor.set_status_message("第 %d 关槽位为空或谱面不可读，可将当前草稿存入此关。" % slot)
+		return
+	chart = loaded.data
+	audio_clock.setup(chart.bgm_path, chart.get_effective_duration_sec(24.0), chart.audio_offset_sec)
+	if not chart.perspective.is_empty():
+		perspective_config.apply_dict(chart.perspective)
+		world_view.apply_perspective_config(perspective_config)
+	var duration: float = audio_clock.get_duration_sec()
+	map_tracker.configure_from_chart(chart, duration)
+	chart_editor.bind_chart(chart, duration)
+	chart_editor.bind_perspective_config(perspective_config)
+	chart_editor.set_selected_level_slot(slot)
+	chart_editor.set_status_message("已读取第 %d 关谱面" % slot)
+	if editor_mode_active:
+		scrub_to_time(0.0, false, false)
+
+
+func _on_editor_slot_save_requested(slot: int, updated_chart: Chart) -> void:
+	var error: Error = ChartReader.save_slot(slot, updated_chart)
+	if error == OK:
+		chart_editor.mark_saved()
+		chart_editor.set_status_message("已保存到第 %d 关槽位" % slot)
+	else:
+		chart_editor.set_status_message("保存到第 %d 关失败（错误码 %d）" % [slot, error])
 
 
 func toggle_tuning_panel() -> void:
@@ -1140,14 +1342,25 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 			continue
 
 		var hit: bool = current_lane == prop.lane
+		if prop.prop_type == "mirror":
+			hit = hit or (mirror_parity % 2 == 1 and current_lane == Chart.second_mirror_lane(prop.lane))
 		resolved_prop_ids[prop.id] = "hit" if hit else "avoided"
 		prop_hit_count += int(hit)
 		prop_avoid_count += int(not hit)
+		if prop.prop_type == "mirror":
+			if hit:
+				mirror_parity += 1
+				world_view.set_mirror_parity(mirror_parity)
+				messages.append("穿过镜子门 · %s" % ("镜像开启" if mirror_parity % 2 == 1 else "镜像还原"))
+				hit_this_tick = true
+		else:
+			if hit and prop.prop_type == "weed":
+				world_view.trigger_prop_crush_fx(prop.id)
 		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
 		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, chart.scoring.allow_negative_score)
 		score = int(result["score"])
 		# A zero-point dodge is silent, so it cannot obscure a simultaneous hit.
-		if hit or requested_delta != 0:
+		if prop.prop_type != "mirror" and (hit or requested_delta != 0):
 			var prop_label: String = "杂草" if prop.prop_type == "weed" else "蝙蝠"
 			messages.append("%s%s %+d" % ["撞到" if hit else "避开", prop_label, int(result["delta"])])
 			lost_points = lost_points or requested_delta < 0
@@ -1314,6 +1527,9 @@ func _on_track_finished() -> void:
 		if not resolved_ids.has(node.id):
 			resolved_ids[node.id] = "miss"
 			miss_count += 1
+	var progress_error: Error = ProgressStore.record_level_finished(LEVEL_ID, score)
+	if progress_error != OK:
+		push_warning("保存关卡结算进度失败：%s" % error_string(progress_error))
 	_set_speed(11.0)
 	_sync_views(audio_clock.get_duration_sec())
 	metronome.reset_state()
@@ -1362,7 +1578,12 @@ func get_stats() -> Dictionary:
 		"song_time_sec": audio_clock.get_song_time_sec(),
 		"speed_kmh": speed_kmh,
 		"current_lane": current_lane,
+		"mirror_parity": mirror_parity,
 	}
+
+
+func get_mirror_parity() -> int:
+	return mirror_parity
 
 
 func is_start_button_disabled() -> bool:

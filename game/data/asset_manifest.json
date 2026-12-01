@@ -496,6 +496,54 @@
       "required": false,
       "source_hint": "需提供音频",
       "description": "结算弹窗提示音"
+    },
+    {
+      "id": "bg_main_menu",
+      "category": "main_menu",
+      "path": "res://assets/sprites/ui/main_menu/bg_main_menu.png",
+      "required": true,
+      "source_hint": "IMG_32“27.psd",
+      "description": "值班室背景"
+    },
+    {
+      "id": "fx_dust_motes",
+      "category": "main_menu",
+      "path": "res://assets/sprites/ui/main_menu/fx_dust_motes.png",
+      "required": true,
+      "source_hint": "IMG_32“27.psd",
+      "description": "漂浮光点"
+    },
+    {
+      "id": "title_logo_huayuanlu_b1",
+      "category": "main_menu",
+      "path": "res://assets/sprites/ui/main_menu/title_logo_huayuanlu_b1.png",
+      "required": true,
+      "source_hint": "IMG_32“27.psd",
+      "description": "花园路 B1 标题"
+    },
+    {
+      "id": "btn_start_game",
+      "category": "main_menu",
+      "path": "res://assets/sprites/ui/main_menu/btn_start_game.png",
+      "required": true,
+      "source_hint": "IMG_32“27.psd",
+      "description": "开始游戏"
+    },
+    {
+      "id": "btn_continue",
+      "category": "main_menu",
+      "path": "res://assets/sprites/ui/main_menu/btn_continue.png",
+      "required": true,
+      "source_hint": "IMG_32“27.psd",
+      "description": "继续"
+    },
+    {
+      "id": "btn_settings",
+      "category": "main_menu",
+      "path": "res://assets/sprites/ui/main_menu/btn_settings.png",
+      "required": true,
+      "source_hint": "IMG_32“27.psd",
+      "description": "设置"
     }
   ]
 }
