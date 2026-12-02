@@ -74,6 +74,16 @@ func update_cycle(song_time_sec: float, slot_step_sec: float, active: bool) -> v
 	queue_redraw()
 
 
+const SLOT_PIECE_LABELS: PackedStringArray = ["直线", "全Y", "Y左半", "Y右半"]
+
+
+func get_slot_global_center(slot: int) -> Vector2:
+	var idx: int = clampi(slot, 1, SLOT_COUNT) - 1
+	var column_width: float = size.x / float(SLOT_COUNT)
+	var local_center := Vector2(column_width * (float(idx) + 0.5), size.y * 0.62)
+	return global_position + local_center
+
+
 func get_active_slot() -> int:
 	return _active_slot
 
@@ -330,11 +340,11 @@ func _draw() -> void:
 		else:
 			draw_circle(icon_center, icon_side * 0.25, ACCENT if is_active else Color("#7795ac"), false, 2.0, true)
 		if font != null:
-			var label: String = str(index + 1)
-			var label_width: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x
-			var baseline: Vector2 = Vector2(icon_center.x - label_width * 0.5, box.end.y - 14.0)
-			draw_string_outline(font, baseline, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, 3, Color("#0a1724"))
-			draw_string(font, baseline, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, ACCENT if is_active else Color.WHITE)
+			var label: String = "%d %s" % [index + 1, SLOT_PIECE_LABELS[index]]
+			var label_width: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15).x
+			var baseline: Vector2 = Vector2(icon_center.x - label_width * 0.5, box.end.y - 12.0)
+			draw_string_outline(font, baseline, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15, 3, Color("#0a1724"))
+			draw_string(font, baseline, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15, ACCENT if is_active else Color.WHITE)
 
 	# T1: 指针垂直位置保持稳态不动（无 sin 浮晃）
 	var pointer_center: Vector2 = Vector2(

@@ -142,7 +142,7 @@ func _run_checks() -> void:
 	_check(is_equal_approx(FeelTuning.DEFAULT_JUDGE_WINDOW_SEC, 0.28)
 		and is_equal_approx(chart.timing.judge_window_sec, 0.28),
 		"T6 默认判定窗口已放宽至 0.28s")
-	_check_overlapping_judgment(level)
+	_check_close_node_judgment(level)
 	# node_02 @ 6.75s: direction="right", target_slot=2 (slot 2 is [6.5, 7.0); slot 1 is [6.0, 6.5))
 	# At t=6.48s (within 0.28s window of 6.75s!), active_slot is 1 (WRONG_SLOT), direction "right" is RIGHT!
 	_step_to(level, 6.48)
@@ -526,7 +526,7 @@ func _check_audio_timing() -> void:
 	clock.free()
 
 
-func _check_overlapping_judgment(level: Level) -> void:
+func _check_close_node_judgment(level: Level) -> void:
 	var chart := Chart.new()
 	var earlier := Chart.ChartNodeData.new()
 	earlier.id = "preceding"
@@ -539,8 +539,10 @@ func _check_overlapping_judgment(level: Level) -> void:
 	later.target_slot = 1
 	chart.nodes.assign([earlier, later])
 	var candidate: Chart.ChartNodeData = Rules.find_best_candidate_node(chart.nodes, {}, 2.0, 0.28, "right")
-	_check(candidate == later and Rules.evaluate_lever_input(later, 2.0, "right", 1, 0.28) == Rules.Outcome.HIT,
-		"T6 重叠判定窗口先匹配方向，接受距节点 0.25 秒的有效输入")
+	_check(candidate == null, "T6 密集节点的判定窗口之间留出接轨和转向时间")
+	var later_open := Rules.get_window_bounds(chart.nodes, 1, 0.28)[0]
+	_check(Rules.find_best_candidate_node(chart.nodes, {}, later_open, 0.28, "right") == later,
+		"T6 后一个节点的有效窗口从新左端点开始接受输入")
 	_check(Rules.compute_active_slot(0.30, 0.10) == 4 and Rules.compute_active_slot(0.2999, 0.10) == 3,
 		"T6 十进制节拍的整槽边界可靠切换，边界前保留原槽")
 	chart.scoring.reset_combo_on_miss = false

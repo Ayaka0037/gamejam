@@ -7,6 +7,7 @@ const _ASSET_PROVIDER = preload("res://scripts/core/asset_provider.gd")
 const _PERSPECTIVE_MATH = preload("res://scripts/core/perspective_math.gd")
 const _CHART_DATA = preload("res://scripts/data/chart_data.gd")
 const _PROCEDURAL_TRACK_SCRIPT = preload("res://scripts/level1/procedural_track_layer.gd")
+const _TRACK_STITCH_SCRIPT = preload("res://scripts/level1/track_stitch_layer.gd")
 const _TRAIN_DYNAMICS_FX_SCRIPT = preload("res://scripts/level1/train_dynamics_fx.gd")
 
 const BG_PATH: String = "res://assets/sprites/bg/"
@@ -60,6 +61,7 @@ var _crushing_props: Dictionary = {}
 var _bg_layer: Node2D
 var _track_layer: Node2D
 var _procedural_track_layer: _PROCEDURAL_TRACK_SCRIPT
+var _stitch_track_layer: _TRACK_STITCH_SCRIPT
 var _dynamics_fx: _TRAIN_DYNAMICS_FX_SCRIPT
 var _left_tiles: Array[Sprite2D] = []
 var _right_tiles: Array[Sprite2D] = []
@@ -220,51 +222,14 @@ func _refresh_timeline() -> void:
 	_procedural_track_layer.sync_timeline(
 		_timeline_time_sec, _scroll_phase, _lever_state, _last_chart, _last_resolved_nodes, _hazard_state
 	)
+	if _stitch_track_layer != null:
+		_stitch_track_layer.train_nose_contact_anchor = train_nose_contact_anchor
+		_stitch_track_layer.sync_timeline(_scroll_phase)
+		_update_train()
 	for pool: Dictionary in [_node_prop_pool, _track_prop_pool, _crush_fx_pool]:
 		for sprite: Sprite2D in pool.values():
 			sprite.hide()
-	if _last_chart == null:
-		return
-
-	for node: _CHART_DATA.ChartNodeData in _last_chart.nodes:
-		if node == null or _CHART_DATA.is_startup_gate_part(node.part_id) or _last_resolved_nodes.has(node.id):
-			continue
-		var z := _perspective_config.event_depth(
-			node.time_sec, _scroll_phase, maxf(_last_chart.get_node_lead_time(node), 0.1)
-		)
-		if z < 0.0 or z > 1.24:
-			continue
-		var texture: Texture2D = _prop_textures.get(node.part_id, _prop_textures["cyan_arch"])
-		# 障碍出现在另一条（错误的）岔路上，玩家选择没有障碍的那条路通过。
-		var obstacle_direction: String = "right" if node.direction == "left" else "left"
-		var proj := _project_rail(z, obstacle_direction)
-		_show_prop(_node_prop_pool, _node_props_root, node.id, texture, proj["pos"], float(proj["scale"]) * 0.78, z)
-
-	for prop: _CHART_DATA.TrackPropData in _last_chart.track_props:
-		if prop == null or prop.prop_type != "mirror":
-			continue
-		if _last_resolved_props.get(prop.id) == "hit":
-			continue
-		var z := _perspective_config.event_depth(
-			prop.time_sec, _scroll_phase, _PROCEDURAL_TRACK_SCRIPT.BRUSH_LEAD_SEC
-		)
-		var texture: Texture2D = _prop_textures.get(prop.prop_type)
-		if z < 0.0 or z > 1.24 or texture == null:
-			continue
-		var depth_scale := _projected_scale(z)
-		var y_lift := 88.0
-		var size_mul := 0.56
-		var point := _procedural_track_layer.project_lane(z, prop.lane)
-		point.y -= depth_scale * _perspective_config.prop_scale * y_lift
-		_show_prop(_track_prop_pool, _track_props_root, prop.id, texture, point, depth_scale * size_mul, z)
-		if _mirror_parity % 2 == 1:
-			var twin_lane: int = _CHART_DATA.second_mirror_lane(prop.lane)
-			var twin_point := _procedural_track_layer.project_lane(z, twin_lane)
-			twin_point.y -= depth_scale * _perspective_config.prop_scale * y_lift
-			_show_prop(_track_prop_pool, _track_props_root, prop.id + "__twin", texture, twin_point, depth_scale * size_mul, z)
-			var twin_sprite: Sprite2D = _track_prop_pool.get(prop.id + "__twin")
-			if twin_sprite != null:
-				twin_sprite.self_modulate = Color(0.78, 0.96, 1.0, twin_sprite.self_modulate.a)
+	# 暂时移除轨道以外的所有路障与部件（仅保留轨道本身与选错掉崖逻辑）。
 
 
 func _show_prop(
@@ -295,6 +260,8 @@ func apply_perspective_config(cfg: _PERSPECTIVE_MATH.PerspectiveConfig) -> void:
 	cfg.clamp_values()
 	_perspective_config = cfg
 	_procedural_track_layer.perspective_config = cfg
+	if _stitch_track_layer != null:
+		_stitch_track_layer.perspective_config = cfg
 	for rail: Polygon2D in _track_bases.values():
 		if rail.texture != null:
 			_procedural_track_layer.update_art_mesh(rail, Rect2(Vector2.ZERO, rail.texture.get_size()))
@@ -311,6 +278,38 @@ func get_perspective_config() -> _PERSPECTIVE_MATH.PerspectiveConfig:
 func get_procedural_track_layer() -> Node2D:
 	_ensure_built()
 	return _procedural_track_layer
+
+
+func get_stitch_track_layer() -> _TRACK_STITCH_SCRIPT:
+	_ensure_built()
+	return _stitch_track_layer
+
+
+func configure_stitch_track(initial_end_sec: float) -> void:
+	_ensure_built()
+	_stitch_track_layer.reset_state(initial_end_sec)
+
+
+func trigger_track_piece_fly_in(
+	piece_id: String,
+	piece_type: String,
+	start_pos: Vector2,
+	input_sec: float,
+	stitch_start_sec: float,
+	stitch_end_sec: float,
+	next_window_open_sec: float,
+	chosen_direction: String = "center"
+) -> void:
+	_ensure_built()
+	_stitch_track_layer.trigger_piece_fly_in(
+		piece_id, piece_type, start_pos, input_sec, stitch_start_sec, stitch_end_sec,
+		next_window_open_sec, chosen_direction
+	)
+
+
+func ensure_stitch_recovery_bridge(to_sec: float) -> void:
+	_ensure_built()
+	_stitch_track_layer.ensure_recovery_bridge(to_sec)
 
 
 func get_dynamics_fx() -> Node2D:
@@ -478,6 +477,8 @@ func reset_visuals() -> void:
 	_crushing_props.clear()
 	_clear_turn()
 	_procedural_track_layer.reset_state()
+	if _stitch_track_layer != null:
+		_stitch_track_layer.reset_state()
 	_dynamics_fx.reset_state()
 	set_startup_gate_progress(0.0)
 	_refresh_timeline()
@@ -491,12 +492,21 @@ func _ensure_built() -> void:
 	_bg_layer = _add_layer("BackgroundLayer", 0)
 	_build_background(_bg_layer)
 	_track_layer = _add_layer("TrackPerspectiveLayer", 10)
+	_track_layer.visible = false
 	var procedural := _PROCEDURAL_TRACK_SCRIPT.new()
 	procedural.name = "ProceduralTrackLayer"
 	procedural.z_index = 15
+	procedural.visible = false
 	procedural.train_nose_contact_anchor = train_nose_contact_anchor
 	_procedural_track_layer = procedural
 	add_child(_procedural_track_layer)
+	var stitch := _TRACK_STITCH_SCRIPT.new()
+	stitch.name = "TrackStitchLayer"
+	stitch.z_index = 16
+	stitch.train_nose_contact_anchor = train_nose_contact_anchor
+	stitch.perspective_config = _perspective_config
+	_stitch_track_layer = stitch
+	add_child(_stitch_track_layer)
 	_build_track(_track_layer)
 	_train_layer = _add_layer("Pseudo3DTrainLayer", 20)
 	_build_train()
@@ -706,7 +716,8 @@ func _update_lever() -> void:
 
 func _update_train() -> void:
 	var offset := Vector2(_turn_offset - _turn_camera.x, -_turn_camera.y * 0.45)
-	var angle := _turn_angle
+	var curve_angle := _stitch_track_layer.get_train_curve_angle() if _stitch_track_layer != null else 0.0
+	var angle := _turn_angle + curve_angle
 	var tint := Color.WHITE
 	var shake_weight := 1.0
 	match _hazard_state:
@@ -735,6 +746,8 @@ func _update_train() -> void:
 	_bg_layer.position = follow * 0.28 + shake * 0.22
 	_track_layer.position = follow
 	_procedural_track_layer.position = follow
+	if _stitch_track_layer != null:
+		_stitch_track_layer.position = follow + shake * 0.65
 	_props_layer.position = follow
 	_train_layer.position = _projected_anchor() + offset + shake * 0.65
 	_train_layer.rotation = angle
@@ -744,7 +757,7 @@ func _update_train() -> void:
 func _update_track_fx() -> void:
 	_connect_fx.position = _train_layer.position - _props_layer.position
 	_cliff_break.position = _connect_fx.position
-	_cliff_break.visible = _hazard_state == "cliff_fall" and _cliff_break.texture != null
+	_cliff_break.visible = false
 	_connect_fx.visible = _connect_time_left > 0.0 and _connect_fx.texture != null
 	var opacity := _connect_time_left / CONNECT_DURATION
 	_connect_fx.modulate = Color(1.0, 1.0, 1.0, opacity)

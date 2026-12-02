@@ -7,6 +7,7 @@ const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const WorldStageViewScript = preload("res://scripts/level1/world_stage_view.gd")
 const TrackSlotsControlScript = preload("res://scripts/level1/track_slots_control.gd")
 const BlueLeverControlScript = preload("res://scripts/level1/blue_lever_control.gd")
+const Rules = preload("res://scripts/core/judgment_rules.gd")
 
 const SCENE_PATH: String = "res://scenes/level1_main.tscn"
 
@@ -91,21 +92,20 @@ func _run_checks() -> void:
 		])
 	_check(slots.did_last_update_teleport(), "05 槽位从 4 返回 1 时瞬移")
 
-	# 6. Exercise the lever's real signal path outside a judgment window (right then left back to lane 0).
+	# 6. Exercise the lever's real signal path outside a judgment window.
 	level.submit_lever_input("right")
 	_check(lever.get_lever_state() == "right", "06 空档拉杆向右")
 	for _step: int in range(5):
 		level.step_simulation(0.05)
 	_check(lever.get_lever_state() == "center", "06 0.25s 内拉杆自动回中")
-	# 上一次偏转未结束前拒绝再次偏转，等偏转结束后再向左回中轨。
 	level.submit_lever_input("left")
-	_check(world.get_train_lane() == 1, "06 偏转未结束前不允许再次偏转")
+	_check(world.get_train_lane() == 0 and not world.is_turning(), "06 空档拉杆不改变列车轨道或触发偏转")
 	for _step: int in range(9):
 		level.step_simulation(0.05)
 	level.submit_lever_input("left")
 	for _step: int in range(14):
 		level.step_simulation(0.05)
-	_check(world.get_train_lane() == 0, "06 偏转结束后允许向左回中轨")
+	_check(world.get_train_lane() == 0 and lever.get_lever_state() == "center", "06 拉杆回中且列车仍在直轨")
 	stats = level.get_stats()
 	_check(stats["combo"] == 0 and stats["resolved_count"] == 0,
 		"06 空档输入不消耗谱面节点")
@@ -190,12 +190,13 @@ func _run_checks() -> void:
 	_check(not level.is_start_button_disabled() and not level.is_result_visible()
 		and not level.is_blackout_opaque(), "11 重玩复位按钮、结算和黑屏")
 
-	# 12. On a clean run, hit every later node 0.15s after the line.
+	# 12. On a clean run, hit each node within the late side of its effective window.
 	level.start_level()
 	level.step_simulation(LevelControllerScript.STARTUP_GATE_DURATION_SEC + 0.05)
 	for index: int in range(chart.nodes.size()):
 		var node: Chart.ChartNodeData = chart.nodes[index]
-		var input_time := node.time_sec if index == 0 else node.time_sec + 0.15
+		var bounds := Rules.get_window_bounds(chart.nodes, index, chart.timing.judge_window_sec)
+		var input_time := minf(node.time_sec + 0.15, bounds[1] - 0.01)
 		_step_to(level, clock, input_time)
 		level.submit_lever_input(node.direction)
 		stats = level.get_stats()

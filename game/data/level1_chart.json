@@ -68,7 +68,7 @@
     {
       "id": "node_03",
       "time_sec": 9.25,
-      "direction": "right",
+      "direction": "left",
       "target_slot": 3,
       "part_id": "track_junction",
       "effect_type": "rail_connect",
@@ -81,7 +81,7 @@
     {
       "id": "node_04",
       "time_sec": 11.75,
-      "direction": "left",
+      "direction": "right",
       "target_slot": 4,
       "part_id": "cyan_arch",
       "effect_type": "rail_connect",

@@ -234,7 +234,7 @@ func _check_judgment(chart: Chart) -> void:
 		_check(Rules.compute_active_slot(elapsed_sec, chart.timing.slot_step_sec) == expected_slots[index],
 			"槽位循环 t=%.2f" % elapsed_sec)
 
-	var node: Chart.ChartNodeData = chart.nodes[0]
+	var node: Chart.ChartNodeData = chart.nodes[1]
 	var lower: float = node.time_sec - chart.timing.judge_window_sec
 	var upper: float = node.time_sec + chart.timing.judge_window_sec
 	var opposite: String = "right" if node.direction == "left" else "left"

@@ -5,6 +5,27 @@ const Chart = preload("res://scripts/data/chart_data.gd")
 
 enum Outcome { NONE, HIT, WRONG_DIRECTION, WRONG_SLOT, WRONG_BOTH, MISS }
 
+const TRACK_TRANSIT_SEC: float = 0.34
+
+
+static func get_window_bounds(
+	nodes: Array[Chart.ChartNodeData], index: int, window_sec: float
+) -> Array[float]:
+	var time_sec: float = nodes[index].time_sec
+	var early := window_sec
+	var late := window_sec
+	if index > 0 and nodes[index - 1] != null:
+		early = minf(early, _shared_window_limit(time_sec - nodes[index - 1].time_sec))
+	if index + 1 < nodes.size() and nodes[index + 1] != null:
+		late = minf(late, _shared_window_limit(nodes[index + 1].time_sec - time_sec))
+	return [time_sec - early, time_sec + late]
+
+
+static func _shared_window_limit(gap_sec: float) -> float:
+	# Split the available input time equally on the two sides of the gap.
+	var transit_sec := minf(TRACK_TRANSIT_SEC, gap_sec * 0.68)
+	return maxf(0.0, (gap_sec - transit_sec) * 0.5)
+
 
 static func compute_active_slot(elapsed_sec: float, slot_step_sec: float) -> int:
 	if not is_finite(elapsed_sec) or elapsed_sec < 0.0 or not is_finite(slot_step_sec) or slot_step_sec <= 0.0:
@@ -13,18 +34,49 @@ static func compute_active_slot(elapsed_sec: float, slot_step_sec: float) -> int
 	return floori(elapsed_sec / slot_step_sec + 1e-9) % 4 + 1
 
 
-# T6: 转向按键判定为第一优先，先判时机与方向；方向匹配后再判底部选轨槽，错槽依旧失败（扣分掉崖）但明确区分反馈。
+const PIECE_STRAIGHT: String = "straight"
+const PIECE_Y_FULL: String = "y_full"
+const PIECE_Y_LEFT: String = "y_left"
+const PIECE_Y_RIGHT: String = "y_right"
+
+
+static func piece_type_for_slot(slot: int) -> String:
+	match slot:
+		1:
+			return PIECE_STRAIGHT
+		2:
+			return PIECE_Y_FULL
+		3:
+			return PIECE_Y_LEFT
+		4:
+			return PIECE_Y_RIGHT
+		_:
+			return PIECE_STRAIGHT
+
+
+static func slot_requires_direction(slot: int) -> bool:
+	# 槽位 1 为直线，不用分左右；槽位 2/3/4（全Y / Y左半 / Y右半）需要判断方向。
+	return slot != 1
+
+
+# T6: 直线（槽位1）不区分方向仅判槽位与时机；全Y/Y左半/Y右半先判方向再判选轨槽。
 static func evaluate_lever_input(
 	node: Chart.ChartNodeData,
 	input_time_sec: float,
 	input_direction: String,
 	active_slot: int,
-	judge_window_sec: float
+	judge_window_sec: float,
+	bounds: Array[float] = []
 ) -> Outcome:
-	if input_time_sec < node.time_sec - judge_window_sec:
+	var opens_at := node.time_sec - judge_window_sec if bounds.is_empty() else bounds[0]
+	var closes_at := node.time_sec + judge_window_sec if bounds.is_empty() else bounds[1]
+	if input_time_sec < opens_at:
 		return Outcome.NONE
-	if is_node_missed(node, input_time_sec, judge_window_sec):
+	if input_time_sec > closes_at:
 		return Outcome.MISS
+
+	if not slot_requires_direction(node.target_slot):
+		return Outcome.HIT if active_slot == node.target_slot else Outcome.WRONG_SLOT
 
 	# 第一优先：转向方向判定
 	if input_direction != node.direction:
@@ -45,14 +97,16 @@ static func find_best_candidate_node(
 	var best_node: Chart.ChartNodeData = null
 	var best_abs_dt: float = INF
 	var best_direction_matches: bool = false
-	for node: Chart.ChartNodeData in nodes:
+	for index in range(nodes.size()):
+		var node := nodes[index]
 		if node == null or resolved_ids.has(node.id):
 			continue
-		if input_time_sec < node.time_sec - judge_window_sec:
+		var bounds := get_window_bounds(nodes, index, judge_window_sec)
+		if input_time_sec < bounds[0]:
 			break
-		if input_time_sec <= node.time_sec + judge_window_sec:
+		if input_time_sec <= bounds[1]:
 			var abs_dt: float = absf(input_time_sec - node.time_sec)
-			var direction_matches: bool = node.direction == input_direction
+			var direction_matches: bool = (not slot_requires_direction(node.target_slot)) or node.direction == input_direction
 			if (direction_matches and not best_direction_matches) \
 					or (direction_matches == best_direction_matches and abs_dt < best_abs_dt):
 				best_abs_dt = abs_dt

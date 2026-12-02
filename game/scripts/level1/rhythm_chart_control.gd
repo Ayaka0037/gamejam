@@ -58,13 +58,15 @@ func has_bottom_key_icons_texture() -> bool:
 func sync_notes(song_time_sec: float, chart: Chart, resolved_ids: Dictionary) -> void:
 	_visible_notes.clear()
 	if chart != null:
-		for node: Chart.ChartNodeData in chart.nodes:
+		for index in range(chart.nodes.size()):
+			var node := chart.nodes[index]
 			if resolved_ids.has(node.id) and not is_same(resolved_ids[node.id], false):
 				continue
 			var lead_time: float = chart.get_node_lead_time(node)
 			if lead_time <= 0.001:
 				lead_time = 2.0
-			if song_time_sec < node.time_sec - lead_time or Rules.is_node_missed(node, song_time_sec, chart.timing.judge_window_sec):
+			var bounds := Rules.get_window_bounds(chart.nodes, index, chart.timing.judge_window_sec)
+			if song_time_sec < node.time_sec - lead_time or song_time_sec > bounds[1]:
 				continue
 			var progress: float = clampf(1.0 - (node.time_sec - song_time_sec) / lead_time, 0.0, 1.0)
 			_visible_notes.append(VisibleNote.new(node.direction, node.target_slot, progress))

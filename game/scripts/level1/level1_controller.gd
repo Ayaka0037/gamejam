@@ -10,6 +10,7 @@ const PerspectiveMathLib = preload("res://scripts/core/perspective_math.gd")
 const ProgressStore = preload("res://scripts/core/progress_store.gd")
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const WorldStageViewScript = preload("res://scripts/level1/world_stage_view.gd")
+const TrackStitch = preload("res://scripts/level1/track_stitch_layer.gd")
 const BlueLeverControlScript = preload("res://scripts/level1/blue_lever_control.gd")
 const TrackSlotsControlScript = preload("res://scripts/level1/track_slots_control.gd")
 const RhythmChartControlScript = preload("res://scripts/level1/rhythm_chart_control.gd")
@@ -715,6 +716,7 @@ func _apply_idle_state() -> void:
 	map_tracker.reset_state()
 	metronome.reset_state()
 	world_view.reset_visuals()
+	world_view.configure_stitch_track(_initial_stitch_end_sec())
 	world_view.set_lever_visual(blue_lever.get_lever_state())
 	world_view.sync_props(0.0, chart, resolved_ids, resolved_prop_ids)
 	hazard_timer = 0.0
@@ -755,7 +757,7 @@ func _guide_text_for_time(t: float) -> String:
 	if t < 4.0:
 		return "车开了。到转向的拍子，我要向上或向下扳动拉杆。"
 	if t < 9.0:
-		return "另一条岔路上有障碍。看清哪边没有障碍，到拍子扳动拉杆切过去。"
+		return "看清前方轨道方向和底部选轨槽，到拍子扳动拉杆，选错就会掉下去。"
 	if t < 13.0:
 		return "路快到头了。等合适的路段转过来，再扳动拉杆把轨道接上。"
 	if dur > 14.0 and t > dur - 6.0:
@@ -1003,11 +1005,13 @@ func _find_selector_hint_slot(song_time: float) -> int:
 	if chart == null or game_state != GameState.RUNNING:
 		return 0
 	var window: float = chart.timing.judge_window_sec
-	for node: Chart.ChartNodeData in chart.nodes:
+	for index in range(chart.nodes.size()):
+		var node := chart.nodes[index]
 		if node == null or resolved_ids.has(node.id):
 			continue
 		var dt: float = node.time_sec - song_time
-		if dt >= -window and dt <= chart.get_node_selector_lead_time(node):
+		var bounds := Rules.get_window_bounds(chart.nodes, index, window)
+		if song_time <= bounds[1] and dt <= chart.get_node_selector_lead_time(node):
 			return node.target_slot
 	return 0
 
@@ -1326,23 +1330,21 @@ func _on_lever_triggered(direction: String) -> void:
 	# Resolve earlier contacts using the lane before this input.
 	_resolve_track_props(song_time, false)
 
-	# T3: 扳杆转向立即触发 2D 列车三段式演出（车转向 → 视角跟进 → 车回中）并更新三轨道位置
-	var delta_lane: int = -1 if direction == "left" else 1
-	current_lane = clampi(current_lane + delta_lane, -1, 1)
-	world_view.trigger_train_turn(direction, current_lane)
-	if world_view.is_turning():
-		blue_lever.set_input_enabled(false)
-	_resolve_track_props(song_time)
-
 	var window: float = chart.timing.judge_window_sec
 	var slot_step: float = chart.timing.slot_step_sec
 	var active_slot: int = track_slots.get_slot_at_time(song_time, slot_step)
 	var candidate: Chart.ChartNodeData = Rules.find_best_candidate_node(
 		chart.nodes, resolved_ids, song_time, window, direction
 	)
+	_resolve_track_props(song_time)
+
 	if candidate != null:
-		var outcome: Rules.Outcome = Rules.evaluate_lever_input(candidate, song_time, direction, active_slot, window)
-		_resolve_node(candidate, outcome)
+		var bounds := _judge_bounds(chart.nodes.find(candidate))
+		var outcome := Rules.evaluate_lever_input(candidate, song_time, direction, active_slot, window, bounds)
+		if outcome == Rules.Outcome.HIT and Rules.slot_requires_direction(candidate.target_slot):
+			var delta_lane: int = -1 if direction == "left" else 1
+			current_lane = clampi(current_lane + delta_lane, -1, 1)
+		_resolve_node(candidate, outcome, song_time)
 		_sync_views(song_time)
 		return
 	var lever_pan: float = -0.38 if direction == "left" else 0.38
@@ -1354,87 +1356,56 @@ func _on_lever_triggered(direction: String) -> void:
 
 
 func _resolve_overdue_nodes(song_time: float) -> void:
-	for node: Chart.ChartNodeData in chart.nodes:
-		if not resolved_ids.has(node.id) and Rules.is_node_missed(node, song_time, chart.timing.judge_window_sec):
+	for index in range(chart.nodes.size()):
+		var node := chart.nodes[index]
+		if not resolved_ids.has(node.id) and song_time > _judge_bounds(index)[1]:
 			_resolve_node(node, Rules.Outcome.MISS)
 
 
-# T10: 轨道部件碰撞判定（由当前左/中/右三轨道路径决定相撞或不相撞，触发可配置加减分）
+# 暂时移除所有轨道外路障与部件结算，仅保留纯轨道与选错掉崖逻辑。
 func _resolve_track_props(song_time: float, include_at_time: bool = true) -> void:
 	if chart == null or chart.track_props.is_empty():
 		return
-	var messages: PackedStringArray = []
-	var lost_points: bool = false
-	var score_before: int = score
-	var sfx_layers: Array = []
-	var should_duck_bgm: bool = false
 	for prop: Chart.TrackPropData in chart.track_props:
 		if prop.time_sec > song_time or (not include_at_time and prop.time_sec == song_time):
 			break
-		if resolved_prop_ids.has(prop.id):
-			continue
-		# 草和蝙蝠已移除，仅保留镜子门等特殊部件结算。
-		if prop.prop_type != "mirror":
+		if not resolved_prop_ids.has(prop.id):
 			resolved_prop_ids[prop.id] = "avoided"
-			continue
-
-		var hit: bool = current_lane == prop.lane
-		if prop.prop_type == "mirror":
-			hit = hit or (mirror_parity % 2 == 1 and current_lane == Chart.second_mirror_lane(prop.lane))
-		resolved_prop_ids[prop.id] = "hit" if hit else "avoided"
-		prop_hit_count += int(hit)
-		prop_avoid_count += int(not hit)
-		var prop_pan: float = clampf(float(current_lane) * 0.38, -0.38, 0.38)
-		if prop.prop_type == "mirror":
-			if hit:
-				mirror_parity += 1
-				world_view.set_mirror_parity(mirror_parity)
-				messages.append("穿过镜子门 · %s" % ("镜像开启" if mirror_parity % 2 == 1 else "镜像还原"))
-				sfx_layers.append({
-					"id": "mirror_shift",
-					"volume_db": -1.0,
-					"pitch": 1.06 if mirror_parity % 2 == 1 else 0.94,
-					"pan": prop_pan,
-				})
-		else:
-			if hit and prop.prop_type == "weed":
-				world_view.trigger_prop_crush_fx(prop.id)
-				sfx_layers.append({
-					"id": "prop_weed_crush",
-					"volume_db": -1.5,
-					"pitch": 1.0,
-					"pan": prop_pan,
-					"jitter": 0.035,
-				})
-			elif hit and prop.prop_type == "bat":
-				sfx_layers.append({
-					"id": "prop_bat_hit",
-					"volume_db": -0.5,
-					"pitch": 1.0,
-					"pan": prop_pan,
-					"jitter": 0.025,
-				})
-				should_duck_bgm = true
-		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
-		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, chart.scoring.allow_negative_score)
-		score = int(result["score"])
-		# A zero-point dodge is silent, so it cannot obscure a simultaneous hit.
-		if prop.prop_type != "mirror" and (hit or requested_delta != 0):
-			var prop_label: String = "杂草" if prop.prop_type == "weed" else "蝙蝠"
-			messages.append("%s%s %+d" % ["撞到" if hit else "避开", prop_label, int(result["delta"])])
-			lost_points = lost_points or requested_delta < 0
-	if score != score_before:
-		_update_score_labels()
-	if not messages.is_empty():
-		_prop_feedback_remaining = FEEDBACK_DURATION_SEC
-		_set_feedback_label(_prop_feedback_label, " · ".join(messages), Color("#ff6b78") if lost_points else Color("#6cf59d"))
-	if not sfx_layers.is_empty():
-		audio_clock.play_sfx_layers(sfx_layers)
-	if should_duck_bgm:
-		audio_clock.duck_bgm(-4.0, 0.02, 0.16)
+	return
 
 
-func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome) -> void:
+func _initial_stitch_end_sec() -> float:
+	if chart == null:
+		return 4.25
+	if chart.nodes.is_empty():
+		return maxf(chart.get_effective_duration_sec(), 4.0)
+	return _stitch_seam_at(0)
+
+
+func _judge_bounds(index: int) -> Array[float]:
+	return Rules.get_window_bounds(chart.nodes, index, chart.timing.judge_window_sec)
+
+
+func _next_window_open(index: int) -> float:
+	if index + 1 < chart.nodes.size():
+		return _judge_bounds(index + 1)[0]
+	return maxf(chart.get_effective_duration_sec(), _judge_bounds(index)[1] + 2.5)
+
+
+func _stitch_seam_at(index: int) -> float:
+	var closes_at := _judge_bounds(index)[1]
+	return closes_at + TrackStitch.get_seam_lead(_next_window_open(index) - closes_at)
+
+
+func _next_unresolved_seam(after_sec: float) -> float:
+	for index in range(chart.nodes.size()):
+		var node := chart.nodes[index]
+		if not resolved_ids.has(node.id) and _judge_bounds(index)[1] >= after_sec:
+			return _stitch_seam_at(index)
+	return maxf(chart.get_effective_duration_sec(), after_sec + 2.5)
+
+
+func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome, input_sec: float = 0.0) -> void:
 	match outcome:
 		Rules.Outcome.HIT:
 			resolved_ids[node.id] = "hit"
@@ -1457,6 +1428,14 @@ func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome) -> void:
 	_update_score_labels()
 	var node_pan: float = -0.38 if node.direction == "left" else 0.38
 	if outcome == Rules.Outcome.HIT:
+		var piece_type: String = Rules.piece_type_for_slot(node.target_slot)
+		var launch_pos: Vector2 = track_slots.get_slot_global_center(node.target_slot)
+		var index := chart.nodes.find(node)
+		var next_open := _next_window_open(index)
+		var next_seam := _stitch_seam_at(index + 1) if index + 1 < chart.nodes.size() else next_open
+		world_view.trigger_track_piece_fly_in(
+			node.id, piece_type, launch_pos, input_sec, _stitch_seam_at(index), next_seam, next_open, node.direction
+		)
 		world_view.trigger_rail_connect_fx()
 		_show_feedback("接轨 +%d" % score_delta, Color("#68f5c8"))
 		var chime_pitch: float = 1.0 + minf(float(maxi(combo - 1, 0)), 14.0) * 0.024
@@ -1510,6 +1489,8 @@ func _advance_hazard(delta: float) -> void:
 			HazardState.CLIFF_FALL:
 				_set_hazard_state(HazardState.BLACKOUT)
 			HazardState.BLACKOUT:
+				var now_sec: float = audio_clock.get_song_time_sec() if audio_clock != null else 0.0
+				world_view.ensure_stitch_recovery_bridge(_next_unresolved_seam(now_sec))
 				_set_hazard_state(HazardState.RECOVER)
 			HazardState.RECOVER:
 				hazard_timer = 0.0
