@@ -29,6 +29,7 @@ const START_PATH: String = "res://assets/sprites/ui/start_button/"
 const RESULT_PATH: String = "res://assets/sprites/ui/result/"
 const SLOT_ICON_NAMES_PATH: String = "user://track_slot_icon_names.cfg"
 const MAIN_MENU_SCENE_PATH: String = "res://scenes/main_menu.tscn"
+const DUTY_ROOM_SCENE_PATH: String = "res://scenes/duty_room.tscn"
 const FEEDBACK_DURATION_SEC: float = 1.05
 const STARTUP_GATE_DURATION_SEC: float = 0.70
 const LEVEL_ID: String = "level1"
@@ -61,7 +62,8 @@ var last_feedback_text: String = ""
 var start_locked: bool = false
 var editor_mode_active: bool = false
 var editor_preview_playing: bool = false
-var _returning_to_menu: bool = false
+var _leaving_level: bool = false
+var _finished_progress_saved: bool = false
 
 @export var load_saved_feel_tuning: bool = true
 @export var guided_mode: bool = true
@@ -273,10 +275,21 @@ func _build_hud(hud: Control) -> void:
 	)
 	_prop_feedback_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_guide_label = _add_label(
-		hud, "GuideHintLabel", "", Rect2(260, 186, 800, 44), 20, HORIZONTAL_ALIGNMENT_CENTER
+		hud, "GuideHintLabel", "", Rect2(216, 122, 332, 70), 19, HORIZONTAL_ALIGNMENT_CENTER
 	)
+	var guide_style := StyleBoxFlat.new()
+	guide_style.bg_color = Color(0.05, 0.09, 0.13, 0.78)
+	guide_style.border_color = Color(0.72, 0.80, 0.85, 0.55)
+	guide_style.set_border_width_all(1)
+	guide_style.set_corner_radius_all(8)
+	guide_style.content_margin_left = 12.0
+	guide_style.content_margin_right = 12.0
+	guide_style.content_margin_top = 6.0
+	guide_style.content_margin_bottom = 6.0
+	_guide_label.add_theme_stylebox_override("normal", guide_style)
 	_guide_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_guide_label.add_theme_color_override("font_color", Color("#e8f8ff"))
+	_guide_label.add_theme_constant_override("outline_size", 1)
 	start_button = _add_texture_button(
 		hud, "StartButton", START_PATH + "ui_start_btn_normal.png", Rect2(1126, 782, 164, 164)
 	)
@@ -588,28 +601,22 @@ func _build_result_overlay() -> void:
 	result_details = _add_label(
 		overlay, "ResultDetails", "", Rect2(412, 343, 499, 240), 25, HORIZONTAL_ALIGNMENT_CENTER
 	)
-	var restart: TextureButton = _add_texture_button(
-		overlay, "ResultRestartButton", RESULT_PATH + "ui_result_restart_btn.png", Rect2(412, 606, 221, 72)
+	_add_result_button(overlay, "ResultRestartButton", "重新开始", 401, restart_level)
+	_add_result_button(overlay, "ResultDutyRoomButton", "回到值班室", 581, return_to_duty_room)
+	_add_result_button(overlay, "ResultMenuButton", "返回主菜单", 761, return_to_main_menu)
+
+
+func _add_result_button(overlay: Control, node_name: String, title: String, x: float, callback: Callable) -> void:
+	var bounds := Rect2(x, 606, 161, 60)
+	var button := _add_texture_button(overlay, node_name, RESULT_PATH + "ui_result_restart_btn.png", bounds)
+	button.tooltip_text = title
+	button.accessibility_name = title
+	var label := _add_label(
+		button, "Label", title, Rect2(Vector2.ZERO, bounds.size), 24, HORIZONTAL_ALIGNMENT_CENTER
 	)
-	restart.tooltip_text = "重玩"
-	var restart_label := _add_label(
-		restart, "RestartLabel", "重新开始", Rect2(Vector2.ZERO, restart.size), 26, HORIZONTAL_ALIGNMENT_CENTER
-	)
-	restart_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	restart_label.add_theme_color_override("font_color", Color("#f4faff"))
-	restart_label.add_theme_constant_override("outline_size", 3)
-	restart.pressed.connect(restart_level)
-	var return_button: TextureButton = _add_texture_button(
-		overlay, "ResultMenuButton", RESULT_PATH + "ui_result_restart_btn.png", Rect2(690, 606, 221, 72)
-	)
-	return_button.tooltip_text = "返回主菜单"
-	var return_label := _add_label(
-		return_button, "ReturnLabel", "返回主菜单", Rect2(Vector2.ZERO, return_button.size), 26, HORIZONTAL_ALIGNMENT_CENTER
-	)
-	return_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	return_label.add_theme_color_override("font_color", Color("#f4faff"))
-	return_label.add_theme_constant_override("outline_size", 3)
-	return_button.pressed.connect(return_to_main_menu)
+	label.add_theme_color_override("font_color", Color("#f4faff"))
+	label.add_theme_constant_override("outline_size", 3)
+	button.pressed.connect(callback)
 
 
 func _station_name() -> String:
@@ -681,6 +688,7 @@ func _add_label(
 
 func _apply_idle_state() -> void:
 	game_state = GameState.IDLE
+	_finished_progress_saved = false
 	start_locked = false
 	gate_open_elapsed = 0.0
 	start_button.disabled = chart == null
@@ -750,18 +758,18 @@ func get_guide_text() -> String:
 
 func _guide_text_for_time(t: float) -> String:
 	if game_state == GameState.IDLE:
-		return "这是今天的第一辆车。现在它要发车了，我应该按下红色按钮。"
+		return "这是今天的第一辆车。现在它要发车了，我应该踩下红色按钮。"
 	if game_state != GameState.RUNNING:
 		return ""
 	var dur: float = audio_clock.get_duration_sec() if audio_clock != null else 24.0
-	if t < 4.0:
-		return "车开了。到转向的拍子，我要向上或向下扳动拉杆。"
-	if t < 9.0:
-		return "看清前方轨道方向和底部选轨槽，到拍子扳动拉杆，选错就会掉下去。"
-	if t < 13.0:
-		return "路快到头了。等合适的路段转过来，再扳动拉杆把轨道接上。"
-	if dur > 14.0 and t > dur - 6.0:
+	if dur > 0.0 and dur - t <= 4.5:
 		return "不用等列车停下。不再有声音出现的时候就可以回去了。"
+	if t < 4.0:
+		return "前面有岔口。上下扳动左边的蓝色摇杆，就能让车转向。"
+	if t < 9.0:
+		return "路上有障碍物。看准距离和时机把摇杆摇下去，避开或撞过去。"
+	if t < 13.0:
+		return "前面轨道断了。看准底下的选轨时机把摇杆摇下去，就能补上轨道。"
 	return ""
 
 
@@ -854,9 +862,9 @@ func restart_level() -> void:
 
 
 func return_to_main_menu() -> void:
-	if _returning_to_menu:
+	if _leaving_level:
 		return
-	_returning_to_menu = true
+	_leaving_level = true
 	if editor_mode_active:
 		editor_mode_active = false
 		editor_preview_playing = false
@@ -867,14 +875,36 @@ func return_to_main_menu() -> void:
 	_apply_idle_state()
 	if not _editor_hud_visibility.is_empty():
 		_restore_hud_after_editor()
-	_change_scene_to_main_menu.call_deferred()
+	_change_exit_scene.call_deferred(MAIN_MENU_SCENE_PATH)
 
 
-func _change_scene_to_main_menu() -> void:
-	var error: Error = get_tree().change_scene_to_file(MAIN_MENU_SCENE_PATH)
+func return_to_duty_room() -> void:
+	if _leaving_level or game_state != GameState.FINISHED:
+		return
+	if _save_finished_progress() != OK:
+		return
+	_leaving_level = true
+	get_tree().paused = false
+	audio_clock.stop_and_reset()
+	var fade := _add_rect(_get_layer("SceneFadeLayer", 100), "SceneFade", Color.BLACK)
+	fade.mouse_filter = Control.MOUSE_FILTER_STOP
+	fade.modulate.a = 1.0
+	fade.show()
+	if feel_tuning.ui_animations_enabled and DisplayServer.get_name() != "headless":
+		fade.modulate.a = 0.0
+		var tween := create_tween()
+		tween.tween_property(fade, "modulate:a", 1.0, 0.25)
+		await tween.finished
+	_change_exit_scene.call_deferred(DUTY_ROOM_SCENE_PATH, fade)
+
+
+func _change_exit_scene(path: String, fade: ColorRect = null) -> void:
+	var error: Error = get_tree().change_scene_to_file(path)
 	if error != OK:
-		_returning_to_menu = false
-		push_warning("返回主菜单失败：%s" % error_string(error))
+		_leaving_level = false
+		if fade != null:
+			fade.hide()
+		push_warning("无法进入 %s：%s" % [path, error_string(error)])
 
 
 func submit_lever_input(direction: String) -> void:
@@ -883,6 +913,9 @@ func submit_lever_input(direction: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _leaving_level:
+		get_viewport().set_input_as_handled()
+		return
 	# 游玩运行态优先拦截转向方向键（支持 ↑/↓/W/S 以及 ←/→/A/D），避免被任何 GUI 按钮/焦点导航吞掉。
 	if editor_mode_active or game_state != GameState.RUNNING or event.is_echo():
 		return
@@ -1586,9 +1619,7 @@ func _on_track_finished() -> void:
 		if not resolved_ids.has(node.id):
 			resolved_ids[node.id] = "miss"
 			miss_count += 1
-	var progress_error: Error = ProgressStore.record_level_finished(LEVEL_ID, score)
-	if progress_error != OK:
-		push_warning("保存关卡结算进度失败：%s" % error_string(progress_error))
+	_save_finished_progress()
 	_set_speed(11.0)
 	_sync_views(audio_clock.get_duration_sec())
 	metronome.reset_state()
@@ -1599,6 +1630,16 @@ func _on_track_finished() -> void:
 	result_overlay.show()
 	UiAnimatorScript.play_overlay_show(self, _result_overlay_root, _result_panel, 0.28, feel_tuning.ui_animations_enabled)
 	audio_clock.play_sfx("result")
+
+
+func _save_finished_progress() -> Error:
+	if _finished_progress_saved:
+		return OK
+	var error := ProgressStore.record_level_finished(LEVEL_ID, score)
+	_finished_progress_saved = error == OK
+	if error != OK:
+		push_warning("保存关卡结算进度失败：%s" % error_string(error))
+	return error
 
 
 func _accuracy() -> float:

@@ -4,7 +4,7 @@ const Assets = preload("res://scripts/core/asset_provider.gd")
 const Settings = preload("res://scripts/menu/settings_panel.gd")
 const Progress = preload("res://scripts/core/progress_store.gd")
 const ART := "res://assets/sprites/ui/main_menu/"
-const LEVEL := "res://scenes/level1_main.tscn"
+const DUTY_ROOM := "res://scenes/duty_room.tscn"
 const CANVAS := Rect2(0, 0, 1323, 959)
 # tools/export_main_menu.py 输出的透明像素边界，热区独立于图像。
 const TITLE := Rect2(120, 191, 489, 269)
@@ -208,9 +208,9 @@ func enter_level() -> void:
 		var tween := create_tween()
 		tween.tween_property(fade, "modulate:a", 1.0, 0.25)
 		await tween.finished
-	var error := get_tree().change_scene_to_file(LEVEL)
+	var error := get_tree().change_scene_to_file(DUTY_ROOM)
 	if error != OK:
 		entering = false
 		fade.hide()
-		push_error("进入第一关失败：%s" % error_string(error))
+		push_error("进入值班室失败：%s" % error_string(error))
 

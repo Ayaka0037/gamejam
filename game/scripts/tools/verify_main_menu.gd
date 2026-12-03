@@ -4,6 +4,7 @@ const Assets = preload("res://scripts/core/asset_provider.gd")
 const ProgressStore = preload("res://scripts/core/progress_store.gd")
 
 const MAIN_MENU_PATH: String = "res://scenes/main_menu.tscn"
+const DUTY_ROOM_PATH: String = "res://scenes/duty_room.tscn"
 const LEVEL_PATH: String = "res://scenes/level1_main.tscn"
 const ART_PATH: String = "res://assets/sprites/ui/main_menu/"
 const CANVAS_RECT := Rect2(0.0, 0.0, 1323.0, 959.0)
@@ -12,6 +13,7 @@ const GAME_SETTINGS_PATH: String = "user://game_settings.json"
 const FEEL_SETTINGS_PATH: String = "user://feel_tuning.json"
 const PROTECTED_USER_FILES: Array[String] = [
 	PROGRESS_PATH,
+	PROGRESS_PATH + ".tmp",
 	GAME_SETTINGS_PATH,
 	FEEL_SETTINGS_PATH,
 ]
@@ -133,8 +135,18 @@ func _check_menu_contract(menu: Control) -> void:
 			"实际写入 feel_tuning.json 偏移与动效")
 
 	start_button.pressed.emit()
-	var entered_level: bool = await _wait_for_scene(LEVEL_PATH)
-	_check(entered_level, "开始按钮真实切换到关卡场景")
+	var entered_room: bool = await _wait_for_scene(DUTY_ROOM_PATH)
+	_check(entered_room, "开始按钮真实切换到值班室")
+	var entered_level := false
+	if entered_room:
+		_check(not FileAccess.file_exists(PROGRESS_PATH), "进入值班室时进度仍未写入")
+		_check(_press_visible(current_scene, "PhoneButton"), "值班室可打电话")
+		var body := _find_control(current_scene, "BodyTextLabel") as Label
+		_check(body != null and body.is_visible_in_tree() and body.visible_characters == -1,
+			"值班室沿用菜单关闭动效的设置，来电立即显示全文")
+		_check(_press_visible(current_scene, "SkipButton"), "可跳过首班来电")
+		entered_level = await _wait_for_scene(LEVEL_PATH)
+	_check(entered_level, "首班来电切换到第一关")
 	if entered_level and current_scene != null and current_scene.has_method("start_level"):
 		current_scene.call("start_level")
 		current_scene.call("step_simulation", 0.8)
@@ -159,18 +171,61 @@ func _check_menu_contract(menu: Control) -> void:
 			"解锁后的继续按钮可聚焦")
 		if returned_continue != null:
 			returned_continue.pressed.emit()
-			var continued_level: bool = await _wait_for_scene(LEVEL_PATH)
-			_check(continued_level, "继续按钮真实切回关卡场景")
-			if continued_level:
-				current_scene.call("start_level")
-				current_scene.call("step_simulation", 0.8)
-				current_scene.call("_on_track_finished")
-				await _press_return_and_expect_menu("ResultMenuButton", "结算返回主菜单按钮")
+			var continued_room: bool = await _wait_for_scene(DUTY_ROOM_PATH)
+			_check(continued_room, "解锁的继续按钮真实切换到值班室")
+			if continued_room:
+				_check(_press_visible(current_scene, "LevelSelectTab"), "值班室可打开班次表")
+				var slot := _find_base_button(current_scene, "LevelSlot1") as Button
+				_check(slot != null and slot.text.contains("已游玩"), "班次表读取第 1 关游玩状态")
+				_check(_press_visible(current_scene, "LeftArrowButton"), "左箭头可直接发车")
+				var continued_level: bool = await _wait_for_scene(LEVEL_PATH)
+				_check(continued_level, "直接发车真实切换到第一关")
+				if continued_level:
+					current_scene.call("start_level")
+					current_scene.call("step_simulation", 0.8)
+					current_scene.call("_on_track_finished")
+					await _press_return_and_expect_menu("ResultMenuButton", "结算返回主菜单按钮")
 
 	var final_menu := current_scene as Control
 	_check(final_menu != null and final_menu.name == &"MainMenu"
 		and final_menu.scene_file_path == MAIN_MENU_PATH,
 		"关卡到主菜单的真实反向切换完成")
+	if final_menu != null and final_menu.scene_file_path == MAIN_MENU_PATH:
+		for key: Key in [KEY_ENTER, KEY_SPACE]:
+			_press_key(key)
+			var keyboard_room: bool = await _wait_for_scene(DUTY_ROOM_PATH)
+			_check(keyboard_room, "无焦点 %s 可进入值班室" % OS.get_keycode_string(key))
+			if not keyboard_room:
+				break
+			if key == KEY_ENTER:
+				_check(_press_visible(current_scene, "CloseButton"), "关闭结算后待播的回家独白")
+				_check(_press_visible(current_scene, "LevelSelectTab"), "打开关卡抽屉")
+				var back_button := _find_base_button(current_scene, "BackToMenuButton")
+				_check(back_button != null and back_button.get_parent().name == &"LevelSelectDrawer",
+					"返回主菜单按钮位于关卡抽屉")
+				_check(_press_visible(current_scene, "BackToMenuButton"), "关卡抽屉可返回主菜单")
+			else:
+				_press_key(KEY_ESCAPE)
+			var keyboard_returned: bool = await _wait_for_scene(MAIN_MENU_PATH)
+			_check(keyboard_returned, "值班室真实切回主菜单")
+			if not keyboard_returned:
+				break
+
+
+func _press_key(key: Key) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = key
+		event.pressed = pressed
+		root.push_input(event, true)
+
+
+func _press_visible(from: Node, node_name: String) -> bool:
+	var button := _find_base_button(from, node_name)
+	if button == null or button.disabled or not button.is_visible_in_tree():
+		return false
+	button.pressed.emit()
+	return true
 
 
 func _check_real_menu_assets_and_bounds(menu: Control) -> void:
@@ -288,7 +343,8 @@ func _restore_user_files() -> bool:
 			restored = restored and FileAccess.get_file_as_bytes(path) == expected
 		else:
 			if FileAccess.file_exists(path):
-				restored = restored and DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK
+				var removed := DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK
+				restored = restored and removed
 			restored = restored and not FileAccess.file_exists(path)
 	return restored
 
