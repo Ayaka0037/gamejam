@@ -22,7 +22,7 @@ const HEAD_PIVOT := Vector2(798, 375)
 const ACTOR_BASE := Vector2(814, 788)
 const ARROW_TARGETS := {
 	"phone": {"pos": Vector2(108, 294), "rot": 0.0},
-	"door": {"pos": Vector2(215, 295), "rot": 0.0},
+	"door": {"pos": Vector2(395, 325), "rot": 0.0},
 	"book": {"pos": Vector2(248, 558), "rot": -PI * 0.5},
 	"papers": {"pos": Vector2(248, 558), "rot": -PI * 0.5},
 	"bulb": {"pos": Vector2(886, 62), "rot": PI},

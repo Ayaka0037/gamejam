@@ -83,6 +83,26 @@ static func get_shop_item(item_id: String) -> Dictionary:
 	return {}
 
 static var current := 0
+static var auto_save_listeners: Array[Callable] = []
+
+static func add_auto_save_listener(cb: Callable) -> void:
+	if not cb.is_valid():
+		return
+	if not auto_save_listeners.has(cb):
+		auto_save_listeners.append(cb)
+
+static func remove_auto_save_listener(cb: Callable) -> void:
+	auto_save_listeners.erase(cb)
+
+static func _notify_auto_save() -> void:
+	var valid_listeners: Array[Callable] = []
+	for cb: Callable in auto_save_listeners:
+		if cb.is_valid():
+			valid_listeners.append(cb)
+	auto_save_listeners = valid_listeners
+	for cb: Callable in auto_save_listeners:
+		if cb.is_valid():
+			cb.call()
 
 static func path(slot: int) -> String:
 	return "user://level_progress.json" if slot == 1 else "user://story_%d.json" % slot
@@ -206,7 +226,9 @@ static func save_progress(progress: Dictionary) -> Error:
 	if renamed != OK and FileAccess.file_exists(SAVE_PATH):
 		DirAccess.remove_absolute(abs_dst)
 		renamed = DirAccess.rename_absolute(abs_tmp, abs_dst)
-	if renamed == OK: remember(maxi(1,current))
+	if renamed == OK:
+		remember(maxi(1,current))
+		_notify_auto_save()
 	return renamed
 
 

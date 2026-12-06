@@ -83,11 +83,16 @@ func _ready() -> void:
 			_save_label(saves, "存档 %d" % i, Rect2(866, slot_y + 1, 96, 20), 15, Color("#e8dec8"))
 			_save_label(saves, _format_save_stamp(str(data.stamp)), Rect2(866, slot_y + 22, 96, 18), 13, Color("#d6cab3"))
 			_save_label(saves, "%d 分" % data.best_score, Rect2(866, slot_y + 42, 96, 19), 14, Color("#ddd1bc"))
-			var badge := _v2_art(saves, "b1_badge", Rect2(969, slot_y + 2, 30, 30))
-			badge.pivot_offset = Vector2(15, 15)
-			badge.rotation = -0.08
-			badge.modulate = Color(1.0, 1.0, 1.0, 0.85)
-			_save_label(saves, "第%d天" % data.story_round, Rect2(958, slot_y + 34, 52, 18), 13, Color("#ddd1bc"), HORIZONTAL_ALIGNMENT_CENTER)
+			var unlocked_endings: Variant = data.get("unlocked_endings", [])
+			var has_ending := unlocked_endings is Array and (unlocked_endings as Array).size() > 0
+			if has_ending:
+				var badge := _v2_art(saves, "b1_badge", Rect2(969, slot_y + 2, 30, 30))
+				badge.pivot_offset = Vector2(15, 15)
+				badge.rotation = -0.08
+				badge.modulate = Color(1.0, 1.0, 1.0, 0.85)
+				_save_label(saves, "第%d天" % data.story_round, Rect2(958, slot_y + 34, 52, 18), 13, Color("#ddd1bc"), HORIZONTAL_ALIGNMENT_CENTER)
+			else:
+				_save_label(saves, "第%d天" % data.story_round, Rect2(958, slot_y + 22, 52, 18), 13, Color("#ddd1bc"), HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			_save_label(saves, "空存档", Rect2(866, slot_y + 20, 134, 26), 16, Color(0.867, 0.820, 0.737, 0.78))
 	icon(saves,"cross","关闭",Rect2(973,415,35,39),saves.hide)
@@ -206,8 +211,8 @@ func _build_credits_page() -> Control:
 	b2_title.material = ink_mat
 	b2_title.modulate.a = 0.88
 	_v2_art(page, "credits_options", Rect2(519, 399, 277, 96))
-	hit(page, "关闭主创说明1", Rect2(519, 399, 277, 48), page.hide)
-	hit(page, "关闭主创说明2", Rect2(519, 447, 277, 48), page.hide)
+	hit(page, "我已知晓", Rect2(519, 399, 277, 48), page.hide)
+	hit(page, "分不清退出游戏", Rect2(519, 447, 277, 48), func(): get_tree().quit())
 	return page
 
 

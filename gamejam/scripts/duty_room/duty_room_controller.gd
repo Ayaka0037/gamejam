@@ -15,6 +15,9 @@ const BOARD_COLLAPSED_Y := -50.0
 const BOARD_EXPANDED_Y := -12.0
 const CORD_COLLAPSED_Y := 26.0
 const CORD_EXPANDED_Y := 64.0
+const AUTOSAVE_COIN_SIZE := Vector2(56.0, 56.0)
+const AUTOSAVE_COIN_START_POS := Vector2(964.0, 638.0)
+const AUTOSAVE_COIN_TARGET_POS := Vector2(832.0, 646.0)
 const POSE_NAME_MAP := {
 	"open_door": 20,
 	"depart_back": 21,
@@ -34,6 +37,7 @@ var selected_slot := 1
 var active_episode := ""
 var episodes: Dictionary
 var monologues: Dictionary
+var interaction_pools: Dictionary = {}
 var progress: Dictionary
 const RIG := "res://assets/rig/"
 const FRAME := Vector2(66,53)
@@ -105,6 +109,11 @@ var _last_monologue_text := ""
 var exit_idle_tex: TextureRect
 var exit_dropdown: Control
 var exit_btn: Button
+var autosave_coin_layer: Control
+var autosave_coin: TextureRect
+var _autosave_coin_tween: Tween
+var _autosave_listener: Callable
+var _hanging_up_phone := false
 var departing := false
 var _train_rng := RandomNumberGenerator.new()
 var _train_in_burst := false
@@ -135,8 +144,10 @@ func _ready() -> void:
 	var story := Story.load_from_file()
 	episodes = story.episodes
 	monologues = story.monologues
+	interaction_pools = story.interaction_pools if "interaction_pools" in story else {}
 	progress = Progress.load_progress()
 	selected_slot = int(progress.story_round)
+	# 1. carriage (wall, seat, desk, character, papers, receiver/handset)
 	add_child(carriage)
 	move_child(carriage,0)
 	wall = _part(carriage,"wall")
@@ -150,6 +161,10 @@ func _ready() -> void:
 	carriage.add_child(receiver)
 	handset = _phone(36)
 	phone_cover = _phone(37)
+	handset_home = handset.position
+	handset.mouse_filter = MOUSE_FILTER_STOP
+	handset.gui_input.connect(_drag_handset)
+	# 2. ambient_layer
 	var ambient_layer := Control.new()
 	ambient_layer.name = "AmbientLighting"
 	ambient_layer.size = SCREEN.size
@@ -157,41 +172,117 @@ func _ready() -> void:
 	add_child(ambient_layer)
 	move_child(ambient_layer, dialogue.get_index())
 	_setup_ambient_lighting(ambient_layer)
-	# 商店位于右侧大黑条（post）背后，滑出时右侧边缘被黑条自然遮挡不露馅
+	# 3. room_controls (level_board, pull_cord, arrow, monologue — 位于商店后方)
+	var room_controls := Control.new()
+	room_controls.name = "RoomControls"
+	room_controls.size = SCREEN.size
+	room_controls.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(room_controls)
+	move_child(room_controls, dialogue.get_index())
+	# 单一关卡板（无重复底板）：收起时显示“选择关卡”字样，下拉后字样淡出、1234 与装饰浮现
+	level_board = Control.new()
+	level_board.name = "LevelBoard"
+	level_board.position = Vector2(146, BOARD_COLLAPSED_Y)
+	level_board.size = Vector2(320, 108)
+	level_board.mouse_filter = MOUSE_FILTER_IGNORE
+	room_controls.add_child(level_board)
+	_add_v2_tex(level_board, "level_board_full", Rect2(0, 0, 320, 108))
+	tab = hit(level_board, "选择关卡", Rect2(0, 50, 320, 58), _toggle_slots)
+	tab_title_art = art(level_board, "B55", Rect2(164, 64, 137, 30))
+	slots = Control.new()
+	slots.name = "LevelSlots"
+	slots.position = Vector2.ZERO
+	slots.modulate.a = 0.0
+	slots.mouse_filter = MOUSE_FILTER_IGNORE
+	level_board.add_child(slots)
+	_add_v2_tex(slots, "level_full_3", Rect2(33, 24, 267, 71))
+	art(slots, "B53", Rect2(78, 57, 192, 32))
+	_build_slots()
+	slots.hide()
+	# 拉绳位于选择关卡板的前一层级，遮挡板子并随板子同步下拉
+	pull_cord = Control.new()
+	pull_cord.name = "PullCord"
+	pull_cord.position = Vector2(159, CORD_COLLAPSED_Y)
+	pull_cord.size = Vector2(17, 225)
+	pull_cord.mouse_filter = MOUSE_FILTER_IGNORE
+	room_controls.add_child(pull_cord)
+	art(pull_cord, "B56", Rect2(0, 0, 17, 225))
+	hit(pull_cord, "拉绳", Rect2(-10, 18, 40, 210), _toggle_slots)
+	arrow = icon(room_controls,"arrow","接听 / 出门",Rect2(108,294,48,63),_advance_phone)
+	arrow.pivot_offset = arrow.size * 0.5
+	arrow.hide()
+	monologue = Control.new()
+	monologue.mouse_filter = MOUSE_FILTER_IGNORE
+	room_controls.add_child(monologue)
+	for i in range(1, 4):
+		var mf := _load_v2_tex("mono_bubble_%d" % i)
+		if mf != null:
+			monologue_frames.append(mf)
+	monologue_bg = art(monologue,"B66",Rect2(109,199,211,101))
+	if not monologue_frames.is_empty():
+		monologue_bg.texture = monologue_frames[0]
+	monologue_text = Label.new()
+	monologue_text.position = Vector2(124, 215)
+	monologue_text.size = Vector2(148, 74)
+	monologue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	monologue_text.add_theme_font_size_override("font_size", 20)
+	var dialogue_font := _load_dialogue_font()
+	if dialogue_font != null:
+		monologue_text.add_theme_font_override("font", dialogue_font)
+	monologue_text.mouse_filter = MOUSE_FILTER_IGNORE
+	monologue.add_child(monologue_text)
+	monologue.hide()
+	monologue_timer = Timer.new()
+	monologue_timer.one_shot = true
+	monologue_timer.timeout.connect(monologue.hide)
+	add_child(monologue_timer)
+	# 4. shop_page (位于选择关卡组件之前，仅次于右侧栏)
 	shop_page = ShopOverlayScript.new()
 	shop_page.hide()
 	add_child(shop_page)
 	move_child(shop_page, dialogue.get_index())
 	shop_page.espresso_activated.connect(_on_espresso_activated)
-	# 右侧大黑条独立前景层，位于商店之上、右侧按钮之下
+	# 5. autosave_coin_layer (位于右侧大黑条之后，B1 硬币从黑条后方滚出到桌上再滚回)
+	autosave_coin_layer = Control.new()
+	autosave_coin_layer.name = "AutosaveCoinLayer"
+	autosave_coin_layer.size = SCREEN.size
+	autosave_coin_layer.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(autosave_coin_layer)
+	move_child(autosave_coin_layer, dialogue.get_index())
+	autosave_coin = _add_v2_tex(autosave_coin_layer, "b1_badge", Rect2(AUTOSAVE_COIN_START_POS, AUTOSAVE_COIN_SIZE))
+	autosave_coin.pivot_offset = AUTOSAVE_COIN_SIZE * 0.5
+	autosave_coin.hide()
+	# 6. post_layer (右侧大黑条独立前景层，位于商店与自动存档硬币之上、右侧按钮之下)
 	post_layer.name = "RightPostLayer"
 	add_child(post_layer)
 	move_child(post_layer, dialogue.get_index())
 	post = _part(post_layer,"post")
-	var controls := Control.new()
-	controls.size = SCREEN.size
-	controls.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(controls)
-	move_child(controls, dialogue.get_index())
-	paint(controls,"B85")
-	handset_home = handset.position
-	handset.mouse_filter = MOUSE_FILTER_STOP
-	handset.gui_input.connect(_drag_handset)
-	icon(controls,"bulb","提示",Rect2(942,45,65,83),func():hint_page.show())
-	icon(controls,"shop","商店",Rect2(940,159,83,40),func():
+	# 7. right_bar_controls (B85 边框与右侧栏交互按钮)
+	var right_bar_controls := Control.new()
+	right_bar_controls.name = "RightBarControls"
+	right_bar_controls.size = SCREEN.size
+	right_bar_controls.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(right_bar_controls)
+	move_child(right_bar_controls, dialogue.get_index())
+	var frame_border := paint(right_bar_controls,"B85")
+	frame_border.mouse_filter = MOUSE_FILTER_IGNORE
+	icon(right_bar_controls,"bulb","提示",Rect2(942,45,65,83),func():hint_page.show())
+	icon(right_bar_controls,"shop","商店",Rect2(940,159,83,40),func():
 		if shop_page.visible:
-			if shop_page.has_method("close_shop"):
+			if shop_page.has_method("close_animated"):
+				shop_page.close_animated()
+			elif shop_page.has_method("close_shop"):
 				shop_page.close_shop()
 			else:
 				shop_page.hide()
 		else:
 			shop_page.show())
-	icon(controls,"phone","电话",Rect2(955,548,80,132),_ring)
-	exit_idle_tex = _add_v2_tex(controls, "exit_idle", Rect2(977, 0, 63, 64))
+	icon(right_bar_controls,"phone","电话",Rect2(955,548,80,132),_ring)
+	exit_idle_tex = _add_v2_tex(right_bar_controls, "exit_idle", Rect2(977, 0, 63, 64))
 	exit_dropdown = Control.new()
 	exit_dropdown.name = "ExitOpenOverlay"
 	exit_dropdown.mouse_filter = MOUSE_FILTER_IGNORE
-	controls.add_child(exit_dropdown)
+	right_bar_controls.add_child(exit_dropdown)
 	var exit_open_full := _load_v2_tex("exit_open")
 	if exit_open_full != null:
 		# 小门部分精准叠加到原三角形小门框与白色门把手位置（误差 < 1px）
@@ -219,7 +310,7 @@ func _ready() -> void:
 		arrow_node.size = Vector2(28, 21)
 		exit_dropdown.add_child(arrow_node)
 	exit_dropdown.hide()
-	exit_btn = hit(controls, "退出", Rect2(970, 0, 70, 64), func():
+	exit_btn = hit(right_bar_controls, "退出", Rect2(970, 0, 70, 64), func():
 		if departing:
 			return
 		exit_dropdown.hide()
@@ -230,73 +321,17 @@ func _ready() -> void:
 		exit_dropdown.show())
 	exit_btn.mouse_exited.connect(func():
 		exit_dropdown.hide())
-	# 单一关卡板（无重复底板）：收起时显示“选择关卡”字样，下拉后字样淡出、1234 与装饰浮现
-	level_board = Control.new()
-	level_board.name = "LevelBoard"
-	level_board.position = Vector2(146, BOARD_COLLAPSED_Y)
-	level_board.size = Vector2(320, 108)
-	level_board.mouse_filter = MOUSE_FILTER_IGNORE
-	controls.add_child(level_board)
-	_add_v2_tex(level_board, "level_board_full", Rect2(0, 0, 320, 108))
-	tab = hit(level_board, "选择关卡", Rect2(0, 50, 320, 58), _toggle_slots)
-	tab_title_art = art(level_board, "B55", Rect2(164, 64, 137, 30))
-	slots = Control.new()
-	slots.name = "LevelSlots"
-	slots.position = Vector2.ZERO
-	slots.modulate.a = 0.0
-	slots.mouse_filter = MOUSE_FILTER_IGNORE
-	level_board.add_child(slots)
-	_add_v2_tex(slots, "level_full_3", Rect2(33, 24, 267, 71))
-	art(slots, "B53", Rect2(75, 16, 192, 32))
-	_build_slots()
-	slots.hide()
-	# 拉绳位于选择关卡板的前一层级，遮挡板子并随板子同步下拉
-	pull_cord = Control.new()
-	pull_cord.name = "PullCord"
-	pull_cord.position = Vector2(159, CORD_COLLAPSED_Y)
-	pull_cord.size = Vector2(17, 225)
-	pull_cord.mouse_filter = MOUSE_FILTER_IGNORE
-	controls.add_child(pull_cord)
-	art(pull_cord, "B56", Rect2(0, 0, 17, 225))
-	hit(pull_cord, "拉绳", Rect2(-10, 18, 40, 210), _toggle_slots)
-	arrow = icon(controls,"arrow","接听 / 出门",Rect2(108,294,48,63),_advance_phone)
-	arrow.pivot_offset = arrow.size * 0.5
-	arrow.hide()
-	monologue = Control.new()
-	monologue.mouse_filter = MOUSE_FILTER_IGNORE
-	controls.add_child(monologue)
-	for i in range(1, 4):
-		var mf := _load_v2_tex("mono_bubble_%d" % i)
-		if mf != null:
-			monologue_frames.append(mf)
-	monologue_bg = art(monologue,"B66",Rect2(109,199,211,101))
-	if not monologue_frames.is_empty():
-		monologue_bg.texture = monologue_frames[0]
-	monologue_text = Label.new()
-	monologue_text.position = Vector2(124, 215)
-	monologue_text.size = Vector2(148, 74)
-	monologue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	monologue_text.add_theme_font_size_override("font_size", 20)
-	var dialogue_font := _load_dialogue_font()
-	if dialogue_font != null:
-		monologue_text.add_theme_font_override("font", dialogue_font)
-	monologue_text.mouse_filter = MOUSE_FILTER_IGNORE
-	monologue.add_child(monologue_text)
-	monologue.hide()
-	monologue_timer = Timer.new()
-	monologue_timer.one_shot = true
-	monologue_timer.timeout.connect(monologue.hide)
-	add_child(monologue_timer)
+	var settings_btn := hit(right_bar_controls, "设置", Rect2(982, 222, 52, 86), func(): settings.show())
+	var settings_sw := _add_v2_tex(settings_btn, "settings_switch", Rect2(8, 4, 39, 78))
+	if settings_sw.texture == null:
+		art(settings_btn, "settings", Rect2(0, 20, 52, 36))
+	# 8. overlays (hint_page, settings, exit_page, dialogue, story_editor)
 	hint_page = overlay()
 	blend(paint(hint_page,"B87"),"hard")
 	paint(hint_page,"B88")
 	hit(hint_page,"关闭",Rect2(930,35,90,105),hint_page.hide)
 	settings = settings_page()
-	var settings_btn := hit(controls, "设置", Rect2(982, 222, 52, 86), func(): settings.show())
-	var settings_sw := _add_v2_tex(settings_btn, "settings_switch", Rect2(8, 4, 39, 78))
-	if settings_sw.texture == null:
-		art(settings_btn, "settings", Rect2(0, 20, 52, 36))
-	exit_page = _message("退出", "退出吗？", true)
+	exit_page = _message("退出", "", true)
 	move_child(dialogue, -1)
 	dialogue.action_requested.connect(_dialogue_done)
 	dialogue.node_changed.connect(_on_dialogue_node_changed)
@@ -304,6 +339,8 @@ func _ready() -> void:
 		story_editor = StoryEditorOverlay.new()
 		add_child(story_editor)
 		story_editor.visibility_changed.connect(_on_story_editor_visibility_changed)
+	_autosave_listener = Callable(self, "_play_autosave_coin")
+	Progress.add_auto_save_listener(_autosave_listener)
 	_cursor("cursor")
 	var mat := ShaderMaterial.new()
 	mat.shader = Shader.new()
@@ -334,7 +371,10 @@ func _ready() -> void:
 	}"""
 	background.material = mat
 	_pose(22)
-	shop_page.hidden.connect(_daily)
+	if shop_page.has_signal("backdrop_covered"):
+		shop_page.connect("backdrop_covered", _daily_change_pose)
+	else:
+		shop_page.hidden.connect(_daily_change_pose)
 	var blocker := overlay()
 	blocker.show()
 	if get_tree().has_meta("restart_day"):
@@ -393,9 +433,49 @@ func _pose(frame:int):
 	background.material.set_shader_parameter("base_y", _pose_base_y)
 	background.texture = _load_tex_fallback(RIG+str(frame)+".png")
 
+func _daily_candidates() -> Array[int]:
+	if Progress.is_espresso_used():
+		return [22, 23, 24, 28]
+	return [22, 23, 24, 26, 28]
+
 func _daily():
-	var candidates: Array[int] = [22, 23, 24, 28] if Progress.is_espresso_used() else [22, 23, 24, 26, 28]
+	var candidates := _daily_candidates()
 	_pose(candidates.pick_random())
+
+func _daily_change_pose() -> void:
+	var candidates := _daily_candidates()
+	var filtered: Array[int] = []
+	for frame: int in candidates:
+		if frame != current_pose_frame:
+			filtered.append(frame)
+	if not filtered.is_empty():
+		_pose(filtered.pick_random())
+	else:
+		_pose(candidates.pick_random())
+
+func _play_autosave_coin() -> void:
+	if autosave_coin == null or not is_inside_tree():
+		return
+	if _autosave_coin_tween != null and _autosave_coin_tween.is_valid():
+		_autosave_coin_tween.kill()
+	autosave_coin.show()
+	autosave_coin.position = AUTOSAVE_COIN_START_POS
+	autosave_coin.rotation = 0.0
+	autosave_coin.scale = Vector2(0.84, 0.84)
+	_autosave_coin_tween = create_tween()
+	_autosave_coin_tween.set_parallel(true)
+	_autosave_coin_tween.tween_property(autosave_coin, "position", AUTOSAVE_COIN_TARGET_POS, 0.58).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_autosave_coin_tween.tween_property(autosave_coin, "rotation", -TAU * 1.15, 0.58).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_autosave_coin_tween.tween_property(autosave_coin, "scale", Vector2(1.06, 1.06), 0.58).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_autosave_coin_tween.chain().tween_interval(0.55)
+	_autosave_coin_tween.chain().set_parallel(true)
+	_autosave_coin_tween.tween_property(autosave_coin, "position", AUTOSAVE_COIN_START_POS, 0.54).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_autosave_coin_tween.tween_property(autosave_coin, "rotation", 0.0, 0.54).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_autosave_coin_tween.tween_property(autosave_coin, "scale", Vector2(0.84, 0.84), 0.54).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_autosave_coin_tween.chain().tween_callback(func() -> void:
+		if autosave_coin != null:
+			autosave_coin.hide()
+	)
 
 func _on_espresso_activated() -> void:
 	progress = Progress.load_progress()
@@ -436,6 +516,7 @@ func _on_story_editor_visibility_changed() -> void:
 		if reloaded.errors.is_empty():
 			episodes = reloaded.episodes
 			monologues = reloaded.monologues
+			interaction_pools = reloaded.interaction_pools if "interaction_pools" in reloaded else {}
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_developer_mode() or departing or story_editor == null:
@@ -809,6 +890,7 @@ func set_arrow_target(target_key: String, smooth: bool = true) -> void:
 	else:
 		arrow_target_rot = target_rot
 		arrow_tween = create_tween().set_parallel(true)
+		arrow_tween.tween_property(arrow, "modulate:a", 1.0, 0.20).set_trans(Tween.TRANS_SINE)
 		arrow_tween.tween_property(self, "arrow_base_pos", target_pos, 0.34).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		arrow_tween.tween_property(arrow, "rotation", target_rot, 0.30).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
@@ -853,9 +935,17 @@ func _advance_phone() -> void:
 		overlay().show()
 		set_arrow_target("none", false)
 		_pose(25)
-		await get_tree().create_timer(0.8).timeout
+		await get_tree().create_timer(0.55).timeout
+		if not is_inside_tree():
+			return
+		_pose(20)
+		await get_tree().create_timer(0.75).timeout
+		if not is_inside_tree():
+			return
 		_pose(21)
-		await get_tree().create_timer(0.9).timeout
+		await get_tree().create_timer(0.75).timeout
+		if not is_inside_tree():
+			return
 		get_tree().set_meta("shift_slot", selected_slot)
 		Input.set_custom_mouse_cursor(null)
 		fade_to(DRIVE)
@@ -879,24 +969,52 @@ func _open(id: String, phone: bool) -> void:
 	dialogue.open_episode(episodes[id], true, phone)
 
 func _dialogue_done(action: String, completed: bool) -> void:
-	if active_episode == "opening":
+	var finished_episode := active_episode
+	active_episode = ""
+	if finished_episode == "opening":
 		set_arrow_target("none", false)
 		if completed:
 			Progress.mark_opening_seen()
-	elif active_episode == "return_home_round2":
+			progress = Progress.load_progress()
+	elif finished_episode == "return_home_round2":
 		set_arrow_target("none", false)
 		Progress.consume_return_home()
-	elif active_episode == "level1_intro":
+		progress = Progress.load_progress()
+	elif finished_episode == "level1_intro" or phone_state == Phone.TALKING or current_pose_frame == 31:
+		if _hanging_up_phone:
+			return
+		_hanging_up_phone = true
 		handset_dragging = false
+		var next_state := Phone.DEPART if (finished_episode == "level1_intro" and action == "start_level") else Phone.IDLE
+		# 播放伸手立绘（30）表示将听筒放回原位
+		_pose(30)
+		await get_tree().create_timer(0.32).timeout
+		if not is_inside_tree():
+			_hanging_up_phone = false
+			return
 		handset.position = handset_home
 		handset.visible = true
 		_pose(22)
-		phone_state = Phone.DEPART if action == "start_level" else Phone.IDLE
+		phone_state = next_state
+		_hanging_up_phone = false
 		if phone_state == Phone.DEPART:
+			set_arrow_target("phone", false)
 			set_arrow_target("door", true)
 		else:
 			set_arrow_target("none", false)
-	active_episode = ""
+
+func _get_current_interaction_period() -> String:
+	var round_idx := clampi(int(progress.get("story_round", 1)), 1, 4)
+	var pending_return := bool(progress.get("pending_return_home", false))
+	match round_idx:
+		1:
+			return "opening" if not bool(progress.get("opening_seen", false)) else "level1_intro"
+		2:
+			return "return_home_round2" if pending_return else "level2_before"
+		3:
+			return "level2_after" if pending_return else "level3_before"
+		_:
+			return "level3_after" if pending_return else "level4_before"
 
 func _think() -> void:
 	if dialogue.visible or phone_state != Phone.IDLE:
@@ -906,7 +1024,16 @@ func _think() -> void:
 		monologue_timer.stop()
 		monologue.hide()
 		return
-	var lines: PackedStringArray = monologues.get("round_%d" % mini(int(progress["story_round"]), 3), PackedStringArray())
+	var round_idx := clampi(int(progress.get("story_round", 1)), 1, 4)
+	var lines := Story.get_interaction_lines(
+		interaction_pools,
+		monologues,
+		_get_current_interaction_period(),
+		round_idx,
+		current_pose_frame == 26
+	)
+	if lines.is_empty():
+		lines = monologues.get("round_%d" % mini(round_idx, 3), PackedStringArray())
 	if not lines.is_empty():
 		var picked := lines[randi_range(0, lines.size() - 1)]
 		if lines.size() > 1 and picked == _last_monologue_text:
@@ -928,4 +1055,6 @@ func _drag_handset(event: InputEvent) -> void:
 		handset.position = (handset.position+event.relative).clamp(handset_home-Vector2(4,32),handset_home+Vector2(33,30))
 
 func _exit_tree() -> void:
+	if _autosave_listener.is_valid():
+		Progress.remove_auto_save_listener(_autosave_listener)
 	Input.set_custom_mouse_cursor(null)

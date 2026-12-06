@@ -1,6 +1,7 @@
 extends Control
 
 signal espresso_activated
+signal backdrop_covered
 
 const Progress = preload("res://scripts/core/progress_store.gd")
 const SHOP_FONT_PATH := "res://assets/fonts/SumrSans.ttf"
@@ -136,7 +137,7 @@ func _apply_shop_font(ctrl: Control) -> void:
 func _build_ui() -> void:
 	_gray_material = _build_grayscale_material()
 
-	# Clicking dim area outside shelf closes shop smoothly
+	# Clicking transparent area outside shelf closes shop smoothly (no dimming below shop)
 	var dim := Button.new()
 	dim.position = Vector2.ZERO
 	dim.size = Vector2(1040, 720)
@@ -145,13 +146,6 @@ func _build_ui() -> void:
 		dim.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	dim.pressed.connect(close_animated)
 	add_child(dim)
-
-	var shade := ColorRect.new()
-	shade.position = Vector2.ZERO
-	shade.size = Vector2(1040, 720)
-	shade.color = Color(0.04, 0.05, 0.05, 0.35)
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(shade)
 
 	_drawer = Control.new()
 	_drawer.position = Vector2(724, 0)
@@ -324,17 +318,31 @@ func _animate_drawer(opening: bool) -> void:
 		_slide_tween.kill()
 	if opening:
 		_drawer.position.x = 724.0
+		_shop_sign.scale.x = 1.0
 	_slide_tween = create_tween()
 	var target_x := 0.0 if opening else 724.0
 	# 按原稿注释：点击商店时会扭一下（扭曲变窄）然后拉出商店，停止后复原状；回去亦然
 	_slide_tween.tween_property(_shop_sign, "scale:x", 0.52, 0.09).set_trans(Tween.TRANS_SINE)
 	_slide_tween.parallel().tween_property(_drawer, "position:x", target_x, 0.36).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_slide_tween.tween_property(_shop_sign, "scale:x", 1.0, 0.16).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
-	if not opening:
+	if opening:
 		_slide_tween.tween_callback(func() -> void:
+			backdrop_covered.emit()
+		)
+	_slide_tween.tween_property(_shop_sign, "scale:x", 1.0, 0.16).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	if opening:
+		_slide_tween.tween_callback(func() -> void:
+			_shop_sign.scale.x = 1.0
+		)
+	else:
+		_slide_tween.tween_callback(func() -> void:
+			_shop_sign.scale.x = 1.0
 			_closing = false
 			hide()
 		)
+
+
+func close_shop() -> void:
+	close_animated()
 
 
 func close_animated() -> void:

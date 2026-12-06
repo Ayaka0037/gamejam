@@ -10,6 +10,7 @@ const POINTER_TARGETS: Array[String] = ["", "none", "phone", "door", "book", "pa
 class LoadResult extends RefCounted:
 	var episodes: Dictionary = {}
 	var monologues: Dictionary[String, PackedStringArray] = {}
+	var interaction_pools: Dictionary = {}
 	var errors: PackedStringArray = []
 
 
@@ -92,7 +93,64 @@ static func parse_dict(raw: Variant) -> LoadResult:
 			result.errors.append("monologues.%s 必须为非空台词数组" % group)
 			continue
 		result.monologues[group] = PackedStringArray(lines)
+	if raw.has("interaction_pools"):
+		var pools_raw: Variant = raw["interaction_pools"]
+		if not pools_raw is Dictionary:
+			result.errors.append("interaction_pools 必须为对象")
+			return result
+		for period_key: Variant in pools_raw:
+			var pool_entry: Variant = pools_raw[period_key]
+			if not _has_text(period_key) or not pool_entry is Dictionary:
+				result.errors.append("interaction_pools 的时段键必须为非空字符串，内容必须为对象")
+				continue
+			var parsed_pool := {
+				"awake": PackedStringArray(),
+				"sleep": PackedStringArray(),
+			}
+			var pool_valid := true
+			for state_key: String in ["awake", "sleep"]:
+				if not pool_entry.has(state_key):
+					continue
+				var state_lines: Variant = pool_entry[state_key]
+				if not state_lines is Array or not state_lines.all(_has_text):
+					result.errors.append("interaction_pools.%s.%s 必须为非空字符串数组" % [period_key, state_key])
+					pool_valid = false
+					continue
+				parsed_pool[state_key] = PackedStringArray(state_lines)
+			if pool_valid:
+				result.interaction_pools[str(period_key)] = parsed_pool
 	return result
+
+
+static func get_interaction_lines(pools: Dictionary, legacy_monologues: Dictionary, period_key: String, round_idx: int, is_sleeping: bool) -> PackedStringArray:
+	var state_key := "sleep" if is_sleeping else "awake"
+	if not period_key.is_empty() and pools.has(period_key) and pools[period_key] is Dictionary:
+		var period_lines := _as_packed_strings((pools[period_key] as Dictionary).get(state_key))
+		if not period_lines.is_empty():
+			return period_lines
+	var round_key := "round_%d" % round_idx
+	if pools.has(round_key) and pools[round_key] is Dictionary:
+		var round_lines := _as_packed_strings((pools[round_key] as Dictionary).get(state_key))
+		if not round_lines.is_empty():
+			return round_lines
+	var legacy_key := "round_%d" % clampi(round_idx, 1, 3)
+	if legacy_monologues.has(legacy_key):
+		var legacy_lines := _as_packed_strings(legacy_monologues[legacy_key])
+		if not legacy_lines.is_empty():
+			return legacy_lines
+	return PackedStringArray()
+
+
+static func _as_packed_strings(value: Variant) -> PackedStringArray:
+	if value is PackedStringArray:
+		return value
+	if value is Array:
+		var out := PackedStringArray()
+		for item: Variant in value:
+			if _has_text(item):
+				out.append(str(item))
+		return out
+	return PackedStringArray()
 
 
 static func _validate_episode(id: String, episode: Dictionary, errors: PackedStringArray) -> bool:
