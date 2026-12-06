@@ -1,0 +1,98 @@
+{
+  "episodes": {
+    "opening": {
+      "start_node": "work",
+      "default_end_action": "close",
+      "nodes": {
+        "work": {
+          "speaker": "",
+          "text": "我需要做点什么，比如工作。",
+          "mood": "neutral",
+          "pointer_target": "book",
+          "next": "bulb"
+        },
+        "bulb": {
+          "speaker": "",
+          "text": "我的思绪混乱，所以应该去找个灯泡，这样就能拿到提示。",
+          "mood": "neutral",
+          "pointer_target": "bulb"
+        }
+      }
+    },
+    "level1_intro": {
+      "start_node": "connection",
+      "default_end_action": "start_level",
+      "nodes": {
+        "connection": {
+          "speaker": "电话",
+          "text": "今天的第一辆车要发车了。",
+          "mood": "alert",
+          "pose": "on_phone",
+          "next": "reply"
+        },
+        "reply": {
+          "speaker": "",
+          "text": "好的，我现在会到",
+          "mood": "neutral",
+          "pose": "on_phone",
+          "action": "start_level"
+        }
+      }
+    },
+    "return_home_round2": {
+      "start_node": "work",
+      "default_end_action": "close",
+      "nodes": {
+        "work": {
+          "speaker": "",
+          "text": "这是我每天的工作，一天中应当有三次。没有工作时，我在这里休息。",
+          "mood": "neutral",
+          "next": "time"
+        },
+        "time": {
+          "speaker": "",
+          "text": "可以消磨时间，也可以做点有用的事，这取决于我想怎么做",
+          "mood": "neutral",
+          "next": "routine"
+        },
+        "routine": {
+          "speaker": "",
+          "text": "我每天都生活在这里并做这样的工作，没有特殊的理由",
+          "mood": "neutral"
+        }
+      }
+    },
+    "slot_unopened": {
+      "start_node": "hold",
+      "default_end_action": "close",
+      "nodes": {
+        "hold": {
+          "speaker": "电话",
+          "text": "这个班次暂未开放。",
+          "mood": "neutral",
+          "action": "close"
+        }
+      }
+    }
+  },
+  "monologues": {
+    "round_1": [
+      "在所有花中，我最喜欢风信子。",
+      "这里是花园路。",
+      "今天的空气和昨天差不多。",
+      "墙上的钟一直是这个时间。"
+    ],
+    "round_2": [
+      "在所有花中，我最喜欢风信子。",
+      "这里是花园路。",
+      "今天的空气和昨天差不多。",
+      "墙上的钟一直是这个时间。",
+      "趴一会儿也可以。"
+    ],
+    "round_3": [
+      "笔滚到桌边，又停下了。",
+      "我以为墙上的钟眨了一下。",
+      "这里好像比刚才安静了一点。"
+    ]
+  }
+}

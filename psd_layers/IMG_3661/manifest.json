@@ -1,0 +1,1140 @@
+{
+  "source_psd": "c:\\Users\\乔凡\\Downloads\\IMG_3661.psd",
+  "canvas_size": [
+    4501,
+    2285
+  ],
+  "layers": [
+    {
+      "index": 0,
+      "type": "pixel",
+      "name": "背景",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "size": [
+        4501,
+        2285
+      ],
+      "file": "layers/000_背景.png"
+    },
+    {
+      "index": 1,
+      "type": "pixel",
+      "name": "图层 1",
+      "group_path": [],
+      "visible": false,
+      "opacity": 19,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        222,
+        87,
+        4501,
+        2149
+      ],
+      "size": [
+        4279,
+        2062
+      ],
+      "file": "layers/001_图层 1.png"
+    },
+    {
+      "index": 2,
+      "type": "pixel",
+      "name": "图层 8",
+      "group_path": [],
+      "visible": true,
+      "opacity": 150,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        87,
+        3110,
+        2183
+      ],
+      "size": [
+        3110,
+        2096
+      ],
+      "file": "layers/002_图层 8.png"
+    },
+    {
+      "index": 3,
+      "type": "pixel",
+      "name": "图层 11",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        3188,
+        2285
+      ],
+      "size": [
+        3188,
+        2285
+      ],
+      "file": "layers/003_图层 11.png"
+    },
+    {
+      "index": 4,
+      "type": "pixel",
+      "name": "图层 11",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        3197,
+        2285
+      ],
+      "size": [
+        3197,
+        2285
+      ],
+      "file": "layers/004_图层 11.png"
+    },
+    {
+      "index": 5,
+      "type": "pixel",
+      "name": "图层 38",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        746,
+        120,
+        1636,
+        1892
+      ],
+      "size": [
+        890,
+        1772
+      ],
+      "file": "layers/005_图层 38.png"
+    },
+    {
+      "index": 6,
+      "type": "pixel",
+      "name": "图层 38",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        746,
+        120,
+        1636,
+        1892
+      ],
+      "size": [
+        890,
+        1772
+      ],
+      "file": "layers/006_图层 38.png"
+    },
+    {
+      "index": 7,
+      "type": "pixel",
+      "name": "从选区",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        732,
+        302,
+        4244,
+        2067
+      ],
+      "size": [
+        3512,
+        1765
+      ],
+      "file": "layers/007_从选区.png"
+    },
+    {
+      "index": 8,
+      "type": "pixel",
+      "name": "从选区",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        732,
+        302,
+        4244,
+        2067
+      ],
+      "size": [
+        3512,
+        1765
+      ],
+      "file": "layers/008_从选区.png"
+    },
+    {
+      "index": 9,
+      "type": "pixel",
+      "name": "图层 26",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1361,
+        115,
+        1840,
+        317
+      ],
+      "size": [
+        479,
+        202
+      ],
+      "file": "layers/009_图层 26.png"
+    },
+    {
+      "index": 10,
+      "type": "pixel",
+      "name": "图层 26",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1828,
+        0,
+        3019,
+        2113
+      ],
+      "size": [
+        1191,
+        2113
+      ],
+      "file": "layers/010_图层 26.png"
+    },
+    {
+      "index": 11,
+      "type": "pixel",
+      "name": "从选区",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        1745,
+        3604,
+        2183
+      ],
+      "size": [
+        3604,
+        438
+      ],
+      "file": "layers/011_从选区.png"
+    },
+    {
+      "index": 12,
+      "type": "pixel",
+      "name": "图层 31",
+      "group_path": [],
+      "visible": true,
+      "opacity": 190,
+      "blend_mode": "BlendMode.MULTIPLY",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        70,
+        1831,
+        1223,
+        2161
+      ],
+      "size": [
+        1153,
+        330
+      ],
+      "file": "layers/012_图层 31.png"
+    },
+    {
+      "index": 13,
+      "type": "pixel",
+      "name": "图层 14",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        242,
+        1590,
+        3164,
+        2089
+      ],
+      "size": [
+        2922,
+        499
+      ],
+      "file": "layers/013_图层 14.png"
+    },
+    {
+      "index": 14,
+      "type": "pixel",
+      "name": "图层 30",
+      "group_path": [],
+      "visible": true,
+      "opacity": 93,
+      "blend_mode": "BlendMode.LINEAR_BURN",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        4501,
+        2271
+      ],
+      "size": [
+        4501,
+        2271
+      ],
+      "file": "layers/014_图层 30.png"
+    },
+    {
+      "index": 15,
+      "type": "pixel",
+      "name": "图层 29",
+      "group_path": [],
+      "visible": true,
+      "opacity": 121,
+      "blend_mode": "BlendMode.SCREEN",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        377,
+        1540,
+        1285,
+        2005
+      ],
+      "size": [
+        908,
+        465
+      ],
+      "file": "layers/015_图层 29.png"
+    },
+    {
+      "index": 16,
+      "type": "pixel",
+      "name": "图层 12",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        28,
+        522,
+        505,
+        1628
+      ],
+      "size": [
+        477,
+        1106
+      ],
+      "file": "layers/016_图层 12.png"
+    },
+    {
+      "index": 17,
+      "type": "pixel",
+      "name": "图层 11",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1186,
+        288,
+        2560,
+        1978
+      ],
+      "size": [
+        1374,
+        1690
+      ],
+      "file": "layers/017_图层 11.png"
+    },
+    {
+      "index": 18,
+      "type": "pixel",
+      "name": "图层 26",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1162,
+        234,
+        2753,
+        2102
+      ],
+      "size": [
+        1591,
+        1868
+      ],
+      "file": "layers/018_图层 26.png"
+    },
+    {
+      "index": 19,
+      "type": "pixel",
+      "name": "图层 28",
+      "group_path": [],
+      "visible": true,
+      "opacity": 51,
+      "blend_mode": "BlendMode.LINEAR_BURN",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "size": [
+        4501,
+        2285
+      ],
+      "file": "layers/019_图层 28.png"
+    },
+    {
+      "index": 20,
+      "type": "pixel",
+      "name": "图层 4",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        176,
+        288,
+        3004,
+        1979
+      ],
+      "size": [
+        2828,
+        1691
+      ],
+      "file": "layers/020_图层 4.png"
+    },
+    {
+      "index": 21,
+      "type": "pixel",
+      "name": "图层 40",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        2043,
+        1632,
+        2962,
+        2142
+      ],
+      "size": [
+        919,
+        510
+      ],
+      "file": "layers/021_图层 40.png"
+    },
+    {
+      "index": 22,
+      "type": "pixel",
+      "name": "图层 15",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        2271,
+        0,
+        3268,
+        2285
+      ],
+      "size": [
+        997,
+        2285
+      ],
+      "file": "layers/022_图层 15.png"
+    },
+    {
+      "index": 23,
+      "type": "pixel",
+      "name": "图层 10",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        7,
+        3920,
+        2237
+      ],
+      "size": [
+        3920,
+        2230
+      ],
+      "file": "layers/023_图层 10.png"
+    },
+    {
+      "index": 24,
+      "type": "pixel",
+      "name": "已插入图像",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1816,
+        1680,
+        1981,
+        1863
+      ],
+      "size": [
+        165,
+        183
+      ],
+      "file": "layers/024_已插入图像.png"
+    },
+    {
+      "index": 25,
+      "type": "pixel",
+      "name": "图层 33",
+      "group_path": [],
+      "visible": true,
+      "opacity": 114,
+      "blend_mode": "BlendMode.COLOR_BURN",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1820,
+        1680,
+        1979,
+        1872
+      ],
+      "size": [
+        159,
+        192
+      ],
+      "file": "layers/025_图层 33.png"
+    },
+    {
+      "index": 26,
+      "type": "pixel",
+      "name": "图层 34",
+      "group_path": [],
+      "visible": true,
+      "opacity": 31,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1841,
+        1698,
+        1969,
+        1828
+      ],
+      "size": [
+        128,
+        130
+      ],
+      "file": "layers/026_图层 34.png"
+    },
+    {
+      "index": 27,
+      "type": "pixel",
+      "name": "图层 33",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1820,
+        1680,
+        1979,
+        1872
+      ],
+      "size": [
+        159,
+        192
+      ],
+      "file": "layers/027_图层 33.png"
+    },
+    {
+      "index": 28,
+      "type": "pixel",
+      "name": "图层 33",
+      "group_path": [],
+      "visible": false,
+      "opacity": 219,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1820,
+        1680,
+        1979,
+        1872
+      ],
+      "size": [
+        159,
+        192
+      ],
+      "file": "layers/028_图层 33.png"
+    },
+    {
+      "index": 29,
+      "type": "pixel",
+      "name": "图层 34",
+      "group_path": [],
+      "visible": false,
+      "opacity": 141,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1841,
+        1698,
+        1969,
+        1828
+      ],
+      "size": [
+        128,
+        130
+      ],
+      "file": "layers/029_图层 34.png"
+    },
+    {
+      "index": 30,
+      "type": "pixel",
+      "name": "图层 40",
+      "group_path": [],
+      "visible": true,
+      "opacity": 188,
+      "blend_mode": "BlendMode.COLOR_DODGE",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "size": [
+        4501,
+        2285
+      ],
+      "file": "layers/030_图层 40.png"
+    },
+    {
+      "index": 31,
+      "type": "pixel",
+      "name": "图层 43",
+      "group_path": [],
+      "visible": false,
+      "opacity": 169,
+      "blend_mode": "BlendMode.OVERLAY",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        4501,
+        2125
+      ],
+      "size": [
+        4501,
+        2125
+      ],
+      "file": "layers/031_图层 43.png"
+    },
+    {
+      "index": 32,
+      "type": "pixel",
+      "name": "图层 17",
+      "group_path": [],
+      "visible": false,
+      "opacity": 84,
+      "blend_mode": "BlendMode.MULTIPLY",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        87,
+        4501,
+        2183
+      ],
+      "size": [
+        4501,
+        2096
+      ],
+      "file": "layers/032_图层 17.png"
+    },
+    {
+      "index": 33,
+      "type": "pixel",
+      "name": "图层 17",
+      "group_path": [],
+      "visible": false,
+      "opacity": 24,
+      "blend_mode": "BlendMode.OVERLAY",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        87,
+        4501,
+        2183
+      ],
+      "size": [
+        4501,
+        2096
+      ],
+      "file": "layers/033_图层 17.png"
+    },
+    {
+      "index": 34,
+      "type": "pixel",
+      "name": "图层 10",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "size": [
+        4501,
+        2285
+      ],
+      "file": "layers/034_图层 10.png"
+    },
+    {
+      "index": 35,
+      "type": "group",
+      "name": "新建组",
+      "group_path": [],
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.PASS_THROUGH"
+    },
+    {
+      "index": 36,
+      "type": "pixel",
+      "name": "图层 16",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.OVERLAY",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1384,
+        211,
+        1977,
+        1898
+      ],
+      "size": [
+        593,
+        1687
+      ],
+      "file": "layers/036_图层 16.png"
+    },
+    {
+      "index": 37,
+      "type": "pixel",
+      "name": "图层 16",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 240,
+      "blend_mode": "BlendMode.LINEAR_BURN",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1384,
+        217,
+        1977,
+        1904
+      ],
+      "size": [
+        593,
+        1687
+      ],
+      "file": "layers/037_图层 16.png"
+    },
+    {
+      "index": 38,
+      "type": "pixel",
+      "name": "图层 16",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 155,
+      "blend_mode": "BlendMode.PIN_LIGHT",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1319,
+        156,
+        2031,
+        1833
+      ],
+      "size": [
+        712,
+        1677
+      ],
+      "file": "layers/038_图层 16.png"
+    },
+    {
+      "index": 39,
+      "type": "pixel",
+      "name": "图层 7",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 69,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1402,
+        242,
+        2251,
+        1715
+      ],
+      "size": [
+        849,
+        1473
+      ],
+      "file": "layers/039_图层 7.png"
+    },
+    {
+      "index": 40,
+      "type": "pixel",
+      "name": "图层 7",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.DARKEN",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1402,
+        242,
+        2251,
+        1715
+      ],
+      "size": [
+        849,
+        1473
+      ],
+      "file": "layers/040_图层 7.png"
+    },
+    {
+      "index": 41,
+      "type": "pixel",
+      "name": "图层 7",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1397,
+        232,
+        2259,
+        1725
+      ],
+      "size": [
+        862,
+        1493
+      ],
+      "file": "layers/041_图层 7.png"
+    },
+    {
+      "index": 42,
+      "type": "pixel",
+      "name": "图层 19",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 21,
+      "blend_mode": "BlendMode.OVERLAY",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1897,
+        637,
+        2189,
+        945
+      ],
+      "size": [
+        292,
+        308
+      ],
+      "file": "layers/042_图层 19.png"
+    },
+    {
+      "index": 43,
+      "type": "pixel",
+      "name": "图层 18",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 193,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1893,
+        629,
+        2197,
+        951
+      ],
+      "size": [
+        304,
+        322
+      ],
+      "file": "layers/043_图层 18.png"
+    },
+    {
+      "index": 44,
+      "type": "pixel",
+      "name": "点击时",
+      "group_path": [
+        "新建组"
+      ],
+      "visible": true,
+      "opacity": 203,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        1893,
+        629,
+        2197,
+        951
+      ],
+      "size": [
+        304,
+        322
+      ],
+      "file": "layers/044_点击时.png"
+    },
+    {
+      "index": 45,
+      "type": "pixel",
+      "name": "图层 41",
+      "group_path": [],
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        529,
+        521,
+        1475,
+        1338
+      ],
+      "size": [
+        946,
+        817
+      ],
+      "file": "layers/045_图层 41.png"
+    },
+    {
+      "index": 46,
+      "type": "pixel",
+      "name": "已插入图像",
+      "group_path": [],
+      "visible": false,
+      "opacity": 36,
+      "blend_mode": "BlendMode.NORMAL",
+      "layer_offset": [
+        0,
+        0
+      ],
+      "content_bbox": [
+        2751,
+        254,
+        4429,
+        1416
+      ],
+      "size": [
+        1678,
+        1162
+      ],
+      "file": "layers/046_已插入图像.png"
+    }
+  ]
+}

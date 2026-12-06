@@ -1,0 +1,2227 @@
+{
+  "source_psd": "c:\\Users\\乔凡\\Downloads\\1010.psd",
+  "psd_size": [
+    4501,
+    2285
+  ],
+  "viewport_mapping": {
+    "psd_frame": [
+      180,
+      146,
+      3023,
+      2114
+    ],
+    "game_viewport": [
+      1040,
+      720
+    ],
+    "scale_x": 0.365811,
+    "scale_y": 0.365854
+  },
+  "layers": [
+    {
+      "idx": 0,
+      "path": "背景",
+      "name": "背景",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1647,
+        836
+      ],
+      "file": "all_layers/000_背景.png"
+    },
+    {
+      "idx": 1,
+      "path": "图层 8",
+      "name": "图层 8",
+      "visible": true,
+      "opacity": 150,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        87,
+        3110,
+        2183
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -21.6,
+        1138,
+        767
+      ],
+      "file": "all_layers/001_图层 8.png"
+    },
+    {
+      "idx": 2,
+      "path": "图层 11",
+      "name": "图层 11",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        0,
+        3188,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1166,
+        836
+      ],
+      "file": "all_layers/002_图层 11.png"
+    },
+    {
+      "idx": 3,
+      "path": "图层 11",
+      "name": "图层 11",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        0,
+        3197,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1169,
+        836
+      ],
+      "file": "all_layers/003_图层 11.png"
+    },
+    {
+      "idx": 4,
+      "path": "图层 38",
+      "name": "图层 38",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        787,
+        460,
+        1373,
+        1892
+      ],
+      "rect_1040x720": [
+        222.0,
+        114.9,
+        214,
+        524
+      ],
+      "file": "all_layers/004_图层 38.png"
+    },
+    {
+      "idx": 5,
+      "path": "从选区",
+      "name": "从选区",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        732,
+        302,
+        4244,
+        2067
+      ],
+      "rect_1040x720": [
+        201.9,
+        57.1,
+        1285,
+        646
+      ],
+      "file": "all_layers/005_从选区.png"
+    },
+    {
+      "idx": 6,
+      "path": "开门1",
+      "name": "开门1",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        553,
+        166,
+        870,
+        2010
+      ],
+      "rect_1040x720": [
+        136.4,
+        7.3,
+        116,
+        675
+      ],
+      "file": "all_layers/006_开门1.png"
+    },
+    {
+      "idx": 7,
+      "path": "光5",
+      "name": "光5",
+      "visible": true,
+      "opacity": 181,
+      "blend_mode": "BlendMode.COLOR_DODGE",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1647,
+        836
+      ],
+      "file": "all_layers/007_光5.png"
+    },
+    {
+      "idx": 8,
+      "path": "亮暗光",
+      "name": "亮暗光",
+      "visible": true,
+      "opacity": 97,
+      "blend_mode": "BlendMode.LINEAR_DODGE",
+      "clipping": false,
+      "psd_bbox": [
+        110,
+        0,
+        3625,
+        1107
+      ],
+      "rect_1040x720": [
+        -25.6,
+        -53.4,
+        1286,
+        405
+      ],
+      "file": "all_layers/008_亮暗光.png"
+    },
+    {
+      "idx": 9,
+      "path": "图层 47",
+      "name": "图层 47",
+      "visible": true,
+      "opacity": 97,
+      "blend_mode": "BlendMode.LINEAR_DODGE",
+      "clipping": false,
+      "psd_bbox": [
+        110,
+        0,
+        3625,
+        1107
+      ],
+      "rect_1040x720": [
+        -25.6,
+        -53.4,
+        1286,
+        405
+      ],
+      "file": "all_layers/009_图层 47.png"
+    },
+    {
+      "idx": 10,
+      "path": "图层 26",
+      "name": "图层 26",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1361,
+        115,
+        1840,
+        317
+      ],
+      "rect_1040x720": [
+        432.0,
+        -11.3,
+        175,
+        74
+      ],
+      "file": "all_layers/010_图层 26.png"
+    },
+    {
+      "idx": 11,
+      "path": "正常椅子",
+      "name": "正常椅子",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1828,
+        0,
+        3019,
+        2113
+      ],
+      "rect_1040x720": [
+        602.9,
+        -53.4,
+        436,
+        773
+      ],
+      "file": "all_layers/011_正常椅子.png"
+    },
+    {
+      "idx": 12,
+      "path": "联动2",
+      "name": "联动2",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1762,
+        152,
+        3312,
+        2180
+      ],
+      "rect_1040x720": [
+        578.7,
+        2.2,
+        567,
+        742
+      ],
+      "file": "all_layers/012_联动2.png"
+    },
+    {
+      "idx": 13,
+      "path": "联动1",
+      "name": "联动1",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1692,
+        1307,
+        2552,
+        1945
+      ],
+      "rect_1040x720": [
+        553.1,
+        424.8,
+        315,
+        233
+      ],
+      "file": "all_layers/013_联动1.png"
+    },
+    {
+      "idx": 14,
+      "path": "从选区",
+      "name": "从选区",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        1745,
+        3604,
+        2183
+      ],
+      "rect_1040x720": [
+        -65.8,
+        585.0,
+        1318,
+        160
+      ],
+      "file": "all_layers/014_从选区.png"
+    },
+    {
+      "idx": 15,
+      "path": "亮暗光",
+      "name": "亮暗光",
+      "visible": true,
+      "opacity": 55,
+      "blend_mode": "BlendMode.LINEAR_BURN",
+      "clipping": true,
+      "psd_bbox": [
+        1150,
+        1705,
+        2960,
+        2194
+      ],
+      "rect_1040x720": [
+        354.8,
+        570.4,
+        662,
+        179
+      ],
+      "file": "all_layers/015_亮暗光.png"
+    },
+    {
+      "idx": 16,
+      "path": "图层 31",
+      "name": "图层 31",
+      "visible": true,
+      "opacity": 235,
+      "blend_mode": "BlendMode.MULTIPLY",
+      "clipping": false,
+      "psd_bbox": [
+        70,
+        1831,
+        1223,
+        2161
+      ],
+      "rect_1040x720": [
+        -40.2,
+        616.5,
+        422,
+        121
+      ],
+      "file": "all_layers/016_图层 31.png"
+    },
+    {
+      "idx": 17,
+      "path": "图层 31",
+      "name": "图层 31",
+      "visible": true,
+      "opacity": 166,
+      "blend_mode": "BlendMode.MULTIPLY",
+      "clipping": false,
+      "psd_bbox": [
+        70,
+        1831,
+        1223,
+        2161
+      ],
+      "rect_1040x720": [
+        -40.2,
+        616.5,
+        422,
+        121
+      ],
+      "file": "all_layers/017_图层 31.png"
+    },
+    {
+      "idx": 18,
+      "path": "人物/开门0",
+      "name": "开门0",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        739,
+        648,
+        2069,
+        1809
+      ],
+      "rect_1040x720": [
+        204.5,
+        183.7,
+        487,
+        425
+      ],
+      "file": "all_layers/018_开门0.png"
+    },
+    {
+      "idx": 19,
+      "path": "人物/图层 98",
+      "name": "图层 98",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1124,
+        508,
+        1829,
+        1801
+      ],
+      "rect_1040x720": [
+        345.3,
+        132.4,
+        258,
+        473
+      ],
+      "file": "all_layers/019_图层 98.png"
+    },
+    {
+      "idx": 20,
+      "path": "人物/图层 11",
+      "name": "图层 11",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        200,
+        297,
+        2984,
+        1973
+      ],
+      "rect_1040x720": [
+        7.3,
+        55.2,
+        1018,
+        613
+      ],
+      "file": "all_layers/020_图层 11.png"
+    },
+    {
+      "idx": 21,
+      "path": "人物/联动0",
+      "name": "联动0",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1628,
+        373,
+        2843,
+        1878
+      ],
+      "rect_1040x720": [
+        529.7,
+        83.0,
+        444,
+        551
+      ],
+      "file": "all_layers/021_联动0.png"
+    },
+    {
+      "idx": 22,
+      "path": "人物/图层 99",
+      "name": "图层 99",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1598,
+        393,
+        2721,
+        1805
+      ],
+      "rect_1040x720": [
+        518.7,
+        90.4,
+        411,
+        517
+      ],
+      "file": "all_layers/022_图层 99.png"
+    },
+    {
+      "idx": 23,
+      "path": "人物/图层 96",
+      "name": "图层 96",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1293,
+        65,
+        2735,
+        1880
+      ],
+      "rect_1040x720": [
+        407.1,
+        -29.6,
+        527,
+        664
+      ],
+      "file": "all_layers/023_图层 96.png"
+    },
+    {
+      "idx": 24,
+      "path": "人物/图层 97",
+      "name": "图层 97",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1122,
+        1012,
+        2628,
+        1956
+      ],
+      "rect_1040x720": [
+        344.6,
+        316.8,
+        551,
+        345
+      ],
+      "file": "all_layers/024_图层 97.png"
+    },
+    {
+      "idx": 25,
+      "path": "人物/图层 102",
+      "name": "图层 102",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1260,
+        446,
+        2449,
+        1912
+      ],
+      "rect_1040x720": [
+        395.1,
+        109.8,
+        435,
+        536
+      ],
+      "file": "all_layers/025_图层 102.png"
+    },
+    {
+      "idx": 26,
+      "path": "人物/图层 102",
+      "name": "图层 102",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        456,
+        482,
+        2454,
+        1883
+      ],
+      "rect_1040x720": [
+        101.0,
+        122.9,
+        731,
+        513
+      ],
+      "file": "all_layers/026_图层 102.png"
+    },
+    {
+      "idx": 27,
+      "path": "人物/图层 102",
+      "name": "图层 102",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1441,
+        318,
+        2540,
+        1870
+      ],
+      "rect_1040x720": [
+        461.3,
+        62.9,
+        402,
+        568
+      ],
+      "file": "all_layers/027_图层 102.png"
+    },
+    {
+      "idx": 28,
+      "path": "图层 14",
+      "name": "图层 14",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        242,
+        1590,
+        3164,
+        2089
+      ],
+      "rect_1040x720": [
+        22.7,
+        528.3,
+        1069,
+        183
+      ],
+      "file": "all_layers/028_图层 14.png"
+    },
+    {
+      "idx": 29,
+      "path": "图层 30",
+      "name": "图层 30",
+      "visible": true,
+      "opacity": 75,
+      "blend_mode": "BlendMode.LINEAR_BURN",
+      "clipping": true,
+      "psd_bbox": [
+        0,
+        0,
+        4501,
+        2271
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1647,
+        831
+      ],
+      "file": "all_layers/029_图层 30.png"
+    },
+    {
+      "idx": 30,
+      "path": "图层 29",
+      "name": "图层 29",
+      "visible": true,
+      "opacity": 70,
+      "blend_mode": "BlendMode.SCREEN",
+      "clipping": true,
+      "psd_bbox": [
+        0,
+        1480,
+        1745,
+        2058
+      ],
+      "rect_1040x720": [
+        -65.8,
+        488.0,
+        638,
+        211
+      ],
+      "file": "all_layers/030_图层 29.png"
+    },
+    {
+      "idx": 31,
+      "path": "亮暗光",
+      "name": "亮暗光",
+      "visible": true,
+      "opacity": 160,
+      "blend_mode": "BlendMode.COLOR_DODGE",
+      "clipping": true,
+      "psd_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1647,
+        836
+      ],
+      "file": "all_layers/031_亮暗光.png"
+    },
+    {
+      "idx": 32,
+      "path": "电话-接电话时消失",
+      "name": "电话-接电话时消失",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        65,
+        555,
+        453,
+        1560
+      ],
+      "rect_1040x720": [
+        -42.1,
+        149.6,
+        142,
+        368
+      ],
+      "file": "all_layers/032_电话-接电话时消失.png"
+    },
+    {
+      "idx": 33,
+      "path": "图层 12",
+      "name": "图层 12",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        28,
+        522,
+        323,
+        1628
+      ],
+      "rect_1040x720": [
+        -55.6,
+        137.6,
+        108,
+        405
+      ],
+      "file": "all_layers/033_图层 12.png"
+    },
+    {
+      "idx": 34,
+      "path": "光2",
+      "name": "光2",
+      "visible": true,
+      "opacity": 202,
+      "blend_mode": "BlendMode.COLOR_DODGE",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        25,
+        4501,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -44.3,
+        1647,
+        827
+      ],
+      "file": "all_layers/034_光2.png"
+    },
+    {
+      "idx": 35,
+      "path": "图层 40",
+      "name": "图层 40",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2043,
+        1632,
+        2962,
+        2142
+      ],
+      "rect_1040x720": [
+        681.5,
+        543.7,
+        336,
+        187
+      ],
+      "file": "all_layers/035_图层 40.png"
+    },
+    {
+      "idx": 36,
+      "path": "亮暗光",
+      "name": "亮暗光",
+      "visible": true,
+      "opacity": 93,
+      "blend_mode": "BlendMode.SCREEN",
+      "clipping": false,
+      "psd_bbox": [
+        144,
+        0,
+        2938,
+        1973
+      ],
+      "rect_1040x720": [
+        -13.2,
+        -53.4,
+        1022,
+        722
+      ],
+      "file": "all_layers/036_亮暗光.png"
+    },
+    {
+      "idx": 37,
+      "path": "图层 93",
+      "name": "图层 93",
+      "visible": false,
+      "opacity": 236,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        17,
+        1462,
+        3060,
+        2285
+      ],
+      "rect_1040x720": [
+        -59.6,
+        481.5,
+        1113,
+        301
+      ],
+      "file": "all_layers/037_图层 93.png"
+    },
+    {
+      "idx": 38,
+      "path": "图层 94",
+      "name": "图层 94",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": null,
+      "rect_1040x720": null,
+      "file": null
+    },
+    {
+      "idx": 39,
+      "path": "图层 58",
+      "name": "图层 58",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        381,
+        246,
+        576,
+        592
+      ],
+      "rect_1040x720": [
+        73.5,
+        36.6,
+        71,
+        127
+      ],
+      "file": "all_layers/039_图层 58.png"
+    },
+    {
+      "idx": 40,
+      "path": "图层 58",
+      "name": "图层 58",
+      "visible": true,
+      "opacity": 53,
+      "blend_mode": "BlendMode.MULTIPLY",
+      "clipping": false,
+      "psd_bbox": [
+        286,
+        221,
+        761,
+        491
+      ],
+      "rect_1040x720": [
+        38.8,
+        27.4,
+        174,
+        99
+      ],
+      "file": "all_layers/040_图层 58.png"
+    },
+    {
+      "idx": 41,
+      "path": "图层 58",
+      "name": "图层 58",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.OVERLAY",
+      "clipping": false,
+      "psd_bbox": [
+        290,
+        216,
+        765,
+        486
+      ],
+      "rect_1040x720": [
+        40.2,
+        25.6,
+        174,
+        99
+      ],
+      "file": "all_layers/041_图层 58.png"
+    },
+    {
+      "idx": 42,
+      "path": "新建组/图层 62",
+      "name": "图层 62",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        577,
+        7,
+        1452,
+        301
+      ],
+      "rect_1040x720": [
+        145.2,
+        -50.9,
+        320,
+        108
+      ],
+      "file": "all_layers/042_图层 62.png"
+    },
+    {
+      "idx": 43,
+      "path": "新建组/下拉到这里（选项浮现，不移动）",
+      "name": "下拉到这里（选项浮现，不移动）",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        585,
+        109,
+        1460,
+        927
+      ],
+      "rect_1040x720": [
+        148.2,
+        -13.5,
+        320,
+        299
+      ],
+      "file": "all_layers/043_下拉到这里（选项浮现，不移动）.png"
+    },
+    {
+      "idx": 44,
+      "path": "新建组/图层 63",
+      "name": "图层 63",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        669,
+        58,
+        1398,
+        251
+      ],
+      "rect_1040x720": [
+        178.9,
+        -32.2,
+        267,
+        71
+      ],
+      "file": "all_layers/044_图层 63.png"
+    },
+    {
+      "idx": 45,
+      "path": "新建组/图层 63",
+      "name": "图层 63",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        669,
+        58,
+        1398,
+        251
+      ],
+      "rect_1040x720": [
+        178.9,
+        -32.2,
+        267,
+        71
+      ],
+      "file": "all_layers/045_图层 63.png"
+    },
+    {
+      "idx": 46,
+      "path": "新建组/图层 63",
+      "name": "图层 63",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        669,
+        58,
+        1398,
+        251
+      ],
+      "rect_1040x720": [
+        178.9,
+        -32.2,
+        267,
+        71
+      ],
+      "file": "all_layers/046_图层 63.png"
+    },
+    {
+      "idx": 47,
+      "path": "新建组/图层 63",
+      "name": "图层 63",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        798,
+        136,
+        1314,
+        232
+      ],
+      "rect_1040x720": [
+        226.1,
+        -3.7,
+        189,
+        35
+      ],
+      "file": "all_layers/047_图层 63.png"
+    },
+    {
+      "idx": 48,
+      "path": "新建组/图层 95",
+      "name": "图层 95",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1042,
+        190,
+        1404,
+        260
+      ],
+      "rect_1040x720": [
+        315.3,
+        16.1,
+        132,
+        26
+      ],
+      "file": "all_layers/048_图层 95.png"
+    },
+    {
+      "idx": 49,
+      "path": "新建组/图层 63",
+      "name": "图层 63",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        629,
+        225,
+        660,
+        825
+      ],
+      "rect_1040x720": [
+        164.2,
+        28.9,
+        11,
+        220
+      ],
+      "file": "all_layers/049_图层 63.png"
+    },
+    {
+      "idx": 50,
+      "path": "商店/商店背景，点击兑换处之后缩回侧边",
+      "name": "商店背景，点击兑换处之后缩回侧边",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1041,
+        0,
+        3268,
+        2285
+      ],
+      "rect_1040x720": [
+        315.0,
+        -53.4,
+        815,
+        836
+      ],
+      "file": "all_layers/050_商店背景，点击兑换处之后缩回侧边.png"
+    },
+    {
+      "idx": 51,
+      "path": "商店/也是光效",
+      "name": "也是光效",
+      "visible": true,
+      "opacity": 50,
+      "blend_mode": "BlendMode.COLOR_DODGE",
+      "clipping": false,
+      "psd_bbox": [
+        1244,
+        1474,
+        2238,
+        2160
+      ],
+      "rect_1040x720": [
+        389.2,
+        485.9,
+        364,
+        251
+      ],
+      "file": "all_layers/051_也是光效.png"
+    },
+    {
+      "idx": 52,
+      "path": "商店/光效，缓慢亮灭",
+      "name": "光效，缓慢亮灭",
+      "visible": true,
+      "opacity": 67,
+      "blend_mode": "BlendMode.LINEAR_DODGE",
+      "clipping": false,
+      "psd_bbox": [
+        1344,
+        1480,
+        2188,
+        2145
+      ],
+      "rect_1040x720": [
+        425.8,
+        488.0,
+        309,
+        243
+      ],
+      "file": "all_layers/052_光效，缓慢亮灭.png"
+    },
+    {
+      "idx": 53,
+      "path": "商店/可以裁开的价格和物体",
+      "name": "可以裁开的价格和物体",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1270,
+        351,
+        2905,
+        2144
+      ],
+      "rect_1040x720": [
+        398.7,
+        75.0,
+        598,
+        656
+      ],
+      "file": "all_layers/053_可以裁开的价格和物体.png"
+    },
+    {
+      "idx": 54,
+      "path": "商店/可以裁开的价格和物体",
+      "name": "可以裁开的价格和物体",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1436,
+        906,
+        2846,
+        1460
+      ],
+      "rect_1040x720": [
+        459.5,
+        278.0,
+        516,
+        203
+      ],
+      "file": "all_layers/054_可以裁开的价格和物体.png"
+    },
+    {
+      "idx": 55,
+      "path": "商店/物体，被买之后鼠标放在上面会出现上面的介绍栏里面写着“是否应用”，是否用复用选项图层，应用后在下一关有体现",
+      "name": "物体，被买之后鼠标放在上面会出现上面的介绍栏里面写着“是否应用”，是否用复用选项图层，应用后在下一关有体现",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2088,
+        903,
+        2546,
+        1436
+      ],
+      "rect_1040x720": [
+        698.0,
+        277.0,
+        168,
+        195
+      ],
+      "file": "all_layers/055_物体，被买之后鼠标放在上面会出现上面的介绍栏里面写着“是否应用”，是否用复用选项.png"
+    },
+    {
+      "idx": 56,
+      "path": "商店/图层 102",
+      "name": "图层 102",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": null,
+      "rect_1040x720": null,
+      "file": null
+    },
+    {
+      "idx": 57,
+      "path": "商店/价格，鼠标在上面就会浮现介绍",
+      "name": "价格，鼠标在上面就会浮现介绍",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1278,
+        984,
+        1579,
+        1259
+      ],
+      "rect_1040x720": [
+        401.7,
+        306.6,
+        110,
+        101
+      ],
+      "file": "all_layers/057_价格，鼠标在上面就会浮现介绍.png"
+    },
+    {
+      "idx": 58,
+      "path": "商店/招牌，点击商店时会扭一下（扭曲变窄）然后拉出商店，商店停止不动后复原状。回去的时候也是",
+      "name": "招牌，点击商店时会扭一下（扭曲变窄）然后拉出商店，商店停止不动后复原状。回去的时候也是",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1054,
+        1054,
+        1346,
+        2037
+      ],
+      "rect_1040x720": [
+        319.7,
+        332.2,
+        107,
+        360
+      ],
+      "file": "all_layers/058_招牌，点击商店时会扭一下（扭曲变窄）然后拉出商店，商店停止不动后复原状。回去的时.png"
+    },
+    {
+      "idx": 59,
+      "path": "商店/介绍",
+      "name": "介绍",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        658,
+        478,
+        1525,
+        1061
+      ],
+      "rect_1040x720": [
+        174.9,
+        121.5,
+        317,
+        213
+      ],
+      "file": "all_layers/059_介绍.png"
+    },
+    {
+      "idx": 60,
+      "path": "图层 15",
+      "name": "图层 15",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2277,
+        0,
+        3268,
+        2285
+      ],
+      "rect_1040x720": [
+        767.1,
+        -53.4,
+        363,
+        836
+      ],
+      "file": "all_layers/060_图层 15.png"
+    },
+    {
+      "idx": 61,
+      "path": "图层 65",
+      "name": "图层 65",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": null,
+      "rect_1040x720": null,
+      "file": null
+    },
+    {
+      "idx": 62,
+      "path": "这是退出平时的样子",
+      "name": "这是退出平时的样子",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2837,
+        124,
+        3075,
+        352
+      ],
+      "rect_1040x720": [
+        972.0,
+        -8.0,
+        87,
+        83
+      ],
+      "file": "all_layers/062_这是退出平时的样子.png"
+    },
+    {
+      "idx": 63,
+      "path": "点击三角形之后，弹出来的退出（三角形依然存在）",
+      "name": "点击三角形之后，弹出来的退出（三角形依然存在）",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2843,
+        171,
+        2988,
+        427
+      ],
+      "rect_1040x720": [
+        974.2,
+        9.1,
+        53,
+        94
+      ],
+      "file": "all_layers/063_点击三角形之后，弹出来的退出（三角形依然存在）.png"
+    },
+    {
+      "idx": 64,
+      "path": "新建组/图层 68",
+      "name": "图层 68",
+      "visible": true,
+      "opacity": 192,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        201,
+        1667,
+        1168,
+        2025
+      ],
+      "rect_1040x720": [
+        7.7,
+        556.5,
+        354,
+        131
+      ],
+      "file": "all_layers/064_图层 68.png"
+    },
+    {
+      "idx": 65,
+      "path": "新建组/图层 70",
+      "name": "图层 70",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        411,
+        1691,
+        582,
+        1798
+      ],
+      "rect_1040x720": [
+        84.5,
+        565.2,
+        63,
+        39
+      ],
+      "file": "all_layers/065_图层 70.png"
+    },
+    {
+      "idx": 66,
+      "path": "新建组/33",
+      "name": "33",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        688,
+        1551,
+        1329,
+        1899
+      ],
+      "rect_1040x720": [
+        185.8,
+        514.0,
+        234,
+        127
+      ],
+      "file": "all_layers/066_33.png"
+    },
+    {
+      "idx": 67,
+      "path": "新建组/22",
+      "name": "22",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        679,
+        1543,
+        1314,
+        1891
+      ],
+      "rect_1040x720": [
+        182.5,
+        511.1,
+        232,
+        127
+      ],
+      "file": "all_layers/067_22.png"
+    },
+    {
+      "idx": 68,
+      "path": "新建组/11",
+      "name": "11",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        664,
+        1546,
+        1312,
+        1885
+      ],
+      "rect_1040x720": [
+        177.1,
+        512.2,
+        237,
+        124
+      ],
+      "file": "all_layers/068_11.png"
+    },
+    {
+      "idx": 69,
+      "path": "新建组/文字大小示意",
+      "name": "文字大小示意",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        762,
+        1591,
+        998,
+        1683
+      ],
+      "rect_1040x720": [
+        212.9,
+        528.7,
+        86,
+        34
+      ],
+      "file": "all_layers/069_文字大小示意.png"
+    },
+    {
+      "idx": 70,
+      "path": "新建组/已插入图像",
+      "name": "已插入图像",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        476,
+        938,
+        1028,
+        1620
+      ],
+      "rect_1040x720": [
+        108.3,
+        289.8,
+        202,
+        250
+      ],
+      "file": "all_layers/070_已插入图像.png"
+    },
+    {
+      "idx": 71,
+      "path": "新建组/3",
+      "name": "3",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        765,
+        1039,
+        1314,
+        1319
+      ],
+      "rect_1040x720": [
+        214.0,
+        326.7,
+        201,
+        102
+      ],
+      "file": "all_layers/071_3.png"
+    },
+    {
+      "idx": 72,
+      "path": "新建组/2",
+      "name": "2",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        758,
+        1031,
+        1309,
+        1316
+      ],
+      "rect_1040x720": [
+        211.4,
+        323.8,
+        202,
+        104
+      ],
+      "file": "all_layers/072_2.png"
+    },
+    {
+      "idx": 73,
+      "path": "新建组/日常的点击1",
+      "name": "日常的点击1",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        741,
+        1020,
+        1310,
+        1320
+      ],
+      "rect_1040x720": [
+        205.2,
+        319.8,
+        208,
+        110
+      ],
+      "file": "all_layers/073_日常的点击1.png"
+    },
+    {
+      "idx": 74,
+      "path": "新建组/图层 47",
+      "name": "图层 47",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2844,
+        1883,
+        3004,
+        1982
+      ],
+      "rect_1040x720": [
+        974.5,
+        635.5,
+        59,
+        36
+      ],
+      "file": "all_layers/074_图层 47.png"
+    },
+    {
+      "idx": 75,
+      "path": "新建组/图层 51",
+      "name": "图层 51",
+      "visible": true,
+      "opacity": 119,
+      "blend_mode": "BlendMode.OVERLAY",
+      "clipping": false,
+      "psd_bbox": [
+        1068,
+        1303,
+        1212,
+        1504
+      ],
+      "rect_1040x720": [
+        324.8,
+        423.3,
+        53,
+        74
+      ],
+      "file": "all_layers/075_图层 51.png"
+    },
+    {
+      "idx": 76,
+      "path": "新建组/图层 51",
+      "name": "图层 51",
+      "visible": true,
+      "opacity": 145,
+      "blend_mode": "BlendMode.OVERLAY",
+      "clipping": false,
+      "psd_bbox": [
+        1068,
+        1297,
+        1212,
+        1498
+      ],
+      "rect_1040x720": [
+        324.8,
+        421.1,
+        53,
+        74
+      ],
+      "file": "all_layers/076_图层 51.png"
+    },
+    {
+      "idx": 77,
+      "path": "新建组/图层 55",
+      "name": "图层 55",
+      "visible": true,
+      "opacity": 181,
+      "blend_mode": "BlendMode.OVERLAY",
+      "clipping": false,
+      "psd_bbox": [
+        463,
+        546,
+        1467,
+        1245
+      ],
+      "rect_1040x720": [
+        103.5,
+        146.3,
+        367,
+        256
+      ],
+      "file": "all_layers/077_图层 55.png"
+    },
+    {
+      "idx": 78,
+      "path": "新建组/图层 55",
+      "name": "图层 55",
+      "visible": true,
+      "opacity": 139,
+      "blend_mode": "BlendMode.OVERLAY",
+      "clipping": false,
+      "psd_bbox": [
+        460,
+        541,
+        1465,
+        1240
+      ],
+      "rect_1040x720": [
+        102.4,
+        144.5,
+        368,
+        256
+      ],
+      "file": "all_layers/078_图层 55.png"
+    },
+    {
+      "idx": 79,
+      "path": "新建组/图层 52",
+      "name": "图层 52",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        444,
+        518,
+        1489,
+        1508
+      ],
+      "rect_1040x720": [
+        96.6,
+        136.1,
+        382,
+        362
+      ],
+      "file": "all_layers/079_图层 52.png"
+    },
+    {
+      "idx": 80,
+      "path": "新建组/图层 55",
+      "name": "图层 55",
+      "visible": false,
+      "opacity": 143,
+      "blend_mode": "BlendMode.MULTIPLY",
+      "clipping": false,
+      "psd_bbox": [
+        1046,
+        1125,
+        1372,
+        1515
+      ],
+      "rect_1040x720": [
+        316.8,
+        358.2,
+        119,
+        143
+      ],
+      "file": "all_layers/080_图层 55.png"
+    },
+    {
+      "idx": 81,
+      "path": "新建组/图层 52",
+      "name": "图层 52",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        477,
+        551,
+        1460,
+        1493
+      ],
+      "rect_1040x720": [
+        108.6,
+        148.2,
+        360,
+        345
+      ],
+      "file": "all_layers/081_图层 52.png"
+    },
+    {
+      "idx": 82,
+      "path": "新建组/图层 54",
+      "name": "图层 54",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": null,
+      "rect_1040x720": null,
+      "file": null
+    },
+    {
+      "idx": 83,
+      "path": "新建组/图层 46",
+      "name": "图层 46",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        108,
+        173,
+        3039,
+        2137
+      ],
+      "rect_1040x720": [
+        -26.3,
+        9.9,
+        1072,
+        719
+      ],
+      "file": "all_layers/083_图层 46.png"
+    },
+    {
+      "idx": 84,
+      "path": "新建组/图层 55",
+      "name": "图层 55",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2213,
+        171,
+        3039,
+        1457
+      ],
+      "rect_1040x720": [
+        743.7,
+        9.1,
+        302,
+        470
+      ],
+      "file": "all_layers/084_图层 55.png"
+    },
+    {
+      "idx": 85,
+      "path": "新建组/右侧的文字是相对位置，排版按照右侧文字来，同时示意文字要裁掉别进游戏内",
+      "name": "右侧的文字是相对位置，排版按照右侧文字来，同时示意文字要裁掉别进游戏内",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2272,
+        256,
+        2928,
+        1381
+      ],
+      "rect_1040x720": [
+        765.3,
+        40.2,
+        240,
+        412
+      ],
+      "file": "all_layers/085_右侧的文字是相对位置，排版按照右侧文字来，同时示意文字要裁掉别进游戏内.png"
+    },
+    {
+      "idx": 86,
+      "path": "新建组/图层 80",
+      "name": "图层 80",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        603,
+        1456,
+        1083,
+        1778
+      ],
+      "rect_1040x720": [
+        154.7,
+        479.3,
+        176,
+        118
+      ],
+      "file": "all_layers/086_图层 80.png"
+    },
+    {
+      "idx": 87,
+      "path": "新建组/图层 81",
+      "name": "图层 81",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        660,
+        1477,
+        1028,
+        1722
+      ],
+      "rect_1040x720": [
+        175.6,
+        487.0,
+        135,
+        90
+      ],
+      "file": "all_layers/087_图层 81.png"
+    },
+    {
+      "idx": 88,
+      "path": "新建组/图层 82",
+      "name": "图层 82",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        805,
+        1474,
+        1044,
+        1599
+      ],
+      "rect_1040x720": [
+        228.6,
+        485.9,
+        87,
+        46
+      ],
+      "file": "all_layers/088_图层 82.png"
+    },
+    {
+      "idx": 89,
+      "path": "新建组/主创",
+      "name": "主创",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        566,
+        446,
+        2412,
+        1537
+      ],
+      "rect_1040x720": [
+        141.2,
+        109.8,
+        675,
+        399
+      ],
+      "file": "all_layers/089_主创.png"
+    },
+    {
+      "idx": 90,
+      "path": "新建组/主创选项",
+      "name": "主创选项",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1604,
+        1244,
+        2350,
+        1493
+      ],
+      "rect_1040x720": [
+        520.9,
+        401.7,
+        273,
+        91
+      ],
+      "file": "all_layers/090_主创选项.png"
+    },
+    {
+      "idx": 91,
+      "path": "新建组/复用，在开始游戏，退出，以及所有具有透明黑色对话框的地方用这个衔接。",
+      "name": "复用，在开始游戏，退出，以及所有具有透明黑色对话框的地方用这个衔接。",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1322,
+        969,
+        1818,
+        1282
+      ],
+      "rect_1040x720": [
+        417.8,
+        301.1,
+        181,
+        115
+      ],
+      "file": "all_layers/091_复用，在开始游戏，退出，以及所有具有透明黑色对话框的地方用这个衔接。.png"
+    },
+    {
+      "idx": 92,
+      "path": "新建组/复用选项",
+      "name": "复用选项",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1367,
+        1154,
+        1749,
+        1249
+      ],
+      "rect_1040x720": [
+        434.2,
+        368.8,
+        140,
+        35
+      ],
+      "file": "all_layers/092_复用选项.png"
+    },
+    {
+      "idx": 93,
+      "path": "选项，最右侧从上到下是退出，提示，商店，设置，鼠标，鼠标点击，",
+      "name": "选项，最右侧从上到下是退出，提示，商店，设置，鼠标，鼠标点击，",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        1015,
+        268,
+        3559,
+        2001
+      ],
+      "rect_1040x720": [
+        305.5,
+        44.6,
+        931,
+        634
+      ],
+      "file": "all_layers/093_选项，最右侧从上到下是退出，提示，商店，设置，鼠标，鼠标点击，.png"
+    },
+    {
+      "idx": 94,
+      "path": "图层 92",
+      "name": "图层 92",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        72,
+        13,
+        3170,
+        2264
+      ],
+      "rect_1040x720": [
+        -39.5,
+        -48.7,
+        1133,
+        824
+      ],
+      "file": "all_layers/094_图层 92.png"
+    },
+    {
+      "idx": 95,
+      "path": "图层 10",
+      "name": "图层 10",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        7,
+        3920,
+        2237
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -50.9,
+        1434,
+        816
+      ],
+      "file": "all_layers/095_图层 10.png"
+    },
+    {
+      "idx": 96,
+      "path": "点提示之后出现/图层 86",
+      "name": "图层 86",
+      "visible": true,
+      "opacity": 82,
+      "blend_mode": "BlendMode.HARD_LIGHT",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1647,
+        836
+      ],
+      "file": "all_layers/096_图层 86.png"
+    },
+    {
+      "idx": 97,
+      "path": "点提示之后出现/提示，打开用灯泡，关上点返回的字样",
+      "name": "提示，打开用灯泡，关上点返回的字样",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        51,
+        154,
+        2917,
+        2113
+      ],
+      "rect_1040x720": [
+        -47.2,
+        2.9,
+        1048,
+        717
+      ],
+      "file": "all_layers/097_提示，打开用灯泡，关上点返回的字样.png"
+    },
+    {
+      "idx": 98,
+      "path": "图层 10",
+      "name": "图层 10",
+      "visible": true,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        0,
+        0,
+        4501,
+        2285
+      ],
+      "rect_1040x720": [
+        -65.8,
+        -53.4,
+        1647,
+        836
+      ],
+      "file": "all_layers/098_图层 10.png"
+    },
+    {
+      "idx": 99,
+      "path": "图层 91",
+      "name": "图层 91",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        2938,
+        25,
+        4358,
+        2244
+      ],
+      "rect_1040x720": [
+        1008.9,
+        -44.3,
+        519,
+        812
+      ],
+      "file": "all_layers/099_图层 91.png"
+    },
+    {
+      "idx": 100,
+      "path": "图层 92",
+      "name": "图层 92",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        549,
+        469,
+        1703,
+        1550
+      ],
+      "rect_1040x720": [
+        135.0,
+        118.2,
+        422,
+        395
+      ],
+      "file": "all_layers/100_图层 92.png"
+    },
+    {
+      "idx": 101,
+      "path": "图层 92",
+      "name": "图层 92",
+      "visible": false,
+      "opacity": 255,
+      "blend_mode": "BlendMode.NORMAL",
+      "clipping": false,
+      "psd_bbox": [
+        440,
+        85,
+        4490,
+        2230
+      ],
+      "rect_1040x720": [
+        95.1,
+        -22.3,
+        1482,
+        785
+      ],
+      "file": "all_layers/101_图层 92.png"
+    }
+  ]
+}

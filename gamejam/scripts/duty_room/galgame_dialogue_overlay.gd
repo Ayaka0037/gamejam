@@ -1,0 +1,479 @@
+extends Control
+
+signal action_requested(action: String, completed: bool)
+signal mood_changed(mood: String)
+signal node_changed(node: Dictionary)
+
+const Progress = preload("res://scripts/core/progress_store.gd")
+const CHARACTERS_PER_SECOND := 32.0
+const DIALOGUE_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
+const DIALOGUE_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
+const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
+const V2_DIR := "res://assets/paint_v2/"
+const BUBBLE_FRAME_SEC := 0.28
+var pages: Array[String] = []
+const INK := Color("#f5eddb")
+
+var _reply_bubble_styles: Array[StyleBoxTexture] = []
+var _bubble_anim_time: float = 0.0
+var _bubble_frame_idx: int = -1
+var _current_is_call: bool = false
+
+var animations_enabled: bool = true
+var current_node_id: String = ""
+var typing: bool = false
+var auto_enabled: bool = false
+var history: Array[Dictionary] = []
+
+var _episode: Dictionary
+var _node: Dictionary
+var _character_count: float
+var _auto_time: float
+var _nameplate: Panel
+var _speaker: Label
+var _body: Label
+var _indicator: Label
+var _choice_scroll: ScrollContainer
+var _choices: VBoxContainer
+var _auto: Button
+var _close: Button
+var _history_panel: Panel
+var _history_title: Label
+var _history_scroll: ScrollContainer
+var _history_entries: VBoxContainer
+var _dialogue_panel: Panel
+var _dev_skip_hint: Label
+
+
+func _ready() -> void:
+	focus_mode = Control.FOCUS_ALL
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_apply_dialogue_font()
+	_load_reply_bubble_frames()
+	_build_ui()
+	set_process(false)
+
+
+func _load_reply_bubble_frames() -> void:
+	_reply_bubble_styles.clear()
+	for i in range(1, 4):
+		var path := "%sreply_bubble_%d.png" % [V2_DIR, i]
+		var tex: Texture2D = null
+		if ResourceLoader.exists(path):
+			tex = load(path) as Texture2D
+		else:
+			var abs_p := ProjectSettings.globalize_path(path)
+			if FileAccess.file_exists(abs_p):
+				var img := Image.load_from_file(abs_p)
+				if img != null and not img.is_empty():
+					tex = ImageTexture.create_from_image(img)
+		if tex != null:
+			var sb := StyleBoxTexture.new()
+			sb.texture = tex
+			_reply_bubble_styles.append(sb)
+
+
+func _apply_dialogue_font() -> void:
+	if not ResourceLoader.exists(DIALOGUE_FONT_PATH):
+		return
+	var primary := load(DIALOGUE_FONT_PATH) as Font
+	if primary == null:
+		return
+	var fbs: Array[Font] = []
+	if ResourceLoader.exists(DIALOGUE_FONT_FALLBACK_PATH):
+		var fb1 := load(DIALOGUE_FONT_FALLBACK_PATH) as Font
+		if fb1 != null:
+			fbs.append(fb1)
+	if ResourceLoader.exists(SHOP_FONT_FALLBACK_PATH):
+		var fb2 := load(SHOP_FONT_FALLBACK_PATH) as Font
+		if fb2 != null:
+			fbs.append(fb2)
+	var font_to_use: Font = primary
+	if primary is FontFile and not fbs.is_empty():
+		var font_copy := (primary as FontFile).duplicate() as FontFile
+		font_copy.fallbacks = fbs
+		font_to_use = font_copy
+	var t := Theme.new()
+	t.default_font = font_to_use
+	t.default_font_size = 21
+	theme = t
+
+
+func open_episode(episode: Dictionary, animate: bool, phone_call: bool = true) -> void:
+	_episode = episode
+	animations_enabled = animate
+	auto_enabled = false
+	_auto.set_pressed_no_signal(false)
+	_close.text = "挂断" if phone_call else "关闭"
+	_history_title.text = "通话记录" if phone_call else "独白记录"
+	history.clear()
+	_history_panel.hide()
+	show()
+	grab_focus()
+	_show_node(episode["start_node"])
+	set_process(true)
+
+
+func hang_up() -> void:
+	_end("close", false)
+
+
+func skip_episode() -> void:
+	if not visible:
+		return
+	var end_action := str(_episode.get("default_end_action", "close"))
+	_end(end_action, true)
+
+
+func get_active_dialogue_rect() -> Rect2:
+	if not visible or _dialogue_panel == null:
+		return Rect2()
+	return Rect2(_dialogue_panel.position, _dialogue_panel.size)
+
+
+func _is_developer_mode() -> bool:
+	return OS.has_feature("editor") or OS.has_feature("authoring") or Progress.is_chart_editor_unlocked()
+
+
+func advance() -> void:
+	if not visible or _history_panel.visible:
+		return
+	if typing:
+		_finish_line()
+	elif not pages.is_empty():
+		_next_page()
+	elif not _node.has("choices"):
+		if _node.has("next"):
+			_show_node(_node["next"])
+		else:
+			_end(_node.get("action", _episode["default_end_action"]))
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		if _history_panel.visible:
+			_toggle_history()
+		else:
+			hang_up()
+	elif event.keycode == KEY_F6 and _is_developer_mode():
+		get_viewport().set_input_as_handled()
+		skip_episode()
+	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused is BaseButton and is_ancestor_of(focused):
+			return
+		get_viewport().set_input_as_handled()
+		advance()
+
+
+func _process(delta: float) -> void:
+	if _history_panel.visible:
+		return
+	# 普通对话框三帧循环，电话气泡保持静态
+	if animations_enabled and not _current_is_call and _reply_bubble_styles.size() == 3:
+		_bubble_anim_time += delta
+		var next_idx := int(_bubble_anim_time / BUBBLE_FRAME_SEC) % 3
+		if next_idx != _bubble_frame_idx:
+			_bubble_frame_idx = next_idx
+			var bubble := _body.get_parent() as Panel
+			if bubble != null:
+				bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[_bubble_frame_idx])
+	if typing:
+		_character_count += delta * CHARACTERS_PER_SECOND
+		if int(_character_count) >= _body.text.length():
+			_finish_line()
+		else:
+			_body.visible_characters = int(_character_count)
+		return
+	if not _indicator.visible:
+		return
+	_auto_time += delta
+	_indicator.modulate.a = 0.74 + 0.26 * cos(_auto_time * TAU) if animations_enabled else 1.0
+	if auto_enabled and _auto_time >= clampf(0.9+_body.text.length()*0.115,1.9,5.5):
+		advance()
+
+
+var previous: Panel
+var last_voice := ""
+
+func _show_node(node_id: String) -> void:
+	current_node_id = node_id
+	var nodes: Dictionary = _episode["nodes"]
+	_node = nodes[node_id]
+	mood_changed.emit(_node["mood"])
+	node_changed.emit(_node)
+	if _dev_skip_hint != null:
+		_dev_skip_hint.visible = _is_developer_mode()
+	_speaker.text = _node["speaker"]
+	_nameplate.hide()
+	var bubble := _body.get_parent() as Panel
+	if _body.text != "" and visible and _speaker.text != last_voice:
+		if is_instance_valid(previous):
+			var old := previous
+			old.hide()
+			old.queue_free()
+		previous = Panel.new()
+		previous.position = bubble.position
+		previous.size = bubble.size
+		previous.mouse_filter = MOUSE_FILTER_IGNORE
+		previous.add_theme_stylebox_override("panel",bubble.get_theme_stylebox("panel"))
+		previous.add_child(_body.duplicate())
+		previous.self_modulate.a = 0.75
+		add_child(previous)
+		move_child(previous,0)
+		var drift := previous.create_tween()
+		drift.tween_property(previous,"position:y",previous.position.y+18,0.28)
+		drift.tween_interval(1.25)
+		drift.tween_property(previous,"modulate:a",0.0,0.38)
+		drift.tween_callback(previous.queue_free)
+	last_voice = _speaker.text
+	var call_line := last_voice == "电话"
+	_current_is_call = call_line
+	_bubble_anim_time = 0.0
+	_bubble_frame_idx = 0
+	bubble.position = Vector2(50,504) if call_line else Vector2(109,330)
+	bubble.size = Vector2(270,108) if call_line else Vector2(205,114)
+	_body.position = Vector2(57,14) if call_line else Vector2(13,14)
+	_body.size = Vector2(195,79) if call_line else Vector2(157,80)
+	_indicator.position = Vector2(207,74) if call_line else Vector2(126,80)
+	if not call_line and _reply_bubble_styles.size() == 3:
+		bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[0])
+	else:
+		bubble.add_theme_stylebox_override("panel", paper("B61" if call_line else "B63"))
+	pages.clear()
+	var rest := str(_node.text)
+	var limit := 16 if call_line else 14
+	while rest.length()>limit:
+		var split := limit
+		for i in range(limit-1,limit/2,-1):
+			if rest[i] in "，。！？、；…":
+				split=i+1
+				break
+		pages.append(rest.left(split))
+		rest=rest.substr(split)
+	pages.append(rest)
+	_next_page()
+
+func _next_page():
+	_body.text = pages.pop_front()
+	_body.visible_characters = 0
+	_character_count = 0.0
+	_auto_time = 0.0
+	_indicator.hide()
+	_choice_scroll.hide()
+	for child: Node in _choices.get_children():
+		_choices.remove_child(child)
+		child.queue_free()
+	typing = animations_enabled
+	if not typing:
+		_finish_line()
+
+
+func _finish_line() -> void:
+	typing = false
+	_body.visible_characters = -1
+	_auto_time = 0.0
+	history.append({"speaker": _speaker.text, "text": _body.text})
+	var choices: Array = _node.get("choices", []) if pages.is_empty() else []
+	_indicator.visible = choices.is_empty()
+	_indicator.modulate.a = 1.0
+	if choices.is_empty():
+		return
+	_choice_scroll.show()
+	_choice_scroll.scroll_vertical = 0
+	for choice: Dictionary in choices:
+		var button := _button(_choices, "ChoiceButton%d" % (_choices.get_child_count() + 1),
+			choice["label"], Rect2())
+		button.custom_minimum_size.y = 44
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.tooltip_text = choice["label"]
+		button.pressed.connect(_choose.bind(choice))
+
+
+func _choose(choice: Dictionary) -> void:
+	history.append({"speaker": "选择", "text": choice["label"]})
+	grab_focus()
+	_show_node(choice["next"])
+
+
+func _end(action: String, completed: bool = true) -> void:
+	if not visible:
+		return
+	set_process(false)
+	hide()
+	_body.text = ""
+	if is_instance_valid(previous): previous.queue_free()
+	previous = null
+	mood_changed.emit("neutral")
+	action_requested.emit(action, completed)
+
+
+func _toggle_history() -> void:
+	grab_focus()
+	_history_panel.visible = not _history_panel.visible
+	_choice_scroll.visible = not _history_panel.visible and not typing and _node.has("choices")
+	if not _history_panel.visible:
+		return
+	for child: Node in _history_entries.get_children():
+		_history_entries.remove_child(child)
+		child.queue_free()
+	for entry: Dictionary in history:
+		if not entry["speaker"].is_empty():
+			var speaker := _label(_history_entries, "HistorySpeaker", entry["speaker"], Rect2(), 19)
+			speaker.add_theme_color_override("font_color", Color("#b8cfba"))
+		var line := _label(_history_entries, "HistoryLine", entry["text"], Rect2(), 23)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.add_theme_constant_override("line_spacing", 7)
+	await get_tree().process_frame
+	if _history_panel.is_visible_in_tree():
+		_history_scroll.scroll_vertical = int(_history_scroll.get_v_scroll_bar().max_value)
+
+
+func _set_auto(enabled: bool) -> void:
+	auto_enabled = enabled
+	_auto_time = 0.0
+	grab_focus()
+
+
+func _on_panel_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		accept_event()
+		grab_focus()
+		advance()
+
+
+func _build_ui() -> void:
+	var dialogue_panel := _panel("DialoguePanel", Rect2(234, 679, 315, 159), Color("#192525ea"))
+	_dialogue_panel = dialogue_panel
+	dialogue_panel.gui_input.connect(_on_panel_input)
+	_nameplate = Panel.new()
+	_nameplate.name = "Nameplate"
+	_nameplate.position = Vector2(16, 3)
+	_nameplate.size = Vector2(245, 47)
+	_nameplate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_nameplate.add_theme_stylebox_override("panel", paper("B63"))
+	dialogue_panel.add_child(_nameplate)
+	_nameplate.hide()
+	_speaker = _label(_nameplate, "SpeakerLabel", "", Rect2(12, 0, 221, 47), 23)
+	_speaker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_speaker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_body = _label(dialogue_panel, "BodyTextLabel", "", Rect2(15, 14, 188, 99), 21)
+	_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_body.add_theme_constant_override("line_spacing", 2)
+	_indicator = _label(dialogue_panel, "ContinueIndicator", "▼", Rect2(223, 118, 43, 27), 21)
+	_indicator.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_indicator.add_theme_color_override("font_color", Color("#bbd4b3"))
+
+	_auto = _button(dialogue_panel, "AutoButton", "自动", Rect2(340, 115, 0, 0))
+	_auto.toggle_mode = true
+	_auto.toggled.connect(_set_auto)
+	_button(dialogue_panel, "LogButton", "记录", Rect2(340, 115, 0, 0)).pressed.connect(_toggle_history)
+	_button(dialogue_panel, "SkipButton", "跳过", Rect2(340, 115, 0, 0)).pressed.connect(
+		func() -> void: _end(_episode["default_end_action"]))
+	_close = _button(dialogue_panel, "CloseButton", "挂断", Rect2(340, 115, 0, 0))
+	_close.pressed.connect(hang_up)
+
+	_choice_scroll = _scroll(self, "ChoiceScroll", Rect2(380, 350, 580, 135))
+	_choices = VBoxContainer.new()
+	_choices.name = "ChoicesContainer"
+	_choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_choices.add_theme_constant_override("separation", 10)
+	_choice_scroll.add_child(_choices)
+	_choice_scroll.hide()
+
+	_history_panel = _panel("HistoryPanel", Rect2(250, 178, 823, 452), Color("#1d2a2afc"))
+	_history_title = _label(_history_panel, "HistoryTitle", "", Rect2(30, 20, 300, 46), 25)
+	_button(_history_panel, "CloseHistoryButton", "关闭记录", Rect2(659, 22, 135, 42)).pressed.connect(_toggle_history)
+	_history_scroll = _scroll(_history_panel, "HistoryScroll", Rect2(31, 80, 760, 342))
+	_history_entries = VBoxContainer.new()
+	_history_entries.name = "HistoryEntries"
+	_history_entries.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_history_entries.add_theme_constant_override("separation", 11)
+	_history_scroll.add_child(_history_entries)
+	_history_panel.hide()
+
+	_dev_skip_hint = _label(self, "DevSkipHint", "[DEV] F6 跳过当前对话", Rect2(18, 684, 240, 26), 14)
+	_dev_skip_hint.add_theme_color_override("font_color", Color(0.95, 0.91, 0.78, 0.78))
+	_dev_skip_hint.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.75))
+	_dev_skip_hint.add_theme_constant_override("shadow_offset_x", 1)
+	_dev_skip_hint.add_theme_constant_override("shadow_offset_y", 1)
+	_dev_skip_hint.visible = _is_developer_mode()
+
+
+func _panel(node_name: String, bounds: Rect2, color: Color) -> Panel:
+	var panel := Panel.new()
+	panel.name = node_name
+	panel.position = bounds.position
+	panel.size = bounds.size
+	panel.add_theme_stylebox_override("panel", paper("B63" if node_name == "DialoguePanel" else "B80"))
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(panel)
+	return panel
+
+
+func _scroll(parent: Control, node_name: String, bounds: Rect2) -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = node_name
+	scroll.position = bounds.position
+	scroll.size = bounds.size
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	parent.add_child(scroll)
+	return scroll
+
+
+func _label(parent: Control, node_name: String, caption: String, bounds: Rect2, font_size: int) -> Label:
+	var label := Label.new()
+	label.name = node_name
+	label.text = caption
+	label.position = bounds.position
+	label.size = bounds.size
+	label.clip_text = true
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_color_override("font_color", INK)
+	label.add_theme_font_size_override("font_size", font_size)
+	parent.add_child(label)
+	return label
+
+
+func _button(parent: Control, node_name: String, caption: String, bounds: Rect2) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.text = caption
+	if node_name in ["AutoButton", "LogButton", "SkipButton", "CloseButton"]:
+		button.hide()
+	button.position = bounds.position
+	button.size = bounds.size
+	skin_button(button)
+	parent.add_child(button)
+	return button
+
+
+static func paper(id: String) -> StyleBoxTexture:
+	var style := StyleBoxTexture.new()
+	style.texture = load("res://assets/paint/" + id + ".png")
+	return style
+
+
+static func panel_skin(_fill: Color, _edge: Color, _radius: int = 8) -> StyleBox:
+	return StyleBoxEmpty.new()
+
+
+static func skin_button(button: Button) -> void:
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_font_size_override("font_size", 19)
+	button.add_theme_color_override("font_color", INK)
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	button.add_theme_color_override("font_pressed_color", Color("#fff4ce"))
+	button.add_theme_color_override("font_disabled_color", Color("#8f9a90"))
+	button.add_theme_stylebox_override("normal", panel_skin(Color("#273932"), Color("#577064")))
+	button.add_theme_stylebox_override("hover", panel_skin(Color("#384f42"), Color("#91a989")))
+	button.add_theme_stylebox_override("pressed", panel_skin(Color("#48604b"), Color("#bdceaa")))
+	button.add_theme_stylebox_override("hover_pressed", panel_skin(Color("#49654f"), Color("#bdceaa")))
+	button.add_theme_stylebox_override("disabled", panel_skin(Color("#28302e"), Color("#484f49")))
+	button.add_theme_stylebox_override("focus", panel_skin(Color.TRANSPARENT, Color("#e8d4a0")))

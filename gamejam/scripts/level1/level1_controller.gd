@@ -1,0 +1,2623 @@
+class_name Level1Controller
+extends Node2D
+
+const Chart = preload("res://scripts/data/chart_data.gd")
+const ChartReader = preload("res://scripts/data/chart_loader.gd")
+const ManifestReader = preload("res://scripts/data/asset_manifest_loader.gd")
+const Rules = preload("res://scripts/core/judgment_rules.gd")
+const AssetProviderLib = preload("res://scripts/core/asset_provider.gd")
+const PerspectiveMathLib = preload("res://scripts/core/perspective_math.gd")
+const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
+const WorldStageViewScript = preload("res://scripts/level1/world_stage_view.gd")
+const BlueLeverControlScript = preload("res://scripts/level1/blue_lever_control.gd")
+const TrackSlotsControlScript = preload("res://scripts/level1/track_slots_control.gd")
+const RhythmChartControlScript = preload("res://scripts/level1/rhythm_chart_control.gd")
+const MapTrackerControlScript = preload("res://scripts/level1/map_tracker_control.gd")
+const MetronomeControlScript = preload("res://scripts/level1/metronome_control.gd")
+const ChartEditorOverlayScript = preload("res://scripts/level1/chart_editor_overlay.gd")
+const TuningPanelControlScript = preload("res://scripts/level1/tuning_panel_control.gd")
+const FeelTuningScript = preload("res://scripts/core/feel_tuning_config.gd")
+const UiAnimatorScript = preload("res://scripts/level1/ui_animator.gd")
+const PauseBlurShader = preload("res://scripts/level1/pause_blur.gdshader")
+
+const CHART_PATH: String = "res://data/level1_chart.json"
+const SAVED_CHART_PATH: String = "user://level1_chart.json"
+const RouteMap = preload("res://scripts/level1/rail_top_view.gd")
+var _last_slot_beat := -1
+var _last_slot_group := -1
+var _gap_fall_active := false
+var _free_mode_active := false
+var _actor_base_pos: Vector2 = Vector2.ZERO
+var _gap_fall_anchor := Vector3(INF, INF, INF)
+var _route_map: Control
+var _rail_pending: Dictionary = {}
+var _rail_decisions: Dictionary = {}
+const MANIFEST_PATH: String = "res://data/asset_manifest.json"
+const VIEWPORT_SIZE: Vector2 = Vector2(1323.0, 959.0)
+const HUD_PATH: String = "res://assets/sprites/ui/hud/"
+const START_PATH: String = "res://assets/sprites/ui/start_button/"
+const RESULT_PATH: String = "res://assets/sprites/ui/result/"
+const SLOT_ICON_NAMES_PATH: String = "user://track_slot_icon_names.cfg"
+const FEEDBACK_DURATION_SEC: float = 1.05
+const STARTUP_GATE_DURATION_SEC: float = 0.70
+
+# T2: 增加 STARTING（开场黄色栏子抬杆打开阶段，完全打开后才进入 RUNNING 开始计时与行驶）
+enum GameState { IDLE, STARTING, RUNNING, PAUSED, FINISHED }
+enum HazardState { NORMAL, CLIFF_FALL, BLACKOUT, RECOVER }
+
+var game_state: GameState = GameState.IDLE
+var hazard_state: HazardState = HazardState.NORMAL
+var chart: Chart
+var resolved_ids: Dictionary = {}
+var resolved_prop_ids: Dictionary = {}
+var score: int = 0
+var combo: int = 0
+var max_combo: int = 0
+var hit_count: int = 0
+var wrong_count: int = 0
+var miss_count: int = 0
+var prop_hit_count: int = 0
+var prop_avoid_count: int = 0
+var current_lane: int = 0 # -1 = 左轨, 0 = 中轨, +1 = 右轨
+var speed_kmh: float = 0.0
+var gate_open_elapsed: float = 0.0
+var hazard_timer: float = 0.0
+var feedback_remaining: float = 0.0
+var _prop_feedback_remaining: float = 0.0
+var last_feedback_text: String = ""
+var start_locked: bool = false
+var editor_mode_active: bool = false
+var editor_preview_playing: bool = false
+
+@export var load_saved_feel_tuning: bool = false
+
+var audio_clock: AudioClockScript
+var world_view: WorldStageViewScript
+var blue_lever: BlueLeverControlScript
+var track_slots: TrackSlotsControlScript
+var rhythm_chart: RhythmChartControlScript
+var map_tracker: MapTrackerControlScript
+var metronome: MetronomeControlScript
+var chart_editor: ChartEditorOverlayScript
+var tuning_panel: TuningPanelControlScript
+var feel_tuning: FeelTuningScript
+var perspective_config: PerspectiveMathLib.PerspectiveConfig
+
+var start_button: TextureButton
+var _level_button: Button
+var _level_picker: AcceptDialog
+var _station_label: Label
+var _active_slot := 1
+var pause_button: TextureButton
+var speed_label: Label
+var combo_label: Label
+var score_label: Label
+var feedback_label: Label
+var _prop_feedback_label: Label
+var blackout_rect: ColorRect
+var pause_overlay: CanvasLayer
+var result_overlay: CanvasLayer
+var _restart_cover: ColorRect
+var _restarting := false
+var result_details: Label
+var _pause_overlay_root: Control
+var _result_overlay_root: Control
+var _result_panel: Control
+var _hud_anim_targets: Dictionary = {}
+var _editor_hud_controls: Array[Control] = []
+var _editor_hud_visibility: Array[bool] = []
+var _rhythm_chart_offsets: Vector2
+var _rhythm_chart_minimum_height: float
+var _metronome_offsets: Vector2
+
+# T6: 底部 4 槽位自定义弹窗（更换贴图 & 调换顺序）
+var _slot_custom_panel: PanelContainer
+var _slot_custom_dialog: FileDialog
+
+# 商店道具局内状态 & F2 玩家版解锁弹窗
+var _gimbal_charges: int = 0
+var _mirror_shield_charges: int = 0
+var _heliocentric_active: bool = false
+var _heliocentric_revive_available: bool = false
+var _heliocentric_window_active: bool = false
+var _heliocentric_window_remaining: float = 0.0
+var _heliocentric_cutscene_playing: bool = false
+var _last_fall_event_key: int = -1
+var _gardening_kit_active: bool = false
+var _runtime_roses: Array[Dictionary] = []
+var _resolved_rose_ids: Dictionary = {}
+
+var _item_fx_layer: CanvasLayer
+var _star_banner_panel: PanelContainer
+var _star_banner_label: Label
+var _revive_prompt_panel: PanelContainer
+var _revive_prompt_btn: Button
+var _revive_cutscene_root: Control
+var _revive_cutscene_text: Label
+var _revive_cutscene_art_box: PanelContainer
+var _f2_unlock_root: Control
+var _f2_code_input: LineEdit
+var _f2_status_label: Label
+var _slot_custom_target_idx: int = 0
+var _slot_custom_rows: Array[Label] = []
+var _slot_custom_previews: Array[TextureRect] = []
+var _slot_custom_status: Label
+var _slot_icon_names := ConfigFile.new()
+
+
+func _ready() -> void:
+	var chart_path := CHART_PATH
+	if OS.has_feature("standalone") and FileAccess.file_exists(SAVED_CHART_PATH):
+		chart_path = SAVED_CHART_PATH
+	var loaded: ChartReader.LoadResult = ChartReader.load_from_file(chart_path)
+	if not loaded.ok and chart_path != CHART_PATH:
+		push_warning("保存的谱面无法读取，已载入随游戏附带的谱面。")
+		loaded = ChartReader.load_from_file(CHART_PATH)
+	if loaded.ok and loaded.data != null:
+		chart = loaded.data
+		print("[LEVEL1] 谱面已加载：%s（%d 个节点 / %d 部件）" % [
+			chart.station_name, chart.nodes.size(), chart.track_props.size()
+		])
+	else:
+		print("[LEVEL1] 谱面加载失败：%s" % "；".join(loaded.errors))
+	for warning: String in loaded.warnings:
+		print("[LEVEL1] 谱面警告：%s" % warning)
+
+	feel_tuning = FeelTuningScript.new()
+	if chart != null:
+		feel_tuning.judge_window_sec = chart.timing.judge_window_sec
+		feel_tuning.note_lead_time_sec = chart.timing.note_lead_time_sec
+		feel_tuning.audio_offset_sec = chart.audio_offset_sec
+	if load_saved_feel_tuning:
+		feel_tuning.load_from_file()
+
+	perspective_config = PerspectiveMathLib.PerspectiveConfig.new()
+	perspective_config.load_from_file()
+	if chart != null and not chart.perspective.is_empty():
+		perspective_config.apply_dict(chart.perspective)
+
+	var report: ManifestReader.ValidationReport = ManifestReader.validate_manifest(MANIFEST_PATH)
+	print("[LEVEL1] 资源清单：\n%s" % ManifestReader.format_report(report))
+
+	_assemble_stage()
+	_actor_y = world_view.get_node("SwitchmanLayer").position.y
+	_actor_base_pos = world_view.get_node("SwitchmanLayer").position
+	_build_hud(_get_control(_get_layer("HudLayer", 10), "HudRoot"))
+	blackout_rect = _add_rect(_get_layer("BlackoutLayer", 20), "BlackoutRect", Color.TRANSPARENT)
+	pause_overlay = _get_layer("PauseOverlayLayer", 25)
+	result_overlay = _get_layer("ResultOverlayLayer", 30)
+	_build_pause_overlay()
+	_build_result_overlay()
+	_build_tool_overlays()
+	_build_slot_customize_panel()
+
+	var duration: float = audio_clock.get_duration_sec()
+	world_view.apply_perspective_config(perspective_config)
+	map_tracker.configure_from_chart(chart, duration)
+	chart_editor.bind_chart(chart, duration)
+	chart_editor.rail_example_requested.connect(_load_rail_example)
+	chart_editor.rail_world_pick.connect(func(position: Vector2) -> void:
+		var point := world_view.project_orbit_ground(position)
+		if point.is_finite():
+			chart_editor._rail_panel.pick_world_track(point))
+	chart_editor.set_rail_slot_order(track_slots.get_slot_order())
+	track_slots.slot_config_changed.connect(func() -> void: chart_editor.set_rail_slot_order(track_slots.get_slot_order()))
+	chart_editor.bind_perspective_config(perspective_config)
+	_apply_feel_tuning(feel_tuning)
+	_apply_idle_state()
+	if get_tree().has_meta("shift_slot"):
+		_select_level.call_deferred(int(get_tree().get_meta("shift_slot")))
+		get_tree().remove_meta("shift_slot")
+	elif developer():
+		_show_level_picker.call_deferred()
+	var factor := 720.0/959.0
+	world_view.scale = Vector2.ONE*factor
+	world_view.position.x = (1040.0-1323.0*factor)/2.0
+	for child in get_children():
+		if child is CanvasLayer and child != pause_overlay and child != result_overlay:
+			child.scale = Vector2.ONE*factor
+			child.offset.x = world_view.position.x
+	_restart_cover = _screen_rect(_get_layer("RestartTransitionLayer", 40), "RestartCover")
+	_restart_cover.color = Color(0.0, 0.0, 0.0, 0.0)
+	_restart_cover.hide()
+	_build_item_and_unlock_overlays()
+
+func _assemble_stage() -> void:
+	audio_clock = get_node_or_null("AudioClock") as AudioClockScript
+	if audio_clock == null:
+		audio_clock = AudioClockScript.new()
+		audio_clock.name = "AudioClock"
+		add_child(audio_clock)
+	# 先处理音频时钟，避免发车那一帧的抬杆用时计入谱面。
+	audio_clock.process_priority = process_priority - 1
+
+	var fallback_duration_sec: float = 24.0
+	var bgm_path: String = ""
+	var audio_offset_sec: float = 0.0
+	if chart != null:
+		bgm_path = chart.bgm_path
+		audio_offset_sec = chart.audio_offset_sec
+		fallback_duration_sec = chart.get_effective_duration_sec(24.0)
+	audio_clock.setup(bgm_path, fallback_duration_sec, audio_offset_sec)
+	audio_clock.track_finished.connect(_on_track_finished)
+
+	world_view = get_node_or_null("WorldStageView") as WorldStageViewScript
+	if world_view == null:
+		world_view = WorldStageViewScript.new()
+		world_view.name = "WorldStageView"
+		add_child(world_view)
+
+
+func _get_layer(node_name: String, layer_index: int) -> CanvasLayer:
+	var canvas: CanvasLayer = get_node_or_null(NodePath(node_name)) as CanvasLayer
+	if canvas == null:
+		canvas = CanvasLayer.new()
+		canvas.name = node_name
+		add_child(canvas)
+	canvas.layer = layer_index
+	return canvas
+
+
+func _get_control(parent: Node, node_name: String) -> Control:
+	var control: Control = parent.get_node_or_null(NodePath(node_name)) as Control
+	if control == null:
+		control = Control.new()
+		control.name = node_name
+		parent.add_child(control)
+	control.size = VIEWPORT_SIZE
+	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return control
+
+
+func _build_hud(hud: Control) -> void:
+	var top_bar: TextureRect = _add_texture(hud, "TopBar", HUD_PATH + "ui_top_bar_bg.png", Rect2(20, 16, 340, 72))
+	pause_button = _add_texture_button(
+		hud, "PauseButton", HUD_PATH + "ui_pause_btn.png", Rect2(29, 25, 54, 54)
+	)
+	pause_button.texture_normal = preload("res://assets/paint/A34.png")
+	pause_button.tooltip_text = "暂停"
+	pause_button.pressed.connect(toggle_pause)
+	_station_label = _add_label(hud, "StationLabel", _station_name(), Rect2(94, 16, 258, 72), 28)
+	_level_button = _add_text_button(hud, "SelectLevel", "选关", Rect2(553, 20, 73, 34), _show_level_picker, 16)
+	_level_button.focus_mode = Control.FOCUS_NONE
+	speed_label = _add_label(hud, "SpeedLabel", "", Rect2(24, 108, 185, 46), 30)
+	var editor_button: Button = _add_text_button(
+		hud, "EditorToggleButton", "制谱 F2", Rect2(372, 20, 82, 34), toggle_chart_editor, 16
+	)
+	var tuning_button: Button = _add_text_button(
+		hud, "TuningToggleButton", "调参 F3", Rect2(460, 20, 82, 34), toggle_tuning_panel, 16
+	)
+	var slots_cfg_button: Button = _add_text_button(
+		hud, "SlotsConfigButton", "槽位配置", Rect2(372, 58, 170, 28), toggle_slot_customize_panel, 14
+	)
+	editor_button.focus_mode = Control.FOCUS_NONE
+	tuning_button.focus_mode = Control.FOCUS_NONE
+	slots_cfg_button.focus_mode = Control.FOCUS_NONE
+
+	metronome = MetronomeControlScript.new()
+	_place(hud, metronome, "MetronomeControl", Rect2(554, 16, 248, 146))
+	metronome.hide()
+
+	map_tracker = hud.get_node_or_null("MapTrackerControl") as MapTrackerControlScript
+	if map_tracker == null:
+		map_tracker = MapTrackerControlScript.new()
+		_place(hud, map_tracker, "MapTrackerControl", Rect2(24, 162, 168, 178))
+	blue_lever = hud.get_node_or_null("BlueLeverControl") as BlueLeverControlScript
+	if blue_lever == null:
+		blue_lever = BlueLeverControlScript.new()
+		_place(hud, blue_lever, "BlueLeverControl", Rect2(20, 410, 160, 360))
+	blue_lever.lever_state_changed.connect(_on_lever_state_changed)
+	blue_lever.lever_triggered.connect(_on_lever_triggered)
+
+	track_slots = hud.get_node_or_null("TrackSlotsControl") as TrackSlotsControlScript
+	if track_slots == null:
+		track_slots = TrackSlotsControlScript.new()
+		_place(hud, track_slots, "TrackSlotsControl", Rect2(340, 816, 640, 126))
+	rhythm_chart = hud.get_node_or_null("RhythmChartControl") as RhythmChartControlScript
+	if rhythm_chart == null:
+		rhythm_chart = RhythmChartControlScript.new()
+		_place(hud, rhythm_chart, "RhythmChartControl", Rect2(1110, 200, 185, 560))
+
+	combo_label = _add_label(hud, "ComboLabel", "", Rect2(980, 18, 315, 42), 30, HORIZONTAL_ALIGNMENT_RIGHT)
+	var scoreboard: Control = Control.new()
+	scoreboard.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(hud, scoreboard, "ScoreboardPanel", Rect2(980, 64, 315, 76))
+	_add_texture(scoreboard, "ScoreboardBackground", HUD_PATH + "ui_scoreboard_bg.png", Rect2(0, 0, 315, 76))
+	score_label = _add_label(
+		scoreboard, "ScoreLabel", "", Rect2(12, 0, 284, 76), 30, HORIZONTAL_ALIGNMENT_RIGHT
+	)
+	feedback_label = _add_label(
+		hud, "FeedbackLabel", "", Rect2(900, 148, 395, 42), 24, HORIZONTAL_ALIGNMENT_RIGHT
+	)
+	_prop_feedback_label = _add_label(
+		hud, "TrackPropFeedback", "", Rect2(378, 148, 506, 42), 22, HORIZONTAL_ALIGNMENT_RIGHT
+	)
+	_prop_feedback_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	start_button = _add_texture_button(
+		hud, "StartButton", START_PATH + "ui_start_btn_normal.png", Rect2(1126, 782, 164, 164)
+	)
+	start_button.texture_pressed = AssetProviderLib.load_texture(START_PATH + "ui_start_btn_pressed.png")
+	start_button.texture_disabled = start_button.texture_pressed
+	start_button.tooltip_text = "启动"
+	start_button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	start_button.pressed.connect(start_level)
+	for item in [top_bar,editor_button,tuning_button,slots_cfg_button,_level_button,scoreboard.get_node("ScoreboardBackground")]:
+		item.hide()
+		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var skin := Paper.new()
+	skin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(skin)
+	hud.move_child(skin,0)
+	skin.scale = Vector2.ONE*(959.0/720)
+	skin.position.x = -31
+	edge = skin.art(skin,"edge",Rect2(0,720,1040,419))
+	skin.blend(skin.paint(skin,"A16"),"burn")
+	skin.paint(skin,"A19")
+	gate_arm = skin.paint(skin,"A20")
+	gate_hand = skin.paint(skin,"A21")
+	skin.art(skin,"song",Rect2(0,0,780,691))
+	strip = skin.art(skin,"strip",Rect2(780,0,260,691))
+	skin.paint(skin,"A33")
+	for id in ["A61","A62","A63"]:
+		skin.paint(skin,id)
+	stick = TextureRect.new()
+	stick.texture = preload("res://assets/rig/lever.png")
+	stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stick.position = Vector2(-152,-111)
+	stick.pivot_offset = Vector2(211,817)
+	skin.add_child(stick)
+	var red := skin.art(skin,"red",Rect2(925,290,115,430))
+	start_button.button_down.connect(func():red.modulate = Color(0.7,0.7,0.7))
+	start_button.button_up.connect(func():red.modulate = Color.WHITE)
+	start_button.pressed.connect(func():create_tween().tween_property(red,"modulate",Color.WHITE,0.18))
+	map_tracker.position = Vector2(58,345)
+	map_tracker.size = Vector2(188,160)
+	_station_label.add_theme_color_override("font_shadow_color",Color.WHITE)
+	_station_label.add_theme_constant_override("shadow_outline_size",5)
+	_station_label.add_theme_constant_override("shadow_offset_x",0)
+	_station_label.add_theme_constant_override("shadow_offset_y",0)
+	start_button.self_modulate.a = 0
+	start_button.position = Vector2(1212,730)
+	start_button.size = Vector2(142,202)
+	blue_lever.self_modulate.a = 0
+	blue_lever.position = Vector2(-25,399)
+	pause_button.position = Vector2(-10,39)
+	pause_button.size = Vector2(83,87)
+	_station_label.position = Vector2(252,32)
+	_station_label.size = Vector2(222,75)
+	_station_label.add_theme_font_size_override("font_size",22)
+	speed_label.position = Vector2(100,221)
+	rhythm_chart.position = Vector2(1085,79)
+	rhythm_chart.size = Vector2(216,605)
+	track_slots.position = Vector2(69,740)
+	track_slots.size = Vector2(1153,218)
+	_hud_anim_targets = {
+		"top_bar": [top_bar, pause_button, _station_label, editor_button, tuning_button, slots_cfg_button],
+		"left_panel": [speed_label, map_tracker, blue_lever],
+		"bottom_slots": [track_slots],
+		"right_panel": [combo_label, scoreboard, rhythm_chart, start_button],
+	}
+	_editor_hud_controls = [
+		skin, top_bar, pause_button, _station_label, editor_button, tuning_button, slots_cfg_button,
+		combo_label, scoreboard, track_slots, start_button, blue_lever, _level_button,
+	]
+
+
+func _style_pause_button() -> void:
+	if pause_button.texture_normal == null:
+		return
+	var image: Image = pause_button.texture_normal.get_image()
+	if image == null or image.is_empty():
+		return
+	image = image.duplicate() as Image
+	if image.is_compressed():
+		image.decompress()
+	image.convert(Image.FORMAT_RGBA8)
+	var backing := Color("#294957")
+	var glyph := Color("#e2f9ff")
+	for y: int in range(image.get_height()):
+		for x: int in range(image.get_width()):
+			var pixel: Color = image.get_pixel(x, y)
+			# Use the source contrast to separate the two bars from the circular backing.
+			var tint: Color = backing.lerp(glyph, smoothstep(0.24, 0.40, pixel.get_luminance()))
+			# The source artwork's body peaks at an alpha of 80/255.
+			tint.a = clampf(pixel.a * (255.0 / 80.0), 0.0, 1.0)
+			image.set_pixel(x, y, tint)
+	pause_button.texture_normal = ImageTexture.create_from_image(image)
+	pause_button.texture_disabled = pause_button.texture_normal
+
+
+func _build_tool_overlays() -> void:
+	tuning_panel = TuningPanelControlScript.new()
+	tuning_panel.name = "TuningPanelControl"
+	tuning_panel.f3_shortcut_enabled = false
+	_get_layer("TuningOverlayLayer", 28).add_child(tuning_panel)
+	tuning_panel.bind_config(feel_tuning)
+	tuning_panel.tuning_changed.connect(_on_feel_tuning_changed)
+	tuning_panel.panel_closed.connect(_on_tuning_panel_closed)
+
+	chart_editor = ChartEditorOverlayScript.new()
+	chart_editor.name = "ChartEditorOverlay"
+	_get_layer("EditorOverlayLayer", 35).add_child(chart_editor)
+	chart_editor.set_editor_active(false)
+	chart_editor.editor_closed.connect(_on_chart_editor_closed)
+	chart_editor.scrub_time_changed.connect(_on_editor_scrub_time_changed)
+	chart_editor.play_state_changed.connect(_on_editor_play_state_changed)
+	chart_editor.chart_changed.connect(_on_editor_chart_changed)
+	chart_editor.save_requested.connect(_on_editor_save_requested)
+	chart_editor.bgm_imported.connect(_on_editor_bgm_imported)
+	chart_editor.perspective_changed.connect(_on_editor_perspective_changed)
+
+
+func _build_slot_customize_panel() -> void:
+	var layer: CanvasLayer = _get_layer("SlotConfigOverlayLayer", 29)
+	_slot_icon_names.load(SLOT_ICON_NAMES_PATH)
+	_slot_custom_panel = PanelContainer.new()
+	_slot_custom_panel.name = "SlotCustomizePanel"
+	_slot_custom_panel.position = Vector2(231.5, 460.0)
+	_slot_custom_panel.size = Vector2(860.0, 348.0)
+	_slot_custom_panel.visible = false
+	_slot_custom_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.055, 0.115, 0.175, 0.96)
+	st.border_color = Color("#5be5ff")
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(8)
+	_slot_custom_panel.add_theme_stylebox_override("panel", st)
+	layer.add_child(_slot_custom_panel)
+
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 14)
+	pad.add_theme_constant_override("margin_right", 14)
+	pad.add_theme_constant_override("margin_top", 12)
+	pad.add_theme_constant_override("margin_bottom", 12)
+	_slot_custom_panel.add_child(pad)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	pad.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "底部 4 选轨槽自定义（修改贴图 & 调换顺序）"
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color("#5be5ff"))
+	vbox.add_child(title)
+
+	var hint := Label.new()
+	hint.text = "槽号按屏幕位置从左到右排列，图标调序后指针仍按 1→2→3→4 循环。"
+	vbox.add_child(hint)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.follow_focus = true
+	vbox.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 8)
+	scroll.add_child(rows)
+
+	_slot_custom_rows.clear()
+	_slot_custom_previews.clear()
+	for i: int in range(TrackSlotsControlScript.SLOT_COUNT):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		rows.add_child(row)
+
+		var lbl := Label.new()
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.custom_minimum_size.y = 36.0
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.add_theme_font_size_override("font_size", 13)
+		# Keep the preview inside the label so the row's button order stays stable.
+		var label_padding := StyleBoxEmpty.new()
+		label_padding.content_margin_left = 44.0
+		lbl.add_theme_stylebox_override("normal", label_padding)
+		row.add_child(lbl)
+		_slot_custom_rows.append(lbl)
+
+		var preview := TextureRect.new()
+		preview.name = "SlotIconPreview"
+		preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.add_child(preview)
+		preview.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+		preview.offset_top = -18.0
+		preview.offset_right = 36.0
+		preview.offset_bottom = 18.0
+		_slot_custom_previews.append(preview)
+
+		var left_btn := Button.new()
+		left_btn.text = "← 左移"
+		left_btn.focus_mode = Control.FOCUS_NONE
+		left_btn.disabled = (i == 0)
+		left_btn.pressed.connect(func() -> void:
+			track_slots.swap_slots(i, i - 1)
+			_save_slot_customization()
+		)
+		row.add_child(left_btn)
+
+		var right_btn := Button.new()
+		right_btn.text = "右移 →"
+		right_btn.focus_mode = Control.FOCUS_NONE
+		right_btn.disabled = (i == TrackSlotsControlScript.SLOT_COUNT - 1)
+		right_btn.pressed.connect(func() -> void:
+			track_slots.swap_slots(i, i + 1)
+			_save_slot_customization()
+		)
+		row.add_child(right_btn)
+
+		var cycle_btn := Button.new()
+		cycle_btn.text = "切换内置贴图"
+		cycle_btn.focus_mode = Control.FOCUS_NONE
+		cycle_btn.pressed.connect(func() -> void:
+			track_slots.cycle_slot_builtin_texture(i)
+			_save_slot_customization()
+		)
+		row.add_child(cycle_btn)
+
+		var browse_btn := Button.new()
+		browse_btn.text = "选择图片…"
+		browse_btn.focus_mode = Control.FOCUS_NONE
+		browse_btn.pressed.connect(func() -> void:
+			_slot_custom_target_idx = i
+			_slot_custom_dialog.popup_centered(Vector2i(720, 480))
+		)
+		row.add_child(browse_btn)
+
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 10)
+	vbox.add_child(footer)
+	var reset_btn := Button.new()
+	reset_btn.name = "ResetSlotConfiguration"
+	reset_btn.text = "恢复默认顺序与贴图"
+	reset_btn.focus_mode = Control.FOCUS_NONE
+	reset_btn.pressed.connect(func() -> void:
+		track_slots.reset_slot_config()
+		_save_slot_customization()
+	)
+	footer.add_child(reset_btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "完成并关闭"
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.pressed.connect(func() -> void: _slot_custom_panel.visible = false)
+	footer.add_child(close_btn)
+
+	_slot_custom_status = Label.new()
+	vbox.add_child(_slot_custom_status)
+
+	_slot_custom_dialog = FileDialog.new()
+	_slot_custom_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_slot_custom_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_slot_custom_dialog.filters = PackedStringArray(["*.png, *.webp, *.jpg, *.jpeg ; 贴图图片"])
+	_slot_custom_dialog.file_selected.connect(func(path: String) -> void:
+		var err: Error = track_slots.import_slot_texture(_slot_custom_target_idx, path)
+		if err == OK:
+			var slot_id: int = track_slots.get_slot_order()[_slot_custom_target_idx]
+			var stored_file: String = track_slots.get_slot_texture_path(_slot_custom_target_idx).get_file()
+			_slot_icon_names.set_value(str(slot_id), stored_file, path.get_file())
+			var name_error: Error = _slot_icon_names.save(SLOT_ICON_NAMES_PATH)
+			_save_slot_customization()
+			if name_error != OK:
+				_slot_custom_status.text += " · 文件名保存失败（%s）" % error_string(name_error)
+		else:
+			_slot_custom_status.text = "无法导入图片（%s）" % error_string(err)
+	)
+	layer.add_child(_slot_custom_dialog)
+	_refresh_slot_customize_panel()
+
+
+func toggle_slot_customize_panel() -> void:
+	if _slot_custom_panel == null:
+		return
+	_slot_custom_panel.visible = not _slot_custom_panel.visible
+	if _slot_custom_panel.visible:
+		_refresh_slot_customize_panel()
+
+
+func _refresh_slot_customize_panel() -> void:
+	if track_slots == null or _slot_custom_rows.size() != TrackSlotsControlScript.SLOT_COUNT:
+		return
+	var order: Array[int] = track_slots.get_slot_order()
+	for i: int in range(TrackSlotsControlScript.SLOT_COUNT):
+		var path: String = track_slots.get_slot_texture_path(i)
+		var tex_name: String = path.get_file()
+		var builtin: int = TrackSlotsControlScript.DEFAULT_ICON_PATHS.find(path)
+		if builtin >= 0:
+			tex_name = "内置#%d" % (builtin + 1)
+		elif path.begins_with(TrackSlotsControlScript.CUSTOM_ICON_DIR + "/"):
+			tex_name = str(_slot_icon_names.get_value(str(order[i]), tex_name, tex_name))
+		_slot_custom_rows[i].text = "位置 %d · 原槽#%d (%s)" % [i + 1, order[i], tex_name]
+		_slot_custom_previews[i].texture = track_slots.get_slot_texture(i)
+
+
+func _save_slot_customization() -> void:
+	var err: Error = track_slots.save_slot_config()
+	_slot_custom_status.text = "配置已保存" if err == OK else "保存失败（%s）" % error_string(err)
+	_refresh_slot_customize_panel()
+
+
+const Paper = preload("res://scripts/psd_room_art.gd")
+const Saves = preload("res://scripts/core/progress_store.gd")
+var edge: TextureRect
+var strip: TextureRect
+var stick_motion: Tween
+var stick: TextureRect
+var gate_arm: TextureRect
+var gate_hand: TextureRect
+var _actor_y := 0.0
+var failed := false
+var countdown := false
+var idle_pause := false
+var retry: Button
+var return_btn: Button
+var reset_btn: Button
+var calibration: Label
+var tick: TextureRect
+var calibrating := false
+var count_label: Label
+var offset_ms := 0
+var beat_start := 0
+var exit_confirm: Control
+
+func _home(reset := false):
+	if _restarting:
+		return
+	if reset:
+		var data := Saves.load_progress()
+		data.opening_seen = false
+		data.pending_return_home = false
+		if Saves.save_progress(data) != OK: return
+		get_tree().set_meta("restart_day",true)
+	get_tree().change_scene_to_file("res://scenes/duty_room.tscn")
+
+func _page(layer:CanvasLayer,id:String):
+	var page := Paper.new()
+	layer.add_child(page)
+	page.size = Vector2(1040,720)
+	page.apply_font()
+	page.blend(page.paint(page,"A65"),"exclusion")
+	page.paint(page,id)
+	return page
+
+func _build_pause_overlay() -> void:
+	if AudioServer.get_bus_index("SFX") < 0:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count-1,"SFX")
+	_add_pause_blur_pass("BlurHorizontal", Vector2.RIGHT, 0.0)
+	_add_pause_blur_pass("BlurVertical", Vector2.DOWN, 0.18)
+	# The existing exclusion artwork should sample the finished blur.
+	_copy_pause_back_buffer()
+	var page = _page(pause_overlay,"A70")
+	_pause_overlay_root = page
+	page.art(page,"pauseactions",Rect2(272,586,183,79))
+	page.paint(page,"A72")
+	page.hit(page,"退出",Rect2(270,600,87,72),func():exit_confirm.show())
+	page.hit(page,"返回",Rect2(359,600,101,72),toggle_pause)
+	page.hit(page,"重开",Rect2(272,536,86,44),_restart_with_transition,true)
+	for row in 2:
+		var bus := 0 if row == 0 else AudioServer.get_bus_index("SFX")
+		if bus < 0: continue
+		var dot := page.art(page,"dot",Rect2(422,26+row*66,16,16)) as TextureRect
+		dot.modulate = Color.BLACK
+		var v := db_to_linear(AudioServer.get_bus_volume_db(bus))
+		dot.position.x = 338+roundf(v*2)*41
+		for i in 3:
+			page.hit(page,"音量",Rect2(328+i*41,16+row*66,36,37),func():
+				dot.position.x = 338+i*41
+				AudioServer.set_bus_volume_db(bus,linear_to_db(maxf(0.0001,i*0.5))))
+	tick = page.art(page,"tick",Rect2(318,155,67,31))
+	calibration = _add_label(page,"Offset","",Rect2(270,213,177,42),17,HORIZONTAL_ALIGNMENT_CENTER)
+	var cfg := ConfigFile.new()
+	if cfg.load("user://offset.cfg")==OK: offset_ms = int(cfg.get_value("beat","ms",0))
+	_adjust(0)
+	page.hit(page,"－",Rect2(261,256,55,48),_adjust.bind(-5),true)
+	page.hit(page,"＋",Rect2(389,256,55,48),_adjust.bind(5),true)
+	page.hit(page,"开始",Rect2(312,256,79,48),_beat,true)
+	page.hit(page,"第三拍点这里",Rect2(250,410,212,55),_tap,true)
+	count_label = _add_label(page,"Count","",Rect2(486,300,130,110),62,HORIZONTAL_ALIGNMENT_CENTER)
+	exit_confirm = page.overlay()
+	page.paint(exit_confirm,"B61").position = Vector2(243,301)
+	page.hit(exit_confirm,"退出并回到值班室？",Rect2(258,316,305,47),func():pass,true)
+	page.hit(exit_confirm,"退出",Rect2(290,368,100,50),_home,true)
+	page.hit(exit_confirm,"取消",Rect2(430,368,100,50),exit_confirm.hide,true)
+
+func _screen_rect(layer: CanvasLayer, node_name: String) -> ColorRect:
+	var rect := ColorRect.new()
+	rect.name = node_name
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(rect)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return rect
+
+func _copy_pause_back_buffer() -> void:
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	pause_overlay.add_child(copy)
+
+func _add_pause_blur_pass(node_name: String, axis: Vector2, tint: float) -> void:
+	_copy_pause_back_buffer()
+	var rect := _screen_rect(pause_overlay, node_name)
+	var material := ShaderMaterial.new()
+	material.shader = PauseBlurShader
+	material.set_shader_parameter("blur_axis", axis)
+	material.set_shader_parameter("tint_alpha", tint)
+	rect.material = material
+
+func _adjust(delta_ms:int):
+	offset_ms = clampi(offset_ms+delta_ms,-500,500)
+	calibration.text = "%+d ms" % offset_ms
+	audio_clock.set_audio_offset(chart.audio_offset_sec+offset_ms*0.001)
+	var cfg := ConfigFile.new()
+	cfg.set_value("beat","ms",offset_ms)
+	cfg.save("user://offset.cfg")
+
+func _tap():
+	if calibrating:
+		_adjust(Time.get_ticks_msec()-beat_start-1000-offset_ms)
+
+func _beat():
+	if calibrating or countdown or _restarting: return
+	calibrating = true
+	beat_start = Time.get_ticks_msec()
+	var last := -1
+	while calibrating and pause_overlay.visible:
+		var elapsed := Time.get_ticks_msec()-beat_start
+		tick.position.y = 155+420*clampf(elapsed/1000.0,0,1)
+		var beat := floori(elapsed/500.0)
+		if beat > last and beat <= 2:
+			audio_clock.play_metronome_tick(beat==2,-4.0,true)
+			last = beat
+		if elapsed >= 1450: break
+		await get_tree().process_frame
+	tick.position.y = 155
+	calibrating = false
+
+func _build_result_overlay() -> void:
+	var page = _page(result_overlay,"A67")
+	_result_overlay_root = page
+	_result_panel = page.paint(page,"A68")
+	result_details = _add_label(page,"Result","",Rect2(273,338,177,155),18,HORIZONTAL_ALIGNMENT_CENTER)
+	result_details.add_theme_color_override("font_color",Color("#263038"))
+	return_btn = page.hit(page,"返回",Rect2(344,492,87,49),_home,true)
+	retry = page.hit(page,"重来",Rect2(286,465,144,43),_restart_with_transition,true)
+	reset_btn = page.hit(page,"回到当天开始",Rect2(266,515,197,52),_home.bind(true),true)
+	for b in [retry,reset_btn,return_btn]:
+		b.add_theme_color_override("font_color",Color("#202938"))
+
+func _fail():
+	failed = true
+	game_state = GameState.FINISHED
+	audio_clock.stop_and_reset()
+	blue_lever.set_input_enabled(false)
+	pause_button.disabled = true
+	world_view.hide()
+	result_details.text = "列车坠落"
+	return_btn.hide()
+	retry.show()
+	reset_btn.show()
+	result_overlay.show()
+
+func _station_name() -> String:
+	return chart.station_name if chart != null else "花园路B1↑"
+
+
+func _place(parent: Node, control: Control, node_name: String, bounds: Rect2) -> void:
+	control.name = node_name
+	control.position = bounds.position
+	control.size = bounds.size
+	parent.add_child(control)
+
+
+func _add_rect(parent: Node, node_name: String, color: Color) -> ColorRect:
+	var rect: ColorRect = parent.get_node_or_null(NodePath(node_name)) as ColorRect
+	if rect == null:
+		rect = ColorRect.new()
+		_place(parent, rect, node_name, Rect2(Vector2.ZERO, VIEWPORT_SIZE))
+	rect.color = color
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rect
+
+
+func _add_texture(parent: Node, node_name: String, path: String, bounds: Rect2) -> TextureRect:
+	var rect: TextureRect = TextureRect.new()
+	rect.texture = AssetProviderLib.load_texture(path)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_SCALE
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(parent, rect, node_name, bounds)
+	return rect
+
+
+func _add_texture_button(parent: Node, node_name: String, path: String, bounds: Rect2) -> TextureButton:
+	var button: TextureButton = TextureButton.new()
+	button.texture_normal = AssetProviderLib.load_texture(path)
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	_place(parent, button, node_name, bounds)
+	return button
+
+
+func _add_text_button(
+	parent: Node, node_name: String, title: String, bounds: Rect2, action: Callable, font_size: int = 26
+) -> Button:
+	var button: Button = Button.new()
+	button.text = title
+	button.add_theme_font_size_override("font_size", font_size)
+	_place(parent, button, node_name, bounds)
+	button.pressed.connect(action)
+	return button
+
+
+func _add_label(
+	parent: Node, node_name: String, title: String, bounds: Rect2,
+	font_size: int, alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT
+) -> Label:
+	var label: Label = Label.new()
+	label.text = title
+	label.horizontal_alignment = alignment
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	label.add_theme_constant_override("outline_size", 5)
+	_place(parent, label, node_name, bounds)
+	return label
+
+
+func _apply_idle_state() -> void:
+	idle_pause = false
+	calibrating = false
+	tick.position.y = 155
+	count_label.text = ""
+	exit_confirm.hide()
+	failed = false
+	world_view.show()
+	retry.hide()
+	reset_btn.hide()
+	return_btn.show()
+	_adjust(0)
+	game_state = GameState.IDLE
+	start_locked = false
+	gate_open_elapsed = 0.0
+	gate_arm.show()
+	gate_hand.show()
+	gate_arm.modulate.a = 1.0
+	gate_hand.modulate.a = 1.0
+	start_button.disabled = chart == null
+	_level_button.disabled = false
+	pause_button.disabled = false
+	pause_overlay.hide()
+	result_overlay.hide()
+	UiAnimatorScript.reset_overlay(_pause_overlay_root)
+	UiAnimatorScript.reset_overlay(_result_overlay_root, _result_panel)
+	result_details.text = ""
+	resolved_ids.clear()
+	resolved_prop_ids.clear()
+	_rail_pending.clear()
+	_rail_decisions.clear()
+	_last_slot_beat = -1
+	_last_slot_group = -1
+	_gap_fall_active = false
+	_gap_fall_anchor = Vector3(INF, INF, INF)
+	_free_mode_active = false
+	_reset_shop_item_run_state()
+	world_view.set_orbit_fall(0.0)
+	track_slots.hide()
+	track_slots.set_rail_candidates([])
+	rhythm_chart.show()
+	if _route_map != null:
+		_route_map.hide()
+	world_view.set_orbit_preview(Rect2(0, 0, 1323, 959), Vector3(INF, INF, INF))
+	score = 0
+	combo = 0
+	max_combo = 0
+	hit_count = 0
+	wrong_count = 0
+	miss_count = 0
+	prop_hit_count = 0
+	prop_avoid_count = 0
+	current_lane = 0
+	feedback_remaining = 0.0
+	last_feedback_text = ""
+	feedback_label.text = ""
+	feedback_label.hide()
+	_prop_feedback_remaining = 0.0
+	_prop_feedback_label.text = ""
+	_prop_feedback_label.hide()
+	blue_lever.set_input_enabled(false)
+	blue_lever.reset_state()
+	track_slots.reset_state()
+	rhythm_chart.reset_state()
+	map_tracker.reset_state()
+	metronome.reset_state()
+	world_view.reset_visuals()
+	world_view.set_lever_visual(blue_lever.get_lever_state())
+	world_view.sync_props(0.0, chart, resolved_ids, resolved_prop_ids)
+	if chart != null:
+		_sync_rail_views(0.0)
+	hazard_timer = 0.0
+	_set_hazard_state(HazardState.NORMAL)
+	_update_score_labels()
+	_set_speed(0.0)
+	# T1: 常规 UI 稳态归位
+	UiAnimatorScript.restore_base_positions(_hud_anim_targets)
+
+
+# T2: 点击启动按钮先播放开场黄色栏子打开动画；栏子完全打开后才开始 BGM 播放、计时与列车行驶
+func start_level() -> void:
+	if _restarting or idle_pause or editor_mode_active or game_state != GameState.IDLE or start_locked or chart == null:
+		return
+	if is_instance_valid(_level_picker) and _level_picker.visible:
+		return
+	start_locked = true
+	start_button.disabled = true
+	_level_button.disabled = true
+	pause_button.disabled = true
+	gate_open_elapsed = 0.0
+	game_state = GameState.STARTING
+	blue_lever.set_input_enabled(false)
+	audio_clock.play_sfx("start")
+
+
+func _tick_starting(delta: float) -> void:
+	gate_open_elapsed += maxf(delta, 0.0)
+	var progress: float = clampf(gate_open_elapsed / STARTUP_GATE_DURATION_SEC, 0.0, 1.0)
+	gate_arm.modulate.a = 1.0-progress
+	gate_hand.modulate.a = 1.0-progress
+	world_view.set_startup_gate_progress(progress, true)
+	if progress >= 1.0:
+		_begin_running_after_gate()
+
+
+func _begin_running_after_gate() -> void:
+	if game_state != GameState.STARTING:
+		return
+	world_view.set_startup_gate_progress(1.0, false)
+	game_state = GameState.RUNNING
+	pause_button.disabled = false
+	blue_lever.set_input_enabled(true)
+	audio_clock.start()
+	if _heliocentric_active:
+		_show_star_opening_banner("群星指引着你。")
+	if game_state == GameState.RUNNING:
+		_tick_gameplay(0.0)
+
+
+func toggle_pause() -> void:
+	if countdown or _restarting: return
+	if exit_confirm.visible:
+		exit_confirm.hide()
+		return
+	if game_state == GameState.IDLE:
+		idle_pause = not idle_pause
+		pause_overlay.visible = idle_pause
+		start_button.disabled = idle_pause
+		return
+	# 发车动画期间不切换暂停，闸门开完后才启用暂停按钮。
+	if editor_mode_active or game_state == GameState.STARTING:
+		return
+	match game_state:
+		GameState.RUNNING:
+			game_state = GameState.PAUSED
+			if track_slots.movement and track_slots.movement.is_running(): track_slots.movement.pause()
+			audio_clock.set_paused(true)
+			blue_lever.set_input_enabled(false)
+			world_view.set_running_visual(false, 0.0)
+			pause_overlay.show()
+			UiAnimatorScript.play_overlay_show(self, _pause_overlay_root, null, 0.28, feel_tuning.ui_animations_enabled)
+		GameState.PAUSED:
+			calibrating = false
+			countdown = true
+			for number in [3,2,1]:
+				count_label.text = str(number)
+				await get_tree().create_timer(1.0).timeout
+			count_label.text = ""
+			countdown = false
+			if track_slots.movement and track_slots.movement.is_valid(): track_slots.movement.play()
+			game_state = GameState.RUNNING
+			audio_clock.set_paused(false)
+			blue_lever.set_input_enabled(true)
+			pause_overlay.hide()
+			UiAnimatorScript.reset_overlay(_pause_overlay_root)
+			world_view.set_running_visual(true, 0.0)
+
+
+func _restart_with_transition() -> void:
+	if _restarting or countdown or exit_confirm.visible:
+		return
+	_restarting = true
+	calibrating = false
+	audio_clock.stop_metronome_tick()
+	_restart_cover.mouse_filter = Control.MOUSE_FILTER_STOP
+	_restart_cover.color.a = 0.0
+	_restart_cover.show()
+	var transition := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	transition.tween_property(_restart_cover, "color:a", 1.0, 0.22)
+	transition.tween_callback(restart_level)
+	transition.tween_interval(0.14)
+	transition.tween_property(_restart_cover, "color:a", 0.0, 0.24)
+	await transition.finished
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	_restart_cover.hide()
+	_restart_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_restarting = false
+
+
+func restart_level() -> void:
+	var was_editing: bool = editor_mode_active
+	if was_editing:
+		editor_mode_active = false
+		editor_preview_playing = false
+		chart_editor.set_editor_active(false)
+		chart_editor.set_playing_state(false)
+		map_tracker.configure_from_chart(chart, audio_clock.get_duration_sec())
+	game_state = GameState.IDLE
+	audio_clock.stop_and_reset()
+	_apply_idle_state()
+	if was_editing:
+		_restore_hud_after_editor()
+		track_slots.reset_state()
+
+
+func submit_lever_input(direction: String) -> void:
+	if game_state == GameState.RUNNING:
+		blue_lever.trigger_direction(direction)
+
+
+func developer() -> bool:
+	return OS.has_feature("authoring") or (OS.has_feature("editor") and "--authoring" in OS.get_cmdline_user_args())
+
+
+func can_open_chart_editor() -> bool:
+	return developer() or Saves.is_chart_editor_unlocked()
+
+
+func _effective_judge_window_sec() -> float:
+	if chart == null:
+		return 0.28
+	return chart.timing.judge_window_sec * (1.35 if _heliocentric_active else 1.0)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if countdown: return
+	if _heliocentric_cutscene_playing:
+		return
+	if _f2_unlock_root != null and _f2_unlock_root.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
+			_close_f2_unlock_modal()
+		return
+	if _heliocentric_window_active and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_SPACE, KEY_E, KEY_ENTER, KEY_KP_ENTER]:
+			get_viewport().set_input_as_handled()
+			_trigger_heliocentric_revive()
+			return
+	if event is InputEventKey and event.pressed and not event.echo and not pause_overlay.visible:
+		if event.keycode == KEY_F2:
+			get_viewport().set_input_as_handled()
+			if can_open_chart_editor():
+				toggle_chart_editor()
+			else:
+				_open_f2_unlock_modal()
+			return
+		if developer() and event.keycode == KEY_F3:
+			get_viewport().set_input_as_handled()
+			toggle_tuning_panel()
+			return
+	var pause_pressed: bool = (InputMap.has_action(&"pause_game") and event.is_action_pressed(&"pause_game")) \
+		or (event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_P])
+	if not editor_mode_active and pause_pressed \
+			and game_state in [GameState.IDLE,GameState.STARTING, GameState.RUNNING, GameState.PAUSED]:
+		get_viewport().set_input_as_handled()
+		toggle_pause()
+	elif not editor_mode_active and game_state == GameState.RUNNING and not event.is_echo():
+		var left_pressed: bool = (InputMap.has_action(&"steer_left") and event.is_action_pressed(&"steer_left")) \
+			or (event is InputEventKey and event.pressed and event.keycode in [KEY_LEFT, KEY_A])
+		var right_pressed: bool = (InputMap.has_action(&"steer_right") and event.is_action_pressed(&"steer_right")) \
+			or (event is InputEventKey and event.pressed and event.keycode in [KEY_RIGHT, KEY_D])
+		if left_pressed:
+			get_viewport().set_input_as_handled()
+			submit_lever_input("left")
+		elif right_pressed:
+			get_viewport().set_input_as_handled()
+			submit_lever_input("right")
+
+
+func _input(_event: InputEvent) -> void:
+	if _restarting:
+		get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if _restarting:
+		return
+	if editor_mode_active:
+		if editor_preview_playing:
+			var time_sec: float = audio_clock.get_song_time_sec()
+			scrub_to_time(time_sec, true, true)
+			if not audio_clock.is_playing() or time_sec >= audio_clock.get_duration_sec():
+				_stop_editor_preview()
+		return
+	match game_state:
+		GameState.STARTING:
+			_tick_starting(delta)
+		GameState.RUNNING:
+			_tick_gameplay(delta)
+		GameState.FINISHED:
+			_tick_finished(delta)
+		GameState.IDLE:
+			world_view.set_running_visual(false, delta)
+
+
+func step_simulation(delta: float) -> void:
+	if _restarting or editor_mode_active or not is_finite(delta) or delta < 0.0:
+		return
+	if game_state == GameState.STARTING:
+		_tick_starting(delta)
+		return
+	if game_state == GameState.RUNNING:
+		audio_clock.advance_for_test(delta)
+		blue_lever.step_for_test(delta)
+		if game_state == GameState.RUNNING:
+			_tick_gameplay(delta)
+			return
+	if game_state == GameState.FINISHED:
+		_tick_finished(delta)
+	elif game_state == GameState.IDLE:
+		world_view.set_running_visual(false, delta)
+		blue_lever.step_for_test(delta)
+
+
+func _tick_gameplay(delta: float) -> void:
+	if _heliocentric_cutscene_playing:
+		return
+	var song_time: float = audio_clock.get_song_time_sec()
+	world_view.set_running_visual(true, delta)
+	_advance_hazard(delta)
+	if failed or _heliocentric_cutscene_playing: return
+	_advance_feedback(delta)
+	_resolve_overdue_nodes(song_time)
+	_resolve_rail_events(song_time)
+	_update_drive_mode(song_time)
+	_resolve_track_props(song_time)
+	_resolve_runtime_roses(song_time)
+	# T1: 匀速巡航稳态速度显示
+	_set_speed(_drive_speed_kmh())
+	_sync_views(song_time, delta)
+
+
+func _tick_finished(delta: float) -> void:
+	if failed: return
+	world_view.set_running_visual(true, delta)
+	_advance_feedback(delta)
+	world_view.sync_procedural_and_fx(audio_clock.get_duration_sec(), true, chart, resolved_ids, delta)
+	_sync_rail_views(audio_clock.get_duration_sec())
+
+
+func _sync_views(song_time: float, delta: float = 0.0) -> void:
+	world_view.sync_props(song_time, chart, resolved_ids, resolved_prop_ids)
+	world_view.sync_procedural_and_fx(
+		song_time, game_state == GameState.RUNNING or game_state == GameState.FINISHED,
+		chart, resolved_ids, delta
+	)
+	rhythm_chart.sync_notes(song_time, chart, resolved_ids)
+	map_tracker.sync_gameplay(song_time, current_lane, _hazard_state_name(), resolved_ids)
+	_sync_rail_views(song_time)
+	_sync_metronome(song_time, game_state == GameState.RUNNING)
+
+
+func _sync_rail_views(time: float, preview: bool = false) -> void:
+	var sequence := chart.rail_sequence
+	var selected_lane: int = chart_editor.rail_preview_lane if preview else current_lane
+	var decisions := chart_editor.get_rail_preview_connections() if preview else _rail_decisions
+	if preview and sequence.route_authored:
+		selected_lane = sequence.route_start_lane
+	var fell := _gap_fall_active and not preview and hazard_state in [HazardState.CLIFF_FALL, HazardState.BLACKOUT]
+	var fall_progress := 1.0 if hazard_state == HazardState.BLACKOUT else clampf(hazard_timer / maxf(0.01, chart.timing.cliff_fall_duration_sec), 0.0, 1.0)
+	world_view.get_node("SwitchmanLayer").position.y = _actor_y + (1200.0 * fall_progress * fall_progress if fell else 0.0)
+	world_view.set_orbit_fall(32.0 * fall_progress * fall_progress if fell else 0.0, _gap_fall_anchor)
+	var viewport_rect := chart_editor.rail_viewport_rect() if preview else Rect2(-32, -1, 1387, 961)
+	var pose := chart_editor.rail_viewport_pose() if preview else Vector3(INF, INF, INF)
+	var pan := chart_editor.rail_viewport_pan() if preview else Vector2(INF, INF)
+	world_view.set_orbit_preview(viewport_rect, pose, pan)
+	world_view.set_free_lane(current_lane)
+	world_view.sync_orbit(chart, time, decisions, {} if preview else resolved_prop_ids, preview, selected_lane, true)
+	world_view.sync_gardening_roses(_gardening_kit_active and not preview, _runtime_roses, _resolved_rose_ids)
+	if _route_map == null:
+		_route_map = RouteMap.new()
+		_route_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map_tracker.add_child(_route_map)
+		_route_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 5)
+	var stage := world_view.orbit_stage()
+	var event := sequence.show_event(time)
+	if not event.is_empty() and not _rail_group_on_route(event, decisions):
+		event = {}
+	var puzzle: bool = sequence.is_puzzle_at(time, event)
+	strip.position.x = 793 if puzzle else 780
+	_apply_camera_sprite_state(sequence, time)
+	edge.visible = not event.is_empty()
+	if edge.visible:
+		var remaining := float(event.break_tick)*sequence.STEP-time
+		edge.position.y = lerpf(720,301,clampf(1.0-remaining/1.6,0,1))
+	stage.position = viewport_rect.position
+	var path: Array[Dictionary] = []
+	for entry: Dictionary in sequence.route_path(decisions, selected_lane if preview else 9):
+		path.append(entry.section)
+	_route_map.show()
+	_route_map.sections = stage.map_sections
+	_route_map.route = path
+	_route_map.gaps = stage.map_gaps
+	_route_map.puzzle_hint = _puzzle_hint(event) if puzzle else {}
+	_route_map.cursor = stage.map_position
+	_route_map.duration = audio_clock.get_duration_sec()
+	_route_map.speed_mps = sequence.speed_mps
+	_route_map.queue_redraw()
+	if preview:
+		chart_editor.render_top_view(stage.map_sections, path, stage.map_gaps, stage.map_position)
+	var showing := not event.is_empty() and (preview or not _rail_pending.has(int(event.break_tick))) and (preview or game_state==GameState.RUNNING)
+	if preview:
+		track_slots.scale = Vector2.ONE*0.6
+		track_slots.position = Vector2(531,542)
+		track_slots.visible = showing and not chart_editor._rail_panel.is_top_open()
+		track_slots.sinking = false
+		track_slots._lift(1.0 if showing else 0.0)
+	else:
+		track_slots.scale = Vector2.ONE
+		track_slots.position = Vector2(69,740)
+		track_slots.present(showing)
+	if showing:
+		track_slots.set_rail_candidates(sequence.candidates(event))
+		track_slots.update_cycle(sequence.slot_elapsed(event,time),sequence.slot_step(chart.get_beat_sec(),event),true)
+	if sequence.active_events().is_empty() and not sequence.route_authored:
+		rhythm_chart.show()
+		return
+	rhythm_chart.visible = not puzzle
+	var notes: Array[Chart.ChartNodeData] = []
+	if sequence.route_authored:
+		notes.append_array(chart.route_notes(_forecast_route(decisions)))
+	for group: Dictionary in sequence.active_events():
+		if not _rail_group_on_route(group, decisions):
+			continue
+		var key := int(group.break_tick)
+		if (not preview and (_rail_decisions.has(key) or _rail_pending.get(key) == Rules.Outcome.HIT)) or time >= key * sequence.STEP:
+			continue
+		var note := chart.rail_event_note(group)
+		note.target_slot = sequence.target_slot(track_slots.get_slot_order(), group)
+		notes.append(note)
+	rhythm_chart.sync_notes(time, chart, {} if preview else resolved_ids, notes)
+
+
+func _puzzle_hint(event: Dictionary) -> Dictionary:
+	var sequence := chart.rail_sequence
+	var missing := sequence.break_section(event)
+	var bend := sequence.pick_section(event)
+	return {"time": int(event.break_tick) * sequence.STEP,
+		"pick": sequence.world_point(bend, int(event.pick_tick) * sequence.STEP),
+		"direction": sequence.turn_direction(bend),
+		"shape": sequence.LABELS[sequence.SHAPES.find(str(missing.shape))]}
+
+
+func _update_drive_mode(time: float) -> void:
+	var sequence := chart.rail_sequence
+	var freely := sequence.mode_at(time) == "free"
+	if freely and not _free_mode_active and not sequence.sections.is_empty():
+		var section := sequence.route_section(time, _forecast_route(_rail_decisions))
+		var where := sequence.world_point(section, time)
+		current_lane = roundi(where.x / sequence.LANE_WIDTH)
+	_free_mode_active = freely
+
+
+func _apply_camera_sprite_state(sequence: RefCounted, time: float) -> void:
+	var switchman := world_view.get_node_or_null("SwitchmanLayer") as Node2D
+	if switchman == null or _gap_fall_active:
+		return
+	var state: Dictionary = sequence.camera_sprite_state(time)
+	switchman.visible = state.get("visible", true) == true
+	var offset: Vector2 = state.get("offset", Vector2.ZERO)
+	switchman.position = _actor_base_pos + offset
+
+
+func _forecast_route(decisions: Dictionary) -> Dictionary:
+	var expected := chart.rail_sequence.planned_connections()
+	expected.merge(decisions, true)
+	return expected
+
+
+func _rail_group_on_route(group: Dictionary, decisions: Dictionary) -> bool:
+	var sequence := chart.rail_sequence
+	if not sequence.route_authored:
+		return true
+	var pick := sequence.pick_section(group)
+	if pick.is_empty():
+		return false
+	var path := _forecast_route(decisions)
+	return sequence.route_section(int(group.pick_tick) * sequence.STEP, path) == pick \
+		and sequence.route_section(int(group.break_tick) * sequence.STEP, path) == sequence.break_section(group)
+
+
+func _submit_rail_input(song_time: float, direction: String) -> bool:
+	var sequence := chart.rail_sequence
+	var event := sequence.show_event(song_time)
+	if event.is_empty() or not _rail_group_on_route(event, _rail_decisions):
+		return false
+	var note := chart.rail_event_note(event)
+	var key := int(event.break_tick)
+	var judge_win := _effective_judge_window_sec()
+	if absf(song_time - note.time_sec) > judge_win:
+		return false
+	if _rail_pending.has(key):
+		return true
+	note.target_slot = sequence.target_slot(track_slots.get_slot_order(), event)
+	var slot := track_slots.get_slot_at_time(sequence.slot_elapsed(event, song_time), sequence.slot_step(chart.get_beat_sec(),event))
+	var outcome := Rules.evaluate_lever_input(note, song_time, direction, slot, judge_win)
+	if outcome == Rules.Outcome.NONE:
+		return false
+	_rail_pending[key] = outcome
+	track_slots.present(false)
+	if outcome == Rules.Outcome.HIT:
+		_show_feedback("轨件已锁定", Color("#68f5c8"))
+	elif outcome == Rules.Outcome.WRONG_SLOT:
+		_show_feedback("轨件选择错误", Color("#ffce89"))
+	else:
+		_show_feedback("请按箭头方向扳杆", Color("#ff9e8d"))
+	audio_clock.play_sfx("lever")
+	return true
+
+
+func _resolve_rail_events(time: float) -> void:
+	for event: Dictionary in chart.rail_sequence.active_events():
+		var key := int(event.break_tick)
+		if _rail_decisions.has(key) or key * chart.rail_sequence.STEP > time + 0.000001:
+			continue
+		if not _rail_group_on_route(event, _rail_decisions):
+			_rail_decisions[key] = "bypass"
+			continue
+		var outcome: Rules.Outcome = _rail_pending.get(key, Rules.Outcome.MISS)
+		_rail_decisions[key] = "hit" if outcome == Rules.Outcome.HIT else "miss"
+		_gap_fall_active = outcome != Rules.Outcome.HIT
+		if _gap_fall_active:
+			_last_fall_event_key = key
+		var missing := chart.rail_sequence.break_section(event)
+		if _gap_fall_active and not missing.is_empty():
+			_gap_fall_anchor = chart.rail_sequence.world_point(missing, key * chart.rail_sequence.STEP)
+		_resolve_node(chart.rail_event_note(event), outcome, true)
+
+
+func _hazard_state_name() -> String:
+	return HazardState.keys()[hazard_state].to_lower()
+
+
+func _on_metronome_beat(_beat_index: int, is_accent: bool) -> void:
+	if feel_tuning != null and feel_tuning.metronome_sfx_enabled:
+		audio_clock.play_metronome_tick(is_accent, feel_tuning.metronome_sfx_volume_db)
+
+
+func _sync_metronome(song_time: float, emit_beats: bool) -> void:
+	var sequence := chart.rail_sequence
+	var event := sequence.show_event(song_time)
+	if event.is_empty() or track_slots.sinking or not emit_beats or not track_slots.visible or not feel_tuning.metronome_sfx_enabled:
+		_last_slot_beat = -1
+		_last_slot_group = -1
+		audio_clock.stop_metronome_tick()
+		return
+	var group := int(event.show_tick) if not event.is_empty() else -1
+	var elapsed: float = sequence.slot_elapsed(event, song_time) if not event.is_empty() else song_time
+	var step: float = sequence.slot_step(chart.get_beat_sec(),event) if not event.is_empty() else chart.timing.slot_step_sec
+	var beat := floori(elapsed / maxf(0.01, step) + 0.000001)
+	if beat != _last_slot_beat or group != _last_slot_group:
+		_last_slot_beat = beat
+		_last_slot_group = group
+		_on_metronome_beat(beat, beat % 4 == 0)
+
+
+func toggle_chart_editor() -> void:
+	set_chart_editor_open(not editor_mode_active)
+
+
+func set_chart_editor_open(opened: bool) -> void:
+	if opened and not can_open_chart_editor():
+		_open_f2_unlock_modal()
+		return
+	if opened == editor_mode_active:
+		return
+	if not opened:
+		var issues: PackedStringArray = chart.validate_rail_sequence(audio_clock.get_duration_sec())
+		if not issues.is_empty():
+			chart_editor.set_status_message(issues[0])
+			return
+		restart_level()
+		return
+	if chart == null:
+		return
+	if game_state == GameState.STARTING:
+		restart_level()
+
+	set_tuning_panel_open(false)
+	if _slot_custom_panel != null:
+		_slot_custom_panel.visible = false
+	var current_t: float = audio_clock.get_song_time_sec()
+	audio_clock.set_paused(true)
+	blue_lever.set_input_enabled(false)
+	pause_overlay.hide()
+	result_overlay.hide()
+	editor_mode_active = true
+	editor_preview_playing = false
+	_advance_feedback(maxf(feedback_remaining, _prop_feedback_remaining))
+	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
+	chart_editor.bind_perspective_config(perspective_config)
+	chart_editor.set_editor_active(true)
+	_fit_hud_for_editor()
+	chart_editor.set_playing_state(false)
+	scrub_to_time(current_t)
+
+
+func _fit_hud_for_editor() -> void:
+	_editor_hud_visibility.clear()
+	for control: Control in _editor_hud_controls:
+		_editor_hud_visibility.append(control.visible)
+		control.hide()
+
+	var toolbar: Control = chart_editor.get_node("TopToolbar")
+	var dock: Control = chart_editor.get_node("BottomDock")
+	var preview_top: float = toolbar.get_global_rect().end.y + 8.0
+	var preview_bottom: float = dock.get_global_rect().position.y - 8.0
+	_rhythm_chart_offsets = Vector2(rhythm_chart.offset_top, rhythm_chart.offset_bottom)
+	_rhythm_chart_minimum_height = rhythm_chart.custom_minimum_size.y
+	var chart_rect: Rect2 = rhythm_chart.get_global_rect()
+	var preview_height: float = minf(chart_rect.size.y, preview_bottom - preview_top)
+	var chart_top: float = clampf(chart_rect.position.y, preview_top, preview_bottom - preview_height)
+	rhythm_chart.custom_minimum_size.y = minf(_rhythm_chart_minimum_height, preview_height)
+	rhythm_chart.offset_top += chart_top - chart_rect.position.y
+	rhythm_chart.offset_bottom += chart_top + preview_height - chart_rect.end.y
+
+	_metronome_offsets = Vector2(metronome.offset_top, metronome.offset_bottom)
+	var metronome_shift: float = maxf(0.0, preview_top - metronome.get_global_rect().position.y)
+	metronome.offset_top += metronome_shift
+	metronome.offset_bottom += metronome_shift
+
+
+func _restore_hud_after_editor() -> void:
+	for i: int in range(_editor_hud_controls.size()):
+		_editor_hud_controls[i].visible = _editor_hud_visibility[i]
+	_editor_hud_visibility.clear()
+	rhythm_chart.custom_minimum_size.y = _rhythm_chart_minimum_height
+	rhythm_chart.offset_top = _rhythm_chart_offsets.x
+	rhythm_chart.offset_bottom = _rhythm_chart_offsets.y
+	metronome.offset_top = _metronome_offsets.x
+	metronome.offset_bottom = _metronome_offsets.y
+
+
+func is_chart_editor_open() -> bool:
+	return editor_mode_active
+
+
+func scrub_to_time(time_sec: float, is_preview_playing: bool = false, emit_metronome_beats: bool = false) -> void:
+	if not editor_mode_active or chart == null:
+		return
+	var duration: float = audio_clock.get_duration_sec()
+	var clamped: float = clampf(time_sec if is_finite(time_sec) else 0.0, 0.0, duration)
+	if not is_preview_playing:
+		audio_clock.set_scrub_time(clamped)
+		if editor_preview_playing:
+			editor_preview_playing = false
+			chart_editor.set_playing_state(false)
+	chart_editor.set_current_time(clamped, false)
+	if chart_editor != null and chart_editor._rail_panel != null and _editor_hud_visibility.size() == _editor_hud_controls.size():
+		var show_live_hud: bool = chart_editor._rail_panel.is_camera_open() and chart_editor._rail_panel.overlay_gameplay_hud
+		for i: int in range(_editor_hud_controls.size()):
+			_editor_hud_controls[i].visible = _editor_hud_visibility[i] if show_live_hud else false
+
+	world_view.set_lever_visual("center")
+	world_view.set_hazard_state("normal")
+	world_view.set_scroll_phase_deterministic(clamped, chart)
+	var show_closed_gate: bool = clamped == 0.0 and not is_preview_playing
+	world_view.set_startup_gate_progress(0.0 if show_closed_gate else 1.0, show_closed_gate)
+	_set_blackout_alpha(0.0)
+	_set_speed(_drive_speed_kmh() if is_preview_playing else 0.0)
+	var empty_resolved: Dictionary = {}
+	world_view.sync_procedural_and_fx(clamped, is_preview_playing, chart, empty_resolved)
+	rhythm_chart.sync_notes(clamped, chart, empty_resolved)
+	map_tracker.sync_timeline(clamped, duration)
+	_sync_rail_views(clamped, true)
+	if chart_editor.is_rail_top_open():
+		rhythm_chart.hide()
+	_sync_metronome(clamped, emit_metronome_beats)
+
+
+func _on_chart_editor_closed() -> void:
+	set_chart_editor_open(false)
+
+
+func _on_editor_scrub_time_changed(time_sec: float) -> void:
+	if not editor_mode_active:
+		return
+	if editor_preview_playing and time_sec < audio_clock.get_duration_sec():
+		audio_clock.seek_to(time_sec, true)
+		scrub_to_time(time_sec, true, false)
+	else:
+		editor_preview_playing = false
+		chart_editor.set_playing_state(false)
+		scrub_to_time(time_sec)
+
+
+func _on_editor_play_state_changed(is_playing: bool) -> void:
+	if not editor_mode_active:
+		return
+	if not is_playing:
+		_stop_editor_preview()
+		return
+	var start_t: float = chart_editor.get_current_time()
+	if start_t >= audio_clock.get_duration_sec():
+		start_t = 0.0
+	editor_preview_playing = true
+	scrub_to_time(start_t, true, false)
+	audio_clock.seek_to(start_t, true)
+
+
+func _stop_editor_preview() -> void:
+	editor_preview_playing = false
+	chart_editor.set_playing_state(false)
+	audio_clock.set_paused(true)
+	scrub_to_time(audio_clock.get_song_time_sec())
+
+
+func _on_editor_chart_changed(updated_chart: Chart) -> void:
+	if updated_chart == null:
+		return
+	chart = updated_chart
+	world_view.invalidate_orbit_stage()
+	map_tracker.configure_from_chart(chart, audio_clock.get_duration_sec())
+	if editor_mode_active:
+		scrub_to_time(chart_editor.get_current_time(), editor_preview_playing, false)
+
+
+func _load_rail_example(use_example: bool) -> void:
+	var path := "res://data/rail_sequence_example.json" if use_example else CHART_PATH
+	if not use_example:
+		var selected := _slot_path(_active_slot)
+		if FileAccess.file_exists(selected):
+			path = selected
+		elif _active_slot != 1:
+			chart_editor.set_status_message("第 %d 关还没有存档。" % _active_slot)
+			return
+	_read_chart_file(path, "已载入拼接示例，按 F2 退出后可直接发车。" if use_example else "已重读已保存谱面。")
+
+
+func _read_chart_file(path: String, message: String) -> bool:
+	var loaded := ChartReader.load_from_file(path)
+	if not loaded.ok:
+		chart_editor.set_status_message("载入谱面失败：" + "；".join(loaded.errors))
+		return false
+	_stop_editor_preview()
+	chart = loaded.data
+	if not chart.perspective.is_empty():
+		perspective_config.apply_dict(chart.perspective)
+		world_view.apply_perspective_config(perspective_config)
+		chart_editor.bind_perspective_config(perspective_config)
+	_station_label.text = _station_name()
+	_rail_pending.clear()
+	_rail_decisions.clear()
+	audio_clock.setup(chart.bgm_path, chart.get_effective_duration_sec(), chart.audio_offset_sec)
+	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
+	chart_editor.set_status_message(message)
+	_on_editor_chart_changed(chart)
+	scrub_to_time(0.0)
+	return true
+
+
+func _on_editor_bgm_imported(stream: AudioStream) -> void:
+	if chart == null:
+		return
+	audio_clock.setup_stream(stream, chart.audio_offset_sec+offset_ms*0.001)
+	editor_preview_playing = false
+	chart_editor.set_playing_state(false)
+	metronome.reset_state()
+
+
+func _on_editor_perspective_changed(cfg: PerspectiveMathLib.PerspectiveConfig) -> void:
+	perspective_config = cfg
+	world_view.apply_perspective_config(perspective_config)
+	if editor_mode_active:
+		scrub_to_time(chart_editor.get_current_time(), editor_preview_playing, false)
+
+
+func _show_level_picker() -> void:
+	if editor_mode_active or game_state not in [GameState.IDLE, GameState.FINISHED]:
+		return
+	if is_instance_valid(_level_picker):
+		_level_picker.popup_centered()
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "选择关卡"
+	dialog.ok_button_text = "返回"
+	_level_picker = dialog
+	add_child(dialog)
+	var rows := VBoxContainer.new()
+	rows.custom_minimum_size.x = 420
+	dialog.add_child(rows)
+	for slot in range(1, 5):
+		var path := _slot_path(slot)
+		var title := "空槽 · 新建关卡"
+		if FileAccess.file_exists(path):
+			var stored := ChartReader.load_from_file(path)
+			title = stored.data.station_name if stored.ok else "谱面读取失败"
+		elif slot == 1:
+			title = "花园路 B1"
+		var button := Button.new()
+		button.custom_minimum_size.y = 40.0
+		button.text = "第 %d 关   %s" % [slot, title]
+		button.pressed.connect(func() -> void: _select_level(slot))
+		rows.add_child(button)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func _select_level(slot: int) -> void:
+	var path := _slot_path(slot)
+	var missing := not FileAccess.file_exists(path) and slot > 1 and not editor_mode_active
+	if not FileAccess.file_exists(path) and (slot == 1 or missing):
+		path = CHART_PATH
+	if FileAccess.file_exists(path):
+		if not _read_chart_file(path, "已读取第 %d 关" % slot):
+			if is_instance_valid(_level_picker):
+				_level_picker.title = "第 %d 关谱面读取失败" % slot
+			return
+		_active_slot = slot
+		if missing: _station_label.text = "第%d关未制谱\n试玩内置谱面"%slot
+		if is_instance_valid(_level_picker):
+			_level_picker.hide()
+			_level_picker.queue_free()
+		restart_level()
+		return
+	_active_slot = slot
+	if is_instance_valid(_level_picker):
+		_level_picker.hide()
+		_level_picker.queue_free()
+	chart = Chart.new()
+	chart.station_name = "第 %d 关" % slot
+	chart.duration_sec = 24.0
+	chart.rail_sequence.make_single_track(chart.duration_sec)
+	_station_label.text = _station_name()
+	audio_clock.setup(chart.bgm_path, chart.duration_sec, chart.audio_offset_sec)
+	restart_level()
+	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
+	_on_editor_chart_changed(chart)
+	set_chart_editor_open(true)
+	chart_editor._rail_panel.show_page(0)
+	chart_editor.set_status_message("已创建第 %d 关，可导入 BGM。" % slot)
+
+
+func _slot_path(slot: int) -> String:
+	if slot == 1:
+		return SAVED_CHART_PATH
+	return "user://level%d_chart.json" % slot
+
+
+func _on_editor_save_requested(updated_chart: Chart) -> void:
+	if updated_chart == null:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "关卡谱面"
+	dialog.ok_button_text = "关闭"
+	chart_editor.add_child(dialog)
+	var rows := VBoxContainer.new()
+	rows.custom_minimum_size.x = 540
+	dialog.add_child(rows)
+	var save_status := Label.new()
+	save_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	save_status.custom_minimum_size.x = 520
+	save_status.add_theme_color_override("font_color", Color("#ffba9c"))
+	rows.add_child(save_status)
+	for slot in range(1, 5):
+		var path := _slot_path(slot)
+		var occupied := FileAccess.file_exists(path)
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		var label := Label.new()
+		var name_text := "空槽"
+		if occupied:
+			var loaded := ChartReader.load_from_file(path)
+			name_text = loaded.data.station_name if loaded.ok else "谱面读取失败"
+		label.text = "第 %d 关  ·  %s%s" % [slot, name_text, "  ·  当前" if _active_slot == slot else ""]
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var read := Button.new()
+		read.text = "读取"
+		read.disabled = not occupied
+		read.pressed.connect(func() -> void:
+			if _read_chart_file(path, "已读取第 %d 关" % slot):
+				_active_slot = slot
+				dialog.queue_free())
+		row.add_child(read)
+		var save := Button.new()
+		save.text = "覆盖" if occupied else "保存"
+		save.pressed.connect(func() -> void:
+			if not occupied:
+				if _write_chart_slot(updated_chart, slot):
+					dialog.queue_free()
+				else:
+					save_status.text = chart_editor._status_message
+				return
+			var confirm := ConfirmationDialog.new()
+			confirm.title = "覆盖第 %d 关" % slot
+			confirm.dialog_text = "将当前谱面保存到第 %d 关。" % slot
+			dialog.add_child(confirm)
+			confirm.confirmed.connect(func() -> void:
+				if _write_chart_slot(updated_chart, slot):
+					dialog.queue_free()
+				else:
+					save_status.text = chart_editor._status_message
+					confirm.queue_free())
+			confirm.canceled.connect(confirm.queue_free)
+			confirm.popup_centered())
+		row.add_child(save)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func _write_chart_slot(updated_chart: Chart, slot: int) -> bool:
+	if not is_same(updated_chart, chart):
+		chart_editor.set_status_message("当前谱面已切换，请重新打开存读窗口。")
+		return false
+	if editor_mode_active:
+		var draft_error := chart_editor.commit_pending_chart_edits()
+		if not draft_error.is_empty():
+			chart_editor.set_status_message("第 %d 关未覆盖。%s" % [slot, draft_error])
+			return false
+	var issues := updated_chart.validate_rail_sequence(audio_clock.get_duration_sec())
+	if not issues.is_empty():
+		chart_editor.set_status_message("第 %d 关未覆盖。%s" % [slot, issues[0]])
+		return false
+	updated_chart.perspective = perspective_config.to_dict()
+	updated_chart.sort_nodes_and_segments()
+	var error := ChartReader.save_to_file(updated_chart, _slot_path(slot))
+	if error == OK:
+		_active_slot = slot
+	if error == OK:
+		chart_editor.set_status_message("第 %d 关已保存并核验。%d 段轨道，%d 组选轨，%d 个镜头帧。" %
+			[slot, updated_chart.rail_sequence.sections.size(), updated_chart.rail_sequence.events.size(), updated_chart.rail_sequence.cameras.size()])
+	else:
+		chart_editor.set_status_message("第 %d 关保存失败（%s）" % [slot, error_string(error)])
+	return error == OK
+
+
+func toggle_tuning_panel() -> void:
+	set_tuning_panel_open(not is_tuning_panel_open())
+
+
+func set_tuning_panel_open(opened: bool) -> void:
+	if opened == is_tuning_panel_open():
+		return
+	if opened and editor_mode_active:
+		set_chart_editor_open(false)
+	tuning_panel.set_panel_open(opened)
+
+
+func is_tuning_panel_open() -> bool:
+	return tuning_panel.is_panel_open()
+
+
+func _on_tuning_panel_closed() -> void:
+	var focus_owner: Control = get_viewport().gui_get_focus_owner()
+	if focus_owner != null and tuning_panel.is_ancestor_of(focus_owner):
+		focus_owner.release_focus()
+
+
+func _on_feel_tuning_changed(config: FeelTuningScript) -> void:
+	_apply_feel_tuning(config)
+
+
+func _apply_feel_tuning(config: FeelTuningScript) -> void:
+	if chart != null:
+		chart.timing.judge_window_sec = config.judge_window_sec
+		chart.timing.note_lead_time_sec = config.note_lead_time_sec
+		chart.audio_offset_sec = config.audio_offset_sec
+	audio_clock.set_audio_offset(config.audio_offset_sec+offset_ms*0.001)
+	blue_lever.apply_tuning(config.lever_return_time_sec, config.lever_drag_threshold)
+	world_view.apply_dynamics_tuning(config.camera_shake_intensity)
+	if not config.ui_animations_enabled:
+		UiAnimatorScript.restore_base_positions(_hud_anim_targets)
+		UiAnimatorScript.reset_overlay(_pause_overlay_root)
+		UiAnimatorScript.reset_overlay(_result_overlay_root, _result_panel)
+	if editor_mode_active:
+		scrub_to_time(chart_editor.get_current_time(), editor_preview_playing, false)
+	elif game_state == GameState.RUNNING:
+		_sync_views(audio_clock.get_song_time_sec())
+
+
+func _on_lever_state_changed(state: String) -> void:
+	world_view.set_lever_visual(state)
+	if not is_instance_valid(stick): return
+	if stick_motion: stick_motion.kill()
+	stick_motion = create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var direction := -1.0 if state=="left" else (1.0 if state=="right" else 0.0)
+	var duration := 0.15 if direction==0 else 0.055
+	stick_motion.tween_property(stick,"rotation",direction*0.085,duration)
+	stick_motion.tween_property(stick,"scale:y",1.0-direction*0.095,duration)
+
+
+func _on_lever_triggered(direction: String) -> void:
+	if editor_mode_active or game_state != GameState.RUNNING:
+		return
+	var song_time: float = audio_clock.get_song_time_sec()
+	_resolve_overdue_nodes(song_time)
+	# Resolve earlier contacts using the lane before this input.
+	_resolve_rail_events(song_time)
+	_update_drive_mode(song_time)
+	_resolve_track_props(song_time, false)
+	if _submit_rail_input(song_time, direction):
+		world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, current_lane, current_lane)
+		_sync_views(song_time)
+		return
+
+	var active := chart.rail_sequence.show_event(song_time)
+	if not active.is_empty() and chart.rail_sequence.is_puzzle_at(song_time, active) and _rail_group_on_route(active, _rail_decisions):
+		world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, current_lane, current_lane)
+		return
+	var notes := chart.route_notes(_forecast_route(_rail_decisions))
+	var judge_win := _effective_judge_window_sec()
+	var candidate := Rules.find_best_candidate_node(notes, resolved_ids, song_time, judge_win, direction)
+	var valid_turn := candidate != null and candidate.direction == direction
+	# 一次性自动化云台：局内首次转向方向失误自动纠正（对坠崖无效）
+	if not valid_turn and candidate != null and candidate.direction != direction and _gimbal_charges > 0 and candidate.effect_type != "cliff_repair":
+		_gimbal_charges -= 1
+		direction = candidate.direction
+		valid_turn = true
+		_show_feedback("一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
+	if not _free_mode_active and not valid_turn:
+		if not chart.rail_sequence.sections.is_empty():
+			world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, current_lane, current_lane)
+		return
+	var previous_lane := current_lane
+	if _free_mode_active or not chart.rail_sequence.route_authored:
+		var delta_lane := -1 if direction == "left" else 1
+		current_lane = current_lane + delta_lane if _free_mode_active else clampi(current_lane + delta_lane, -1, 1)
+		world_view.trigger_train_turn(direction, current_lane)
+	world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, previous_lane, current_lane)
+	if valid_turn:
+		_resolve_node(candidate, Rules.Outcome.HIT)
+	else:
+		audio_clock.play_sfx("lever")
+	_resolve_track_props(song_time)
+	_resolve_runtime_roses(song_time)
+	_sync_views(song_time)
+
+
+func _resolve_overdue_nodes(song_time: float) -> void:
+	var judge_win := _effective_judge_window_sec()
+	for node: Chart.ChartNodeData in chart.route_notes(_forecast_route(_rail_decisions)):
+		if not resolved_ids.has(node.id) and Rules.is_node_missed(node, song_time, judge_win):
+			# 一次性自动化云台：漏判转向类型失误时自动纠正（对坠崖无效）
+			if _gimbal_charges > 0 and node.effect_type != "cliff_repair":
+				_gimbal_charges -= 1
+				if _free_mode_active or not chart.rail_sequence.route_authored:
+					var delta_lane := -1 if node.direction == "left" else 1
+					current_lane = current_lane + delta_lane if _free_mode_active else clampi(current_lane + delta_lane, -1, 1)
+				world_view.trigger_train_turn(node.direction, current_lane)
+				_resolve_node(node, Rules.Outcome.HIT)
+				_show_feedback("一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
+				continue
+			resolved_ids[node.id] = "miss"
+			miss_count += 1
+
+
+# T10: 轨道部件碰撞判定（由当前左/中/右三轨道路径决定相撞或不相撞，触发可配置加减分）
+func _resolve_track_props(song_time: float, include_at_time: bool = true) -> void:
+	if chart == null or chart.track_props.is_empty():
+		return
+	var messages: PackedStringArray = []
+	var hit_this_tick: bool = false
+	var lost_points: bool = false
+	var score_before: int = score
+	for prop: Chart.TrackPropData in chart.track_props:
+		if prop.time_sec > song_time or (not include_at_time and prop.time_sec == song_time):
+			break
+		if resolved_prop_ids.has(prop.id):
+			continue
+
+		var hit: bool = current_lane == prop.lane
+		if not chart.rail_sequence.sections.is_empty() and chart.rail_sequence.mode_at(prop.time_sec) != "free":
+			var rail: Dictionary = chart.rail_sequence.route_section(prop.time_sec, _rail_decisions)
+			var actual: Vector3 = chart.rail_sequence.world_point(rail, prop.time_sec)
+			var lane_section := chart.get_prop_rail_section(prop)
+			var prop_x: float = float(prop.lane) * chart.rail_sequence.LANE_WIDTH
+			if not lane_section.is_empty():
+				var prop_location: Vector3 = chart.rail_sequence.world_point(lane_section, prop.time_sec)
+				prop_x = prop_location.x
+			hit = rail == lane_section if not lane_section.is_empty() else absf(actual.x - prop_x) < 0.4
+			if hit and not lane_section.is_empty():
+				for event: Dictionary in chart.rail_sequence.events:
+					if chart.rail_sequence.break_section(event) == lane_section and _rail_decisions.get(int(event.break_tick)) != "hit":
+						hit = false
+						break
+		resolved_prop_ids[prop.id] = "hit" if hit else "avoided"
+		prop_hit_count += int(hit)
+		prop_avoid_count += int(not hit)
+		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
+		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, chart.scoring.allow_negative_score)
+		score = int(result["score"])
+		# A zero-point dodge is silent, so it cannot obscure a simultaneous hit.
+		if hit or requested_delta != 0:
+			var prop_label: String = "杂草" if prop.prop_type == "weed" else "蝙蝠"
+			messages.append("%s%s %+d" % ["撞到" if hit else "避开", prop_label, int(result["delta"])])
+			lost_points = lost_points or requested_delta < 0
+			hit_this_tick = hit_this_tick or hit
+	if score != score_before:
+		_update_score_labels()
+	if not messages.is_empty():
+		_prop_feedback_remaining = FEEDBACK_DURATION_SEC
+		_set_feedback_label(_prop_feedback_label, " · ".join(messages), Color("#ff6b78") if lost_points else Color("#6cf59d"))
+		if hit_this_tick:
+			audio_clock.play_sfx("prop_bad" if lost_points else "prop_good")
+
+
+func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome, at_cliff: bool = false) -> void:
+	match outcome:
+		Rules.Outcome.HIT:
+			resolved_ids[node.id] = "hit"
+			hit_count += 1
+		Rules.Outcome.MISS:
+			resolved_ids[node.id] = "miss"
+			miss_count += 1
+		Rules.Outcome.WRONG_DIRECTION, Rules.Outcome.WRONG_SLOT, Rules.Outcome.WRONG_BOTH:
+			resolved_ids[node.id] = "wrong"
+			wrong_count += 1
+		_:
+			return
+
+	var score_before_combo: int = combo
+	var score_res: Dictionary = Rules.apply_score(score, combo, max_combo, outcome, chart, node)
+	score = int(score_res["score"])
+	combo = int(score_res["combo"])
+	max_combo = int(score_res["max_combo"])
+	var score_delta: int = int(score_res["delta"])
+	var mirror_protected: bool = false
+	if outcome != Rules.Outcome.HIT and not at_cliff and _is_mirror_node_or_period(node) and _mirror_shield_charges > 0:
+		# 无暇化妆镜：自动免疫两次“镜子”期间的非坠崖伤害（对分数消减无效，但保住连击与状态）
+		_mirror_shield_charges -= 1
+		combo = score_before_combo
+		mirror_protected = true
+	_update_score_labels()
+	if outcome == Rules.Outcome.HIT:
+		world_view.trigger_rail_connect_fx()
+		_show_feedback("接轨 +%d" % score_delta, Color("#68f5c8"))
+		audio_clock.play_sfx("hit")
+		return
+	if mirror_protected:
+		_show_feedback("无暇化妆镜 · 免疫镜像伤害（剩余 %d 次） %d" % [_mirror_shield_charges, score_delta], Color("#b7e4ff"))
+		return
+
+	if at_cliff:
+		_enter_cliff_fall()
+	match outcome:
+		Rules.Outcome.WRONG_DIRECTION:
+			_show_feedback("方向错 %d" % score_delta, Color("#ff895a"))
+		Rules.Outcome.WRONG_SLOT:
+			_show_feedback("方向正确·槽位错 %d" % score_delta, Color("#ffb84d"))
+		Rules.Outcome.WRONG_BOTH:
+			_show_feedback("方向错 %d" % score_delta, Color("#ff895a"))
+		Rules.Outcome.MISS:
+			_show_feedback("漏按 %d" % score_delta, Color("#ff5b66"))
+	audio_clock.play_sfx("miss")
+
+
+func _enter_cliff_fall() -> void:
+	_gap_fall_active = true
+	hazard_timer = 0.0
+	var song_time := audio_clock.get_song_time_sec() if audio_clock != null else 0.0
+	if _heliocentric_revive_available and _is_unassisted_section(song_time):
+		_heliocentric_window_active = true
+		_heliocentric_window_remaining = 5.0
+		if _revive_prompt_panel != null:
+			_revive_prompt_panel.show()
+			_update_revive_prompt_text()
+	_set_hazard_state(HazardState.CLIFF_FALL)
+
+
+func _advance_hazard(delta: float) -> void:
+	if _heliocentric_cutscene_playing:
+		return
+	if _heliocentric_window_active:
+		_heliocentric_window_remaining = maxf(0.0, _heliocentric_window_remaining - delta)
+		_update_revive_prompt_text()
+		if _heliocentric_window_remaining <= 0.0:
+			_heliocentric_window_active = false
+			if _revive_prompt_panel != null:
+				_revive_prompt_panel.hide()
+			_fail()
+		return
+	if hazard_state == HazardState.NORMAL:
+		return
+	hazard_timer += delta
+	while hazard_state != HazardState.NORMAL:
+		var duration: float = _hazard_duration()
+		if hazard_timer < duration and not is_equal_approx(hazard_timer, duration):
+			break
+		hazard_timer = maxf(0.0, hazard_timer - duration)
+		match hazard_state:
+			HazardState.CLIFF_FALL:
+				_fail()
+				return
+			HazardState.BLACKOUT:
+				_set_hazard_state(HazardState.RECOVER)
+			HazardState.RECOVER:
+				hazard_timer = 0.0
+				_set_hazard_state(HazardState.NORMAL)
+	if hazard_state == HazardState.RECOVER:
+		_set_blackout_alpha(1.0 - clampf(hazard_timer / _hazard_duration(), 0.0, 1.0))
+
+
+func _hazard_duration() -> float:
+	match hazard_state:
+		HazardState.CLIFF_FALL:
+			return chart.timing.cliff_fall_duration_sec
+		HazardState.BLACKOUT:
+			return chart.timing.blackout_duration_sec
+		HazardState.RECOVER:
+			return chart.timing.recover_duration_sec
+	return 0.0
+
+
+func _set_hazard_state(next_state: HazardState) -> void:
+	hazard_state = next_state
+	match hazard_state:
+		HazardState.NORMAL:
+			world_view.set_hazard_state("normal")
+			_set_blackout_alpha(0.0)
+		HazardState.CLIFF_FALL:
+			world_view.set_hazard_state("cliff_fall")
+			_set_blackout_alpha(0.0)
+		HazardState.BLACKOUT:
+			world_view.set_hazard_state("blackout")
+			_set_blackout_alpha(1.0)
+		HazardState.RECOVER:
+			world_view.set_hazard_state("recover")
+			_set_blackout_alpha(1.0)
+
+
+func _set_blackout_alpha(alpha: float) -> void:
+	blackout_rect.color = Color(0.0, 0.0, 0.0, alpha)
+	blackout_rect.visible = alpha > 0.0
+
+
+func _show_feedback(message: String, tint: Color) -> void:
+	feedback_remaining = FEEDBACK_DURATION_SEC
+	_set_feedback_label(feedback_label, message, tint)
+
+
+func _set_feedback_label(label: Label, message: String, tint: Color) -> void:
+	last_feedback_text = message
+	label.text = message
+	label.add_theme_color_override("font_color", tint)
+	label.modulate = Color.WHITE
+	label.show()
+
+
+func _advance_feedback(delta: float) -> void:
+	if feedback_remaining > 0.0:
+		feedback_remaining = _fade_feedback_label(feedback_label, feedback_remaining - delta)
+	if _prop_feedback_remaining > 0.0:
+		_prop_feedback_remaining = _fade_feedback_label(_prop_feedback_label, _prop_feedback_remaining - delta)
+
+
+func _fade_feedback_label(label: Label, remaining: float) -> float:
+	var time_left: float = maxf(0.0, remaining)
+	label.modulate.a = time_left / FEEDBACK_DURATION_SEC
+	label.visible = time_left > 0.0
+	return time_left
+
+
+func _drive_speed_kmh() -> float:
+	if chart != null and chart.rail_sequence.map_authored:
+		return chart.rail_sequence.speed_mps * 3.6
+	return 11.0
+
+
+func _set_speed(value: float) -> void:
+	speed_kmh = value
+	speed_label.text = "%d km/h" % roundi(value)
+
+
+func _update_score_labels() -> void:
+	combo_label.text = "COMBO %d" % combo
+	score_label.text = "SCORE %d" % score
+
+
+func _on_track_finished() -> void:
+	if editor_mode_active:
+		_stop_editor_preview()
+		return
+	if game_state != GameState.RUNNING and game_state != GameState.PAUSED:
+		return
+	_resolve_rail_events(audio_clock.get_duration_sec())
+	_resolve_track_props(audio_clock.get_duration_sec())
+	if hazard_state == HazardState.CLIFF_FALL: return
+	var saved := Saves.record_level_finished("level%d"%_active_slot, score)
+	game_state = GameState.FINISHED
+	hazard_timer = 0.0
+	_set_hazard_state(HazardState.NORMAL)
+	blue_lever.set_input_enabled(false)
+	pause_button.disabled = true
+	pause_overlay.hide()
+	for node: Chart.ChartNodeData in chart.route_notes(_forecast_route(_rail_decisions)):
+		if not resolved_ids.has(node.id):
+			resolved_ids[node.id] = "miss"
+			miss_count += 1
+	_set_speed(_drive_speed_kmh())
+	_sync_views(audio_clock.get_duration_sec())
+	metronome.reset_state()
+	var grade := "S" if _accuracy() >= 0.95 else ("A" if _accuracy() >= 0.8 else ("B" if _accuracy() >= 0.6 else "C"))
+	result_details.text = "得分  %d\n最高连击  %d\n评级  %s\n正确率  %.1f%%" % [score,max_combo,grade,_accuracy()*100]
+	if saved != OK: result_details.text += "\n进度保存失败"
+	result_overlay.show()
+	UiAnimatorScript.play_overlay_show(self, _result_overlay_root, _result_panel, 0.28, feel_tuning.ui_animations_enabled)
+	audio_clock.play_sfx("result")
+
+
+func _accuracy() -> float:
+	return float(hit_count) / float(chart.nodes.size()) if chart != null and not chart.nodes.is_empty() else 0.0
+
+
+func get_game_state() -> int:
+	return game_state
+
+
+func get_hazard_state() -> int:
+	return hazard_state
+
+
+func get_current_lane() -> int:
+	return current_lane
+
+
+func get_last_feedback_text() -> String:
+	return last_feedback_text
+
+
+func get_stats() -> Dictionary:
+	return {
+		"score": score,
+		"combo": combo,
+		"max_combo": max_combo,
+		"hit_count": hit_count,
+		"wrong_count": wrong_count,
+		"miss_count": miss_count,
+		"prop_hit_count": prop_hit_count,
+		"prop_avoid_count": prop_avoid_count,
+		"total_nodes": chart.nodes.size() if chart != null else 0,
+		"resolved_count": resolved_ids.size(),
+		"accuracy": _accuracy(),
+		"song_time_sec": audio_clock.get_song_time_sec(),
+		"speed_kmh": speed_kmh,
+		"current_lane": current_lane,
+	}
+
+
+func is_start_button_disabled() -> bool:
+	return start_button.disabled
+
+
+func is_result_visible() -> bool:
+	return result_overlay.visible
+
+
+func is_blackout_opaque() -> bool:
+	return blackout_rect.visible and is_equal_approx(blackout_rect.color.a, 1.0)
+
+
+func get_audio_clock() -> Node:
+	return audio_clock
+
+
+func get_world_view() -> Node2D:
+	return world_view
+
+
+func get_blue_lever() -> Control:
+	return blue_lever
+
+
+func get_track_slots() -> Control:
+	return track_slots
+
+
+func get_rhythm_chart() -> Control:
+	return rhythm_chart
+
+
+func get_map_tracker() -> Control:
+	return map_tracker
+
+
+func get_chart() -> Chart:
+	return chart
+
+
+func get_metronome() -> Control:
+	return metronome
+
+
+func get_chart_editor() -> Control:
+	return chart_editor
+
+
+func get_tuning_panel() -> Control:
+	return tuning_panel
+
+
+func get_feel_tuning() -> FeelTuningScript:
+	return feel_tuning
+
+
+func get_perspective_config() -> PerspectiveMathLib.PerspectiveConfig:
+	return perspective_config
+
+
+func _reset_shop_item_run_state() -> void:
+	_gimbal_charges = 1 if Saves.has_item(Saves.ITEM_AUTO_GIMBAL) else 0
+	_mirror_shield_charges = 2 if Saves.has_item(Saves.ITEM_INFINITE_MIRROR) else 0
+	_heliocentric_active = Saves.has_heliocentric_notes()
+	_heliocentric_revive_available = _heliocentric_active
+	_heliocentric_window_active = false
+	_heliocentric_window_remaining = 0.0
+	_heliocentric_cutscene_playing = false
+	_last_fall_event_key = -1
+	_gardening_kit_active = Saves.has_item(Saves.ITEM_GARDENING_KIT)
+	_resolved_rose_ids.clear()
+	_runtime_roses.clear()
+	if _gardening_kit_active and audio_clock != null:
+		var dur := maxf(24.0, audio_clock.get_duration_sec())
+		var idx := 0
+		var t := 2.5
+		while t < dur - 2.0:
+			var lane := (idx % 3) - 1
+			var is_thorn := (idx % 3 == 2)
+			_runtime_roses.append({
+				"id": "rose_%03d" % idx,
+				"time_sec": t,
+				"lane": lane,
+				"kind": "thorn" if is_thorn else "bloom",
+				"hit_delta": -25 if is_thorn else 60,
+				"miss_delta": 15 if is_thorn else 0,
+			})
+			idx += 1
+			t += 3.5
+	if _star_banner_panel != null:
+		_star_banner_panel.hide()
+	if _revive_prompt_panel != null:
+		_revive_prompt_panel.hide()
+	if _revive_cutscene_root != null:
+		_revive_cutscene_root.hide()
+
+
+func _resolve_runtime_roses(song_time: float) -> void:
+	if not _gardening_kit_active or _runtime_roses.is_empty():
+		return
+	var score_before := score
+	var messages: PackedStringArray = []
+	var lost := false
+	for rose: Dictionary in _runtime_roses:
+		var rose_id := str(rose.get("id", ""))
+		if _resolved_rose_ids.has(rose_id):
+			continue
+		if float(rose.get("time_sec", 0.0)) > song_time:
+			break
+		var hit: bool = current_lane == int(rose.get("lane", 0))
+		_resolved_rose_ids[rose_id] = "hit" if hit else "avoided"
+		var delta_val := int(rose.get("hit_delta", 0)) if hit else int(rose.get("miss_delta", 0))
+		if delta_val != 0:
+			var res := Rules.apply_prop_score(score, delta_val, chart.scoring.allow_negative_score if chart != null else false)
+			score = int(res["score"])
+			var actual_delta := int(res["delta"])
+			if str(rose.get("kind", "bloom")) == "thorn":
+				messages.append(("触碰玫瑰荆棘 %+d" if hit else "避开玫瑰荆棘 %+d") % actual_delta)
+			else:
+				messages.append("玫瑰盛放 %+d" % actual_delta)
+			if actual_delta < 0:
+				lost = true
+	if score != score_before:
+		_update_score_labels()
+	if not messages.is_empty():
+		_prop_feedback_remaining = FEEDBACK_DURATION_SEC
+		_set_feedback_label(_prop_feedback_label, " · ".join(messages), Color("#ff6b78") if lost else Color("#ff9fc0"))
+
+
+func _is_mirror_node_or_period(node: Chart.ChartNodeData) -> bool:
+	if node != null and node.ext is Dictionary and bool(node.ext.get("mirror", false)):
+		return true
+	if chart == null or audio_clock == null:
+		return false
+	var now_t := audio_clock.get_song_time_sec()
+	for n: Chart.ChartNodeData in chart.nodes:
+		if n != null and n.ext is Dictionary and bool(n.ext.get("mirror", false)):
+			if absf(n.time_sec - now_t) <= 1.0:
+				return true
+	return false
+
+
+func _is_unassisted_section(song_time: float) -> bool:
+	if chart == null or chart.rail_sequence == null:
+		return true
+	var mode := chart.rail_sequence.mode_at(song_time)
+	if mode != "guided":
+		return true
+	var active := chart.rail_sequence.show_event(song_time)
+	if not active.is_empty() and chart.rail_sequence.is_puzzle_at(song_time, active):
+		return true
+	return false
+
+
+func _build_item_and_unlock_overlays() -> void:
+	_item_fx_layer = _get_layer("ShopItemFxLayer", 35)
+	var root := Control.new()
+	root.name = "ItemFxRoot"
+	root.position = Vector2.ZERO
+	root.size = Vector2(1040, 720)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_item_fx_layer.add_child(root)
+
+	# 1. 开场提示：「群星指引着你。」
+	_star_banner_panel = PanelContainer.new()
+	_star_banner_panel.position = Vector2(300, 120)
+	_star_banner_panel.size = Vector2(440, 62)
+	_star_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var star_sb := StyleBoxFlat.new()
+	star_sb.bg_color = Color(0.06, 0.09, 0.16, 0.88)
+	star_sb.border_color = Color(0.95, 0.85, 0.52, 0.92)
+	star_sb.set_border_width_all(2)
+	star_sb.set_corner_radius_all(10)
+	_star_banner_panel.add_theme_stylebox_override("panel", star_sb)
+	_star_banner_panel.hide()
+	root.add_child(_star_banner_panel)
+
+	_star_banner_label = Label.new()
+	_star_banner_label.text = "群星指引着你。"
+	_star_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_star_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_star_banner_label.add_theme_font_size_override("font_size", 24)
+	_star_banner_label.add_theme_color_override("font_color", Color("#fff2c2"))
+	_star_banner_panel.add_child(_star_banner_label)
+
+	# 2. 日心游记 5 秒主动复活按钮
+	_revive_prompt_panel = PanelContainer.new()
+	_revive_prompt_panel.position = Vector2(280, 520)
+	_revive_prompt_panel.size = Vector2(480, 76)
+	var rev_sb := StyleBoxFlat.new()
+	rev_sb.bg_color = Color(0.07, 0.10, 0.19, 0.94)
+	rev_sb.border_color = Color(1.0, 0.86, 0.45, 0.95)
+	rev_sb.set_border_width_all(2)
+	rev_sb.set_corner_radius_all(10)
+	_revive_prompt_panel.add_theme_stylebox_override("panel", rev_sb)
+	_revive_prompt_panel.hide()
+	root.add_child(_revive_prompt_panel)
+
+	_revive_prompt_btn = Button.new()
+	_revive_prompt_btn.text = "发动「日心游记」复活 (Space / 点击)"
+	_revive_prompt_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_revive_prompt_btn.add_theme_font_size_override("font_size", 20)
+	_revive_prompt_btn.pressed.connect(_trigger_heliocentric_revive)
+	_revive_prompt_panel.add_child(_revive_prompt_btn)
+
+	# 3. 日心游记开大演出覆盖层
+	_revive_cutscene_root = Control.new()
+	_revive_cutscene_root.position = Vector2.ZERO
+	_revive_cutscene_root.size = Vector2(1040, 720)
+	_revive_cutscene_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_revive_cutscene_root.hide()
+	root.add_child(_revive_cutscene_root)
+
+	var sky_bg := ColorRect.new()
+	sky_bg.position = Vector2.ZERO
+	sky_bg.size = Vector2(1040, 720)
+	sky_bg.color = Color(0.03, 0.04, 0.09, 0.96)
+	_revive_cutscene_root.add_child(sky_bg)
+
+	_revive_cutscene_art_box = PanelContainer.new()
+	_revive_cutscene_art_box.position = Vector2(220, 120)
+	_revive_cutscene_art_box.size = Vector2(600, 260)
+	var art_sb := StyleBoxFlat.new()
+	art_sb.bg_color = Color.WHITE
+	art_sb.border_color = Color(0.95, 0.78, 0.35, 1.0)
+	art_sb.set_border_width_all(3)
+	art_sb.set_corner_radius_all(8)
+	_revive_cutscene_art_box.add_theme_stylebox_override("panel", art_sb)
+	_revive_cutscene_art_box.hide()
+	_revive_cutscene_root.add_child(_revive_cutscene_art_box)
+
+	var art_lbl := Label.new()
+	art_lbl.text = "没画完（日心游记 · 开大画面）"
+	art_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	art_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	art_lbl.add_theme_font_size_override("font_size", 28)
+	art_lbl.add_theme_color_override("font_color", Color.RED)
+	_revive_cutscene_art_box.add_child(art_lbl)
+
+	_revive_cutscene_text = Label.new()
+	_revive_cutscene_text.position = Vector2(120, 415)
+	_revive_cutscene_text.size = Vector2(800, 180)
+	_revive_cutscene_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_revive_cutscene_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_revive_cutscene_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_revive_cutscene_text.add_theme_font_size_override("font_size", 28)
+	_revive_cutscene_text.add_theme_color_override("font_color", Color("#f8eed6"))
+	_revive_cutscene_root.add_child(_revive_cutscene_text)
+
+	# 4. 玩家版 F2 制谱器解锁代码弹窗
+	_f2_unlock_root = Control.new()
+	_f2_unlock_root.position = Vector2.ZERO
+	_f2_unlock_root.size = Vector2(1040, 720)
+	_f2_unlock_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_f2_unlock_root.hide()
+	root.add_child(_f2_unlock_root)
+
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1040, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.62)
+	_f2_unlock_root.add_child(dim)
+
+	var modal := PanelContainer.new()
+	modal.position = Vector2(270, 210)
+	modal.size = Vector2(500, 270)
+	var modal_sb := StyleBoxFlat.new()
+	modal_sb.bg_color = Color(0.11, 0.14, 0.17, 0.97)
+	modal_sb.border_color = Color(0.60, 0.86, 0.98, 0.92)
+	modal_sb.set_border_width_all(2)
+	modal_sb.set_corner_radius_all(10)
+	modal_sb.content_margin_left = 22
+	modal_sb.content_margin_right = 22
+	modal_sb.content_margin_top = 18
+	modal_sb.content_margin_bottom = 18
+	modal.add_theme_stylebox_override("panel", modal_sb)
+	_f2_unlock_root.add_child(modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	modal.add_child(vbox)
+
+	var m_title := Label.new()
+	m_title.text = "制谱器解锁（开发者模式）"
+	m_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	m_title.add_theme_font_size_override("font_size", 22)
+	m_title.add_theme_color_override("font_color", Color("#eef6ff"))
+	vbox.add_child(m_title)
+
+	var m_hint := Label.new()
+	m_hint.text = "请输入当前存档「天体接收器模型」提供的解锁代码，验证通过后将永久解锁本存档 F2 制谱器。"
+	m_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m_hint.add_theme_font_size_override("font_size", 14)
+	m_hint.add_theme_color_override("font_color", Color("#b8ccd8"))
+	vbox.add_child(m_hint)
+
+	_f2_code_input = LineEdit.new()
+	_f2_code_input.placeholder_text = "例如：B1-XXXXXX"
+	_f2_code_input.custom_minimum_size = Vector2(0, 38)
+	_f2_code_input.text_submitted.connect(func(_t: String) -> void: _submit_f2_unlock_code())
+	vbox.add_child(_f2_code_input)
+
+	_f2_status_label = Label.new()
+	_f2_status_label.text = ""
+	_f2_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_f2_status_label.add_theme_font_size_override("font_size", 14)
+	_f2_status_label.add_theme_color_override("font_color", Color("#ff9494"))
+	vbox.add_child(_f2_status_label)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 16)
+	vbox.add_child(btn_row)
+
+	var confirm_btn := Button.new()
+	confirm_btn.text = "确认解锁"
+	confirm_btn.custom_minimum_size = Vector2(128, 36)
+	confirm_btn.pressed.connect(_submit_f2_unlock_code)
+	btn_row.add_child(confirm_btn)
+
+	var cancel_btn := Button.new()
+	cancel_btn.text = "取消"
+	cancel_btn.custom_minimum_size = Vector2(100, 36)
+	cancel_btn.pressed.connect(_close_f2_unlock_modal)
+	btn_row.add_child(cancel_btn)
+
+
+func _show_star_opening_banner(message: String) -> void:
+	if _star_banner_panel == null or _star_banner_label == null:
+		return
+	_star_banner_label.text = message
+	_star_banner_panel.modulate.a = 0.0
+	_star_banner_panel.show()
+	var tw := create_tween()
+	tw.tween_property(_star_banner_panel, "modulate:a", 1.0, 0.35)
+	tw.tween_interval(2.4)
+	tw.tween_property(_star_banner_panel, "modulate:a", 0.0, 0.45)
+	tw.tween_callback(_star_banner_panel.hide)
+
+
+func _update_revive_prompt_text() -> void:
+	if _revive_prompt_btn != null:
+		_revive_prompt_btn.text = "发动「日心游记」复活 [Space / 点击] (%.1fs)" % _heliocentric_window_remaining
+
+
+func _trigger_heliocentric_revive() -> void:
+	if not _heliocentric_window_active or not _heliocentric_revive_available or _heliocentric_cutscene_playing:
+		return
+	_heliocentric_window_active = false
+	_heliocentric_revive_available = false
+	_heliocentric_cutscene_playing = true
+	if _revive_prompt_panel != null:
+		_revive_prompt_panel.hide()
+	blue_lever.set_input_enabled(false)
+	audio_clock.set_paused(true)
+
+	if _revive_cutscene_root != null:
+		_revive_cutscene_art_box.hide()
+		_revive_cutscene_root.show()
+		var lines: Array[String] = [
+			"深渊的尽头剩下一片星空。",
+			"星空是寂冷无边的黑暗",
+			"如今，在温暖明亮的余晖下",
+			"我们何去何从？",
+		]
+		for line: String in lines:
+			if not is_instance_valid(self) or not is_inside_tree():
+				return
+			_revive_cutscene_text.text = line
+			await get_tree().create_timer(1.25).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
+		_revive_cutscene_art_box.show()
+		_revive_cutscene_text.text = "群星指引着我。"
+		await get_tree().create_timer(1.6).timeout
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
+		_revive_cutscene_art_box.hide()
+		_revive_cutscene_root.hide()
+
+	# 复活并恢复列车正常运行
+	if _last_fall_event_key >= 0:
+		_rail_decisions[_last_fall_event_key] = "hit"
+		_last_fall_event_key = -1
+	_gap_fall_active = false
+	_gap_fall_anchor = Vector3(INF, INF, INF)
+	hazard_timer = 0.0
+	_set_hazard_state(HazardState.NORMAL)
+	world_view.set_orbit_fall(0.0)
+	var switchman := world_view.get_node_or_null("SwitchmanLayer") as Node2D
+	if switchman != null:
+		switchman.position.y = _actor_y
+	_heliocentric_cutscene_playing = false
+	blue_lever.set_input_enabled(true)
+	audio_clock.set_paused(false)
+	_show_feedback("群星指引着我 · 列车已重回轨道", Color("#ffe99c"))
+
+
+func _open_f2_unlock_modal() -> void:
+	if _f2_unlock_root == null:
+		return
+	_f2_code_input.text = ""
+	_f2_status_label.text = ""
+	_f2_unlock_root.show()
+	_f2_code_input.grab_focus()
+
+
+func _close_f2_unlock_modal() -> void:
+	if _f2_unlock_root != null:
+		_f2_unlock_root.hide()
+
+
+func _submit_f2_unlock_code() -> void:
+	var res := Saves.unlock_chart_editor_with_code(_f2_code_input.text)
+	if bool(res.get("ok", false)):
+		_close_f2_unlock_modal()
+		_show_feedback("制谱器已永久解锁！", Color("#7ff2c2"))
+		set_chart_editor_open(true)
+	else:
+		_f2_status_label.text = "代码错误，请确认当前存档「天体接收器模型」提供的代码。"
+

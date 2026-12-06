@@ -1,0 +1,501 @@
+{
+  "schema_version": 1,
+  "assets": [
+    {
+      "id": "bg_tunnel_base",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_tunnel_base.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "隧道背景底图"
+    },
+    {
+      "id": "bg_ground_base",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_ground_base.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "地面背景底图"
+    },
+    {
+      "id": "bg_left_slope_tile",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_left_slope_tile.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "左侧沿 ↗ 方向透视滚动的景物贴图"
+    },
+    {
+      "id": "bg_right_wall_tile",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_right_wall_tile.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "右侧沿 ↑ 方向透视滚动的墙面贴图"
+    },
+    {
+      "id": "train_front_face",
+      "category": "train",
+      "path": "res://assets/sprites/train/train_front_face.png",
+      "required": true,
+      "source_hint": "IMG_3684 (1).psd",
+      "description": "车头正面"
+    },
+    {
+      "id": "train_roof_body",
+      "category": "train",
+      "path": "res://assets/sprites/train/train_roof_body.png",
+      "required": true,
+      "source_hint": "IMG_3684 (1).psd",
+      "description": "车顶段"
+    },
+    {
+      "id": "train_side_left",
+      "category": "train",
+      "path": "res://assets/sprites/train/train_side_left.png",
+      "required": true,
+      "source_hint": "IMG_3684 (1).psd",
+      "description": "左侧车身"
+    },
+    {
+      "id": "train_side_right",
+      "category": "train",
+      "path": "res://assets/sprites/train/train_side_right.png",
+      "required": true,
+      "source_hint": "IMG_3684 (1).psd",
+      "description": "右侧车身"
+    },
+    {
+      "id": "train_connector",
+      "category": "train",
+      "path": "res://assets/sprites/train/train_connector.png",
+      "required": false,
+      "source_hint": "IMG_3684 (1).psd",
+      "description": "车厢连接节"
+    },
+    {
+      "id": "track_straight_tile",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_straight_tile.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "直轨与枕木循环贴图"
+    },
+    {
+      "id": "track_branch_left",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_branch_left.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "左岔轨"
+    },
+    {
+      "id": "track_branch_right",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_branch_right.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "右岔轨"
+    },
+    {
+      "id": "track_connect_fx",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_connect_fx.png",
+      "required": true,
+      "source_hint": "需新画",
+      "description": "选对时的接轨反馈图"
+    },
+    {
+      "id": "track_cliff_break",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_cliff_break.png",
+      "required": true,
+      "source_hint": "需新画",
+      "description": "选错或漏判时的掉崖断轨表现图"
+    },
+    {
+      "id": "prop_cyan_arch",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_cyan_arch.png",
+      "required": true,
+      "source_hint": "需新画",
+      "description": "青蓝拱门节点部件"
+    },
+    {
+      "id": "prop_yellow_barrier",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_yellow_barrier.png",
+      "required": true,
+      "source_hint": "需新画",
+      "description": "黄色横杆节点部件"
+    },
+    {
+      "id": "prop_track_junction",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_track_junction.png",
+      "required": false,
+      "source_hint": "需新画",
+      "description": "轨道岔口目标件"
+    },
+    {
+      "id": "prop_weed",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_weed.png",
+      "required": false,
+      "source_hint": "T10 新增",
+      "description": "轨道部件：杂草（撞击加分）"
+    },
+    {
+      "id": "prop_bat",
+      "category": "props",
+      "path": "res://assets/sprites/props/prop_bat.png",
+      "required": false,
+      "source_hint": "T10 新增",
+      "description": "轨道部件：蝙蝠（撞击减分）"
+    },
+    {
+      "id": "track_unit_straight",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_unit_straight.png",
+      "required": false,
+      "source_hint": "T4 3D直轨单元",
+      "description": "3D 无限循环单节直轨贴图"
+    },
+    {
+      "id": "track_unit_cliff",
+      "category": "track",
+      "path": "res://assets/sprites/track/track_unit_cliff.png",
+      "required": false,
+      "source_hint": "T4 3D断轨悬崖单元",
+      "description": "3D 断轨悬崖贴图"
+    },
+    {
+      "id": "bg_ground_tile_3d",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_ground_tile_3d.png",
+      "required": false,
+      "source_hint": "T4 3D循环地面",
+      "description": "3D 无限循环地面贴图"
+    },
+    {
+      "id": "bg_side_pillar_left",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_side_pillar_left.png",
+      "required": false,
+      "source_hint": "T4 3D左侧景物",
+      "description": "3D 左侧循环隧道立柱"
+    },
+    {
+      "id": "bg_side_pillar_right",
+      "category": "bg",
+      "path": "res://assets/sprites/bg/bg_side_pillar_right.png",
+      "required": false,
+      "source_hint": "T4 3D右侧景物",
+      "description": "3D 右侧循环隧道立柱与岩堆"
+    },
+    {
+      "id": "ui_metronome_body",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_metronome_body.png",
+      "required": false,
+      "source_hint": "T7 节拍器本体",
+      "description": "节拍器专用外框本体"
+    },
+    {
+      "id": "ui_metronome_needle",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_metronome_needle.png",
+      "required": false,
+      "source_hint": "T7 节拍器摆针",
+      "description": "节拍器专用摆针"
+    },
+    {
+      "id": "switchman_idle_01",
+      "category": "character",
+      "path": "res://assets/sprites/character/switchman_idle_01.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "扳道工待机和飘动帧 1"
+    },
+    {
+      "id": "switchman_idle_02",
+      "category": "character",
+      "path": "res://assets/sprites/character/switchman_idle_02.png",
+      "required": false,
+      "source_hint": "6.psd",
+      "description": "扳道工飘动帧 2"
+    },
+    {
+      "id": "switchman_console_base",
+      "category": "character",
+      "path": "res://assets/sprites/character/switchman_console_base.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "站台道岔底座"
+    },
+    {
+      "id": "switchman_lever_center",
+      "category": "character",
+      "path": "res://assets/sprites/character/switchman_lever_center.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "小拉杆中位"
+    },
+    {
+      "id": "switchman_lever_left",
+      "category": "character",
+      "path": "res://assets/sprites/character/switchman_lever_left.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "小拉杆左扳"
+    },
+    {
+      "id": "switchman_lever_right",
+      "category": "character",
+      "path": "res://assets/sprites/character/switchman_lever_right.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "小拉杆右扳"
+    },
+    {
+      "id": "ui_top_bar_bg",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_top_bar_bg.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "左上站名底栏"
+    },
+    {
+      "id": "ui_pause_btn",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_pause_btn.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "暂停按钮 (||)"
+    },
+    {
+      "id": "ui_map_tracker_frame",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_map_tracker_frame.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "左侧速度下方的地图追踪蓝框"
+    },
+    {
+      "id": "ui_map_tracker_marker",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_map_tracker_marker.png",
+      "required": false,
+      "source_hint": "6.psd",
+      "description": "地图追踪路线或进度指示点"
+    },
+    {
+      "id": "ui_scoreboard_bg",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/hud/ui_scoreboard_bg.png",
+      "required": false,
+      "source_hint": "需新画",
+      "description": "右上角 Combo 下方的总分记分板底框"
+    },
+    {
+      "id": "ui_blue_lever_base",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/lever/ui_blue_lever_base.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "最左侧蓝色拉杆底座"
+    },
+    {
+      "id": "ui_blue_lever_stick_center",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/lever/ui_blue_lever_stick_center.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "蓝色拉杆中位"
+    },
+    {
+      "id": "ui_blue_lever_stick_up",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/lever/ui_blue_lever_stick_up.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "蓝色拉杆上位，对应左"
+    },
+    {
+      "id": "ui_blue_lever_stick_down",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/lever/ui_blue_lever_stick_down.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "蓝色拉杆下位，对应右"
+    },
+    {
+      "id": "ui_slot_box_bg",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/slots/ui_slot_box_bg.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "底部选路槽方框底图"
+    },
+    {
+      "id": "ui_slot_icon_1",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/slots/ui_slot_icon_1.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "1 号槽轨道图标"
+    },
+    {
+      "id": "ui_slot_icon_2",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/slots/ui_slot_icon_2.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "2 号槽轨道图标"
+    },
+    {
+      "id": "ui_slot_icon_3",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/slots/ui_slot_icon_3.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "3 号槽轨道图标"
+    },
+    {
+      "id": "ui_slot_icon_4",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/slots/ui_slot_icon_4.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "4 号槽轨道图标"
+    },
+    {
+      "id": "ui_slot_pointer_triangle",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/slots/ui_slot_pointer_triangle.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "底部倒三角指针 ▼"
+    },
+    {
+      "id": "ui_chart_frame",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/chart/ui_chart_frame.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "右侧双轨谱面窗底框"
+    },
+    {
+      "id": "ui_chart_arrow_left",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/chart/ui_chart_arrow_left.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "下落音符左箭头 ←"
+    },
+    {
+      "id": "ui_chart_arrow_right",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/chart/ui_chart_arrow_right.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "下落音符右箭头 →"
+    },
+    {
+      "id": "ui_chart_judge_line",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/chart/ui_chart_judge_line.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "底部判定线「抵」"
+    },
+    {
+      "id": "ui_chart_bottom_icons",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/chart/ui_chart_bottom_icons.png",
+      "required": false,
+      "source_hint": "6.psd",
+      "description": "谱面底部 4 格图标装饰条"
+    },
+    {
+      "id": "ui_start_btn_normal",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/start_button/ui_start_btn_normal.png",
+      "required": true,
+      "source_hint": "6.psd",
+      "description": "右下角红色启动按钮常态"
+    },
+    {
+      "id": "ui_start_btn_pressed",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/start_button/ui_start_btn_pressed.png",
+      "required": true,
+      "source_hint": "需新画",
+      "description": "右下角红色启动按钮按下或锁定态"
+    },
+    {
+      "id": "ui_result_panel_bg",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/result/ui_result_panel_bg.png",
+      "required": true,
+      "source_hint": "需新画",
+      "description": "结算弹窗底板"
+    },
+    {
+      "id": "ui_result_restart_btn",
+      "category": "ui",
+      "path": "res://assets/sprites/ui/result/ui_result_restart_btn.png",
+      "required": false,
+      "source_hint": "需新画",
+      "description": "结算页重玩按钮"
+    },
+    {
+      "id": "audio_level1_bgm",
+      "category": "audio",
+      "path": "res://assets/audio/bgm/level1_bgm.ogg",
+      "required": true,
+      "source_hint": "需提供音频",
+      "description": "第一关正式 BGM"
+    },
+    {
+      "id": "sfx_start_button",
+      "category": "audio",
+      "path": "res://assets/audio/sfx/sfx_start_button.wav",
+      "required": false,
+      "source_hint": "需提供音频",
+      "description": "红按钮按下音效"
+    },
+    {
+      "id": "sfx_lever_switch",
+      "category": "audio",
+      "path": "res://assets/audio/sfx/sfx_lever_switch.wav",
+      "required": false,
+      "source_hint": "需提供音频",
+      "description": "蓝色拉杆扳动音效"
+    },
+    {
+      "id": "sfx_rail_connect",
+      "category": "audio",
+      "path": "res://assets/audio/sfx/sfx_rail_connect.wav",
+      "required": false,
+      "source_hint": "需提供音频",
+      "description": "接轨加分音效"
+    },
+    {
+      "id": "sfx_cliff_fall",
+      "category": "audio",
+      "path": "res://assets/audio/sfx/sfx_cliff_fall.wav",
+      "required": false,
+      "source_hint": "需提供音频",
+      "description": "掉崖扣分音效"
+    },
+    {
+      "id": "sfx_result_popup",
+      "category": "audio",
+      "path": "res://assets/audio/sfx/sfx_result_popup.wav",
+      "required": false,
+      "source_hint": "需提供音频",
+      "description": "结算弹窗提示音"
+    }
+  ]
+}

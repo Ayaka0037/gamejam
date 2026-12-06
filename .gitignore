@@ -1,8 +1,8 @@
 # Godot 4 local cache & export artifacts
 .godot/
+gamejam/.godot/
 game/.godot/
 *.translation
-export_presets.cfg
 builds/
 dist/
 *.zip

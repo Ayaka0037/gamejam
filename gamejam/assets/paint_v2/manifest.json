@@ -1,0 +1,149 @@
+{
+  "shop_bg": {
+    "x": 316,
+    "y": 0,
+    "w": 724,
+    "h": 720,
+    "opacity": 255
+  },
+  "shop_glow1": {
+    "x": 389,
+    "y": 486,
+    "w": 364,
+    "h": 234,
+    "opacity": 50
+  },
+  "shop_glow2": {
+    "x": 426,
+    "y": 488,
+    "w": 309,
+    "h": 232,
+    "opacity": 67
+  },
+  "shop_items_a": {
+    "x": 396,
+    "y": 73,
+    "w": 603,
+    "h": 647,
+    "opacity": 255
+  },
+  "shop_items_b": {
+    "x": 458,
+    "y": 276,
+    "w": 520,
+    "h": 206,
+    "opacity": 255
+  },
+  "shop_item_focus": {
+    "x": 695,
+    "y": 275,
+    "w": 173,
+    "h": 200,
+    "opacity": 255
+  },
+  "shop_price_tag": {
+    "x": 399,
+    "y": 304,
+    "w": 115,
+    "h": 106,
+    "opacity": 255
+  },
+  "shop_sign": {
+    "x": 317,
+    "y": 330,
+    "w": 112,
+    "h": 364,
+    "opacity": 255
+  },
+  "shop_desc_box": {
+    "x": 172,
+    "y": 119,
+    "w": 323,
+    "h": 218,
+    "opacity": 255
+  },
+  "exit_idle": {
+    "x": 977,
+    "y": 0,
+    "w": 63,
+    "h": 64,
+    "opacity": 255
+  },
+  "exit_open": {
+    "x": 972,
+    "y": 7,
+    "w": 57,
+    "h": 97,
+    "opacity": 255
+  },
+  "reply_bubble_3": {
+    "x": 183,
+    "y": 512,
+    "w": 238,
+    "h": 132,
+    "opacity": 255
+  },
+  "reply_bubble_2": {
+    "x": 180,
+    "y": 509,
+    "w": 237,
+    "h": 132,
+    "opacity": 255
+  },
+  "reply_bubble_1": {
+    "x": 175,
+    "y": 510,
+    "w": 241,
+    "h": 129,
+    "opacity": 255
+  },
+  "mono_bubble_3": {
+    "x": 212,
+    "y": 324,
+    "w": 205,
+    "h": 107,
+    "opacity": 255
+  },
+  "mono_bubble_2": {
+    "x": 209,
+    "y": 322,
+    "w": 207,
+    "h": 109,
+    "opacity": 255
+  },
+  "mono_bubble_1": {
+    "x": 203,
+    "y": 317,
+    "w": 213,
+    "h": 115,
+    "opacity": 255
+  },
+  "credits_bg": {
+    "x": 139,
+    "y": 107,
+    "w": 680,
+    "h": 405,
+    "opacity": 255
+  },
+  "credits_options": {
+    "x": 519,
+    "y": 399,
+    "w": 277,
+    "h": 96,
+    "opacity": 255
+  },
+  "confirm_bg": {
+    "x": 415,
+    "y": 299,
+    "w": 186,
+    "h": 119,
+    "opacity": 255
+  },
+  "confirm_options": {
+    "x": 432,
+    "y": 367,
+    "w": 144,
+    "h": 39,
+    "opacity": 255
+  }
+}

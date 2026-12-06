@@ -1,0 +1,302 @@
+extends "res://scripts/psd_room_art.gd"
+
+const Progress = preload("res://scripts/core/progress_store.gd")
+const StoryEditorOverlay = preload("res://scripts/menu/story_editor_overlay.gd")
+const ROOM := "res://scenes/duty_room.tscn"
+const V2_DIR := "res://assets/paint_v2/"
+var background: TextureRect
+var settings: Control
+var saves: Control
+var confirming: Control
+var credits_page: Control
+var story_editor: Control
+var entering := false
+
+var prompt: Control
+var _prompt_glow_tween: Tween
+var overwrite := false
+var foliage_silhouette: TextureRect
+var _foliage_time := 0.0
+var _glow_tweens: Dictionary = {}
+
+func _ready() -> void:
+	apply_font()
+	background = art(self,"menu22",SCREEN)
+	var glow_rects: Array[Rect2] = [
+		Rect2(3, 3, 112, 41),
+		Rect2(4, 10, 56, 32),
+		Rect2(10, 4, 48, 34),
+	]
+	for i in 3:
+		var area: Rect2 = [Rect2(317,358,119,50),Rect2(317,408,77,50),Rect2(317,458,77,43)][i]
+		var b := hit(self,["开始游戏","继续","设置"][i],area,[enter_level,show_saves,show_settings][i])
+		var shade := art(b,"pressed"+str(i),Rect2(0,0,119,area.size.y))
+		shade.hide()
+		b.button_down.connect(shade.show)
+		b.button_up.connect(shade.hide)
+		var glow := _v2_art(b, "menu_glow_" + str(i), glow_rects[i])
+		var add_mat := CanvasItemMaterial.new()
+		add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		glow.material = add_mat
+		glow.modulate = Color(1.0, 0.97, 0.88, 0.0)
+		_bind_button_glow(b, glow, i)
+	var motes := CPUParticles2D.new()
+	motes.name = "Dust"
+	motes.texture = preload("res://assets/rig/glow.png")
+	motes.position = Vector2(520,394)
+	motes.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	motes.emission_rect_extents = Vector2(515,347)
+	motes.amount = 17
+	motes.lifetime = 7.5
+	motes.preprocess = 7.5
+	motes.direction = Vector2.UP
+	motes.spread = 29
+	motes.gravity = Vector2.ZERO
+	motes.initial_velocity_min = 5
+	motes.initial_velocity_max = 14
+	motes.scale_amount_min = 0.3
+	motes.scale_amount_max = 0.94
+	motes.color_ramp = Gradient.new()
+	motes.color_ramp.offsets = PackedFloat32Array([0.0,0.24,0.66,1.0])
+	motes.color_ramp.colors = PackedColorArray([Color(1,1,1,0),Color.WHITE,Color(1,1,1,0.83),Color(1,1,1,0)])
+	add_child(motes)
+	foliage_silhouette = _v2_art(self, "foliage_foreground", Rect2(-12, 390, 166, 330))
+	foliage_silhouette.pivot_offset = Vector2(36, 330)
+	foliage_silhouette.modulate = Color(0.82, 0.86, 0.80, 0.42)
+	paint(self,"B70")
+	hit(self,"制作信息",Rect2(972,633,64,41),func(): credits_page.show())
+	settings = settings_page()
+	saves = overlay()
+	paint(saves,"B80")
+	art(saves,"papers",Rect2(763,35,97,419))
+	var saves_notebook := _v2_art(saves, "notebook_closed", Rect2(772, 518, 210, 115))
+	saves_notebook.modulate = Color(0.92, 0.90, 0.86, 0.82)
+	var slot_ys: Array[int] = [42, 154, 270, 360]
+	for i in range(1, 5):
+		var data := Progress.load_progress(i)
+		var used := FileAccess.file_exists(Progress.path(i))
+		var slot_y: int = slot_ys[i - 1]
+		var accessible_caption := "存档 %d 第 %d 天 %d 分 %s" % [i, data.story_round, data.best_score, data.stamp] if used else "存档 %d 空存档" % i
+		var slot_btn := hit(saves, accessible_caption, Rect2(758, slot_y - 4, 250, 76), choose.bind(i), false)
+		slot_btn.tooltip_text = data.stamp if used and not str(data.stamp).is_empty() else "空存档"
+		if used:
+			_save_label(saves, "存档 %d" % i, Rect2(866, slot_y + 1, 96, 20), 15, Color("#e8dec8"))
+			_save_label(saves, _format_save_stamp(str(data.stamp)), Rect2(866, slot_y + 22, 96, 18), 13, Color("#d6cab3"))
+			_save_label(saves, "%d 分" % data.best_score, Rect2(866, slot_y + 42, 96, 19), 14, Color("#ddd1bc"))
+			var badge := _v2_art(saves, "b1_badge", Rect2(969, slot_y + 2, 30, 30))
+			badge.pivot_offset = Vector2(15, 15)
+			badge.rotation = -0.08
+			badge.modulate = Color(1.0, 1.0, 1.0, 0.85)
+			_save_label(saves, "第%d天" % data.story_round, Rect2(958, slot_y + 34, 52, 18), 13, Color("#ddd1bc"), HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			_save_label(saves, "空存档", Rect2(866, slot_y + 20, 134, 26), 16, Color(0.867, 0.820, 0.737, 0.78))
+	icon(saves,"cross","关闭",Rect2(973,415,35,39),saves.hide)
+	credits_page = _build_credits_page()
+	prompt = overlay()
+	if _is_authoring_build():
+		story_editor = StoryEditorOverlay.new()
+		add_child(story_editor)
+
+
+func _process(delta: float) -> void:
+	if foliage_silhouette != null:
+		_foliage_time += delta
+		foliage_silhouette.rotation = sin(_foliage_time * 0.85) * 0.022
+		foliage_silhouette.position.x = -12.0 + sin(_foliage_time * 0.6) * 2.0
+
+
+func _tween_glow(idx: int, glow: TextureRect, target_alpha: float, duration: float) -> void:
+	var prev: Tween = _glow_tweens.get(idx)
+	if prev != null and prev.is_valid():
+		prev.kill()
+	var tw := create_tween()
+	tw.tween_property(glow, "modulate:a", target_alpha, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_glow_tweens[idx] = tw
+
+
+func _bind_button_glow(b: Button, glow: TextureRect, idx: int) -> void:
+	var state := {"hovered": false, "pressed": false}
+	b.mouse_entered.connect(func():
+		state["hovered"] = true
+		if not state["pressed"]:
+			_tween_glow(idx, glow, 0.55, 0.16)
+	)
+	b.mouse_exited.connect(func():
+		state["hovered"] = false
+		if not state["pressed"]:
+			_tween_glow(idx, glow, 0.0, 0.20)
+	)
+	b.button_down.connect(func():
+		state["pressed"] = true
+		_tween_glow(idx, glow, 0.95, 0.07)
+	)
+	b.button_up.connect(func():
+		state["pressed"] = false
+		_tween_glow(idx, glow, 0.55 if state["hovered"] else 0.0, 0.12)
+	)
+
+
+func _is_authoring_build() -> bool:
+	return OS.has_feature("editor") or OS.has_feature("authoring") or Progress.is_chart_editor_unlocked()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_authoring_build() or entering or story_editor == null:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
+		if story_editor.visible:
+			story_editor.close_editor()
+		else:
+			story_editor.open_editor()
+		get_viewport().set_input_as_handled()
+
+func _v2_art(parent: Control, filename: String, bounds: Rect2) -> TextureRect:
+	var node := TextureRect.new()
+	var path := V2_DIR + filename + ".png"
+	if ResourceLoader.exists(path):
+		node.texture = load(path)
+	else:
+		var abs_p := ProjectSettings.globalize_path(path)
+		if FileAccess.file_exists(abs_p):
+			var img := Image.load_from_file(abs_p)
+			if img != null and not img.is_empty():
+				node.texture = ImageTexture.create_from_image(img)
+	node.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	node.stretch_mode = TextureRect.STRETCH_SCALE
+	node.mouse_filter = MOUSE_FILTER_IGNORE
+	node.position = bounds.position
+	node.size = bounds.size
+	parent.add_child(node)
+	return node
+
+
+func _save_label(parent: Control, text_value: String, bounds: Rect2, font_size: int, color: Color, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var lbl := Label.new()
+	lbl.text = text_value
+	lbl.position = bounds.position
+	lbl.size = bounds.size
+	lbl.horizontal_alignment = align
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.clip_text = true
+	lbl.mouse_filter = MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	parent.add_child(lbl)
+	return lbl
+
+
+func _format_save_stamp(raw_stamp: String) -> String:
+	var cleaned := raw_stamp.strip_edges()
+	if cleaned.length() >= 16 and cleaned[4] == "-" and cleaned[7] == "-":
+		return cleaned.substr(5, 11)
+	return cleaned
+
+
+func _build_credits_page() -> Control:
+	var page := overlay()
+	var dim := ColorRect.new()
+	dim.size = SCREEN.size
+	dim.color = Color(0.0, 0.0, 0.0, 0.58)
+	page.add_child(dim)
+	_v2_art(page, "credits_bg", Rect2(139, 107, 680, 405))
+	var b2_title := _v2_art(page, "title_huayuanlu_b2", Rect2(142, 18, 180, 90))
+	var ink_mat := ShaderMaterial.new()
+	ink_mat.shader = Shader.new()
+	ink_mat.shader.code = "shader_type canvas_item; void fragment() { vec4 tex = texture(TEXTURE, UV); COLOR = vec4(0.95, 0.92, 0.84, tex.a * COLOR.a); }"
+	b2_title.material = ink_mat
+	b2_title.modulate.a = 0.88
+	_v2_art(page, "credits_options", Rect2(519, 399, 277, 96))
+	hit(page, "关闭主创说明1", Rect2(519, 399, 277, 48), page.hide)
+	hit(page, "关闭主创说明2", Rect2(519, 447, 277, 48), page.hide)
+	return page
+
+
+func dismiss():
+	if _prompt_glow_tween != null and _prompt_glow_tween.is_valid():
+		_prompt_glow_tween.kill()
+	prompt.hide()
+
+func ask(title:String, option:String, action:Callable, cancel_action:Callable = dismiss):
+	if _prompt_glow_tween != null and _prompt_glow_tween.is_valid():
+		_prompt_glow_tween.kill()
+	for child in prompt.get_children():
+		prompt.remove_child(child)
+		child.queue_free()
+	var dim := ColorRect.new()
+	dim.size = SCREEN.size
+	dim.color = Color(0.0, 0.0, 0.0, 0.45)
+	prompt.add_child(dim)
+	hit(prompt, "关闭弹窗", SCREEN, dismiss)
+	var glow := _v2_art(prompt, "confirm_glow", Rect2(386, 265, 268, 190))
+	var add_mat := CanvasItemMaterial.new()
+	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	glow.material = add_mat
+	glow.modulate = Color(0.86, 0.94, 1.0, 0.24)
+	_prompt_glow_tween = create_tween().set_loops()
+	_prompt_glow_tween.tween_property(glow, "modulate:a", 0.36, 1.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_prompt_glow_tween.tween_property(glow, "modulate:a", 0.16, 1.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_v2_art(prompt, "confirm_bg", Rect2(427, 300, 186, 119))
+	_v2_art(prompt, "confirm_options", Rect2(459, 366, 122, 33))
+	if not title.is_empty():
+		var lbl := Label.new()
+		lbl.text = title
+		lbl.position = Vector2(320, 260)
+		lbl.size = Vector2(400, 32)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.add_theme_font_size_override("font_size", 18)
+		lbl.add_theme_color_override("font_color", Color("#f6f0de"))
+		lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+		lbl.add_theme_constant_override("shadow_offset_x", 1)
+		lbl.add_theme_constant_override("shadow_offset_y", 1)
+		lbl.mouse_filter = MOUSE_FILTER_IGNORE
+		prompt.add_child(lbl)
+	hit(prompt, option, Rect2(445, 358, 74, 42), action)
+	hit(prompt, "否", Rect2(521, 358, 74, 42), cancel_action)
+	prompt.show()
+
+func show_settings():
+	settings.show()
+
+func show_saves():
+	overwrite = false
+	saves.show()
+
+func choose(i:int):
+	if overwrite:
+		ask("覆盖存档 %d？原进度将丢失" % i,"确认覆盖",begin.bind(i,true))
+	elif FileAccess.file_exists(Progress.path(i)):
+		begin(i,false)
+
+func fresh():
+	dismiss()
+	var i := Progress.empty()
+	if i == 0:
+		overwrite = true
+		saves.show()
+	else:
+		begin(i,true)
+
+func enter_level():
+	if Progress.recent() == 0:
+		fresh()
+	else:
+		ask("", "继续上次", begin.bind(Progress.recent(), false), fresh)
+
+func begin(i:int,fresh_game:bool):
+	if entering: return
+	Progress.current = i
+	if fresh_game and Progress.save_progress({}) != OK:
+		ask("保存失败","返回",dismiss)
+		return
+	Progress.remember(i)
+	entering = true
+	overlay().show()
+	prompt.hide()
+	saves.hide()
+	get_tree().set_meta("from_title",true)
+	for pose in [22,23,26]:
+		background.texture = load(PAINT+"menu%d.png"%pose)
+		await get_tree().create_timer({22:0.7,23:0.8,26:1.0}[pose]).timeout
+	fade_to(ROOM)
