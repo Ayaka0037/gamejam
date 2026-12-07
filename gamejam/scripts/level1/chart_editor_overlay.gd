@@ -138,6 +138,13 @@ const CHART_MODE_LABELS: PackedStringArray = [
 	"单轨送客 (monorail_dropoff)",
 	"主页回合 (home_turns)",
 ]
+const DROPOFF_TYPE_IDS: PackedStringArray = ["dropoff", "forward", "backward", "blackout"]
+const DROPOFF_TYPE_LABELS: PackedStringArray = [
+	"送客/车灯 (dropoff)",
+	"向前音符 (forward)",
+	"向后音符 (backward)",
+	"黑屏节点 (blackout)",
+]
 const MIRROR_DIR_IDS: PackedStringArray = Chart.VALID_MIRROR_DIRS
 const MIRROR_DIR_LABELS: PackedStringArray = ["左分裂 (left)", "右分裂 (right)"]
 const MIRROR_ACCEPT_IDS: PackedStringArray = Chart.VALID_MIRROR_ACCEPTS
@@ -299,6 +306,7 @@ class TimelineTrackControl extends Control:
 	signal rail_marker_selected(kind: String, index: int, time: float)
 	signal home_turn_selected(turn_index: int, time_sec: float)
 	signal dropoff_selected(dropoff_index: int, time_sec: float)
+	signal dropoff_quick_placed(time_sec: float)
 	var markers: Array[Dictionary] = []
 	var selected_marker := ""
 
@@ -346,6 +354,11 @@ class TimelineTrackControl extends Control:
 							accept_event()
 							return
 					if chart_ref != null and chart_ref.chart_mode == "monorail_dropoff":
+						if mb.shift_pressed:
+							dropoff_quick_placed.emit(clicked_time)
+							queue_redraw()
+							accept_event()
+							return
 						var hit_dropoff: int = _pick_dropoff_at(mb.position)
 						if hit_dropoff >= 0:
 							selected_dropoff_index = hit_dropoff
@@ -560,21 +573,79 @@ class TimelineTrackControl extends Control:
 					draw_circle(Vector2(px_prop, py), r + 1.0, Color.WHITE)
 				draw_colored_polygon(diamond, pcol)
 
-			# 单轨送客模式：在转向行绘制送客节点区间（预告拍 -> 目标拍）
+			# 单轨送客模式：黑屏段落分区、方向音符（向前/向后）、轨道侧面送客/车灯节点（站台灯标号 1,2,3...）
 			if chart_ref.chart_mode == "monorail_dropoff":
 				var beat_s: float = chart_ref.get_beat_sec()
+				# 1) 绘制由黑屏节点切分的段落背景
+				var seg_starts: Array[float] = [0.0]
+				for dn_b: Dictionary in chart_ref.dropoff_nodes:
+					if str(dn_b.get("node_type", "dropoff")) == "blackout":
+						seg_starts.append(float(dn_b.get("target_beat", 0.0)) * beat_s)
+				seg_starts.append(safe_duration)
+				for si: int in range(seg_starts.size() - 1):
+					var sx0: float = _time_to_x(seg_starts[si])
+					var sx1: float = _time_to_x(seg_starts[si + 1])
+					if sx1 > sx0 + 2.0:
+						var band_c := Color(0.14, 0.28, 0.38, 0.14) if si % 2 == 0 else Color(0.24, 0.20, 0.42, 0.16)
+						draw_rect(Rect2(sx0, NODE_TOP, sx1 - sx0, rect.size.y - NODE_TOP - 2.0), band_c, true)
+						if font != null and sx1 - sx0 >= 36.0:
+							draw_string(font, Vector2(sx0 + 4.0, rect.size.y - 4.0), "第%d段" % (si + 1), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 9, Color(0.75, 0.88, 0.96, 0.72))
+
+				var auto_pnum := 1
+				var last_seg_idx := -1
 				for idx: int in range(chart_ref.dropoff_nodes.size()):
 					var dn: Dictionary = chart_ref.dropoff_nodes[idx]
-					var cue_x: float = _time_to_x(float(dn.get("cue_beat", 0.0)) * beat_s)
-					var tgt_x: float = _time_to_x(float(dn.get("target_beat", 0.0)) * beat_s)
+					var ntype: String = str(dn.get("node_type", "dropoff"))
+					var cue_t: float = float(dn.get("cue_beat", 0.0)) * beat_s
+					var tgt_t: float = float(dn.get("target_beat", 0.0)) * beat_s
+					var cue_x: float = _time_to_x(cue_t)
+					var tgt_x: float = _time_to_x(tgt_t)
 					var is_dsel: bool = idx == selected_dropoff_index
-					var dcol := Color(0.24, 0.88, 1.0, 0.85) if str(dn.get("direction", "left")) == "left" else Color(1.0, 0.78, 0.24, 0.85)
-					draw_rect(Rect2(minf(cue_x, tgt_x), node_top + 2.0, maxf(4.0, absf(tgt_x - cue_x)), 13.0), Color(dcol, 0.32), true)
-					draw_line(Vector2(tgt_x, node_top), Vector2(tgt_x, PROP_TOP - 1.0), Color.WHITE if is_dsel else dcol, 2.2 if is_dsel else 1.5)
-					draw_circle(Vector2(tgt_x, node_cy), 6.0 if is_dsel else 4.5, dcol)
-					if font != null:
-						var tag := "%s%s" % [str(dn.get("passenger", "")).left(4), "←" if str(dn.get("direction", "left")) == "left" else "→"]
-						draw_string(font, Vector2(tgt_x + 6.0, node_top + 13.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(1.0, 0.96, 0.84, 0.95))
+					var cur_seg_idx := 0
+					for si2: int in range(1, seg_starts.size() - 1):
+						if tgt_t >= seg_starts[si2] - 0.001:
+							cur_seg_idx = si2
+					if cur_seg_idx != last_seg_idx:
+						last_seg_idx = cur_seg_idx
+						auto_pnum = 1
+
+					if ntype == "blackout":
+						var dur_s: float = maxf(0.1, float(dn.get("duration_sec", 1.0)))
+						var end_x: float = _time_to_x(tgt_t + dur_s)
+						var bw: float = maxf(8.0, end_x - tgt_x)
+						draw_rect(Rect2(tgt_x, NODE_TOP, bw, rect.size.y - NODE_TOP - 2.0), Color(0.08, 0.05, 0.14, 0.86), true)
+						draw_rect(Rect2(tgt_x, NODE_TOP, bw, rect.size.y - NODE_TOP - 2.0), Color.WHITE if is_dsel else Color(0.76, 0.48, 1.0, 0.95), false, 2.0 if is_dsel else 1.4)
+						if font != null:
+							var ord_txt: String = str(dn.get("segment_light_order", "")).strip_edges()
+							var blbl := "黑屏%.1fs%s" % [dur_s, (" [%s]" % ord_txt) if not ord_txt.is_empty() else ""]
+							draw_string(font, Vector2(tgt_x + 4.0, NODE_TOP + 13.0), blbl, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(0.90, 0.76, 1.0, 0.98))
+					elif ntype in ["forward", "backward"]:
+						var is_fwd := ntype == "forward"
+						var ncol := Color(0.24, 0.94, 0.86, 0.95) if is_fwd else Color(1.0, 0.56, 0.24, 0.95)
+						draw_rect(Rect2(minf(cue_x, tgt_x), node_top + 3.0, maxf(4.0, absf(tgt_x - cue_x)), 10.0), Color(ncol, 0.22), true)
+						draw_line(Vector2(tgt_x, node_top), Vector2(tgt_x, PROP_TOP - 1.0), Color.WHITE if is_dsel else ncol, 2.2 if is_dsel else 1.5)
+						var tri := PackedVector2Array([
+							Vector2(tgt_x + (6.0 if is_fwd else -6.0), node_cy),
+							Vector2(tgt_x - (4.0 if is_fwd else -4.0), node_cy - 5.0),
+							Vector2(tgt_x - (4.0 if is_fwd else -4.0), node_cy + 5.0),
+						])
+						draw_colored_polygon(tri, Color.WHITE if is_dsel else ncol)
+						if font != null:
+							draw_string(font, Vector2(tgt_x + 7.0, node_top + 13.0), ">>向前" if is_fwd else "<<向后", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, ncol)
+					else:
+						var pnum: int = int(dn.get("platform_number", 0))
+						if pnum <= 0:
+							pnum = auto_pnum
+						auto_pnum += 1
+						var is_left_side: bool = str(dn.get("direction", "left")) == "left"
+						var side_y: float = PROP_TOP + (8.0 if is_left_side else 28.0)
+						var dcol := Color(0.32, 0.88, 1.0, 0.95) if is_left_side else Color(1.0, 0.84, 0.28, 0.95)
+						draw_rect(Rect2(minf(cue_x, tgt_x), side_y - 5.0, maxf(4.0, absf(tgt_x - cue_x)), 10.0), Color(dcol, 0.24), true)
+						draw_circle(Vector2(tgt_x, side_y), 7.5 if is_dsel else 6.0, Color.WHITE if is_dsel else dcol)
+						if font != null:
+							var cid := str(dn.get("car_light_id", "")).strip_edges()
+							var tag := "#%d %s" % [pnum, cid if not cid.is_empty() else str(dn.get("station", "")).left(4)]
+							draw_string(font, Vector2(tgt_x + 9.0, side_y + 4.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(1.0, 0.96, 0.84, 0.95))
 
 			# 主页回合模式：可视化绘制换手点与“主角/玩家”归属区间
 			if chart_ref.chart_mode == "home_turns":
@@ -722,14 +793,20 @@ class TimelineTrackControl extends Control:
 		return best_idx
 
 	func _pick_dropoff_at(pos: Vector2) -> int:
-		if chart_ref == null or chart_ref.dropoff_nodes.is_empty() or pos.y < NODE_TOP or pos.y >= PROP_TOP:
+		if chart_ref == null or chart_ref.dropoff_nodes.is_empty() or pos.y < NODE_TOP:
 			return -1
 		var beat_s: float = chart_ref.get_beat_sec()
 		var best_idx: int = -1
-		var best_dist: float = 12.0
+		var best_dist: float = 14.0
 		for i: int in range(chart_ref.dropoff_nodes.size()):
-			var t_sec: float = float(chart_ref.dropoff_nodes[i].get("target_beat", 0.0)) * beat_s
-			var dist: float = absf(_time_to_x(t_sec) - pos.x)
+			var dn: Dictionary = chart_ref.dropoff_nodes[i]
+			var t_sec: float = float(dn.get("target_beat", 0.0)) * beat_s
+			var tx: float = _time_to_x(t_sec)
+			if str(dn.get("node_type", "dropoff")) == "blackout":
+				var ex: float = _time_to_x(t_sec + maxf(0.1, float(dn.get("duration_sec", 1.0))))
+				if pos.x >= tx - 4.0 and pos.x <= maxf(tx + 8.0, ex) + 4.0:
+					return i
+			var dist: float = absf(tx - pos.x)
 			if dist <= best_dist:
 				best_dist = dist
 				best_idx = i
@@ -847,16 +924,23 @@ var _selected_prop_label: Label
 
 # 单轨送客节点编辑控件 (Tab 5)
 var _dropoff_picker: OptionButton
+var _dropoff_type_option: OptionButton
 var _dropoff_passenger_edit: LineEdit
 var _dropoff_station_edit: LineEdit
 var _dropoff_cue_spin: SpinBox
 var _dropoff_target_spin: SpinBox
 var _dropoff_dir_option: OptionButton
+var _dropoff_platform_spin: SpinBox
+var _dropoff_car_light_edit: LineEdit
+var _dropoff_duration_spin: SpinBox
+var _dropoff_order_edit: LineEdit
 var _dropoff_expr_edit: LineEdit
 var _dropoff_dialogue_edit: LineEdit
 var _dropoff_light_check: CheckBox
 var _dropoff_apply_btn: Button
 var _dropoff_delete_btn: Button
+var _dropoff_detail_row: HBoxContainer
+var _dropoff_blackout_row: HBoxContainer
 
 # 主页回合编辑控件 (Tab 6)
 var _home_turn_picker: OptionButton
@@ -1930,6 +2014,11 @@ func _build_bottom_dock() -> void:
 	_timeline_track.rail_marker_selected.connect(_on_rail_marker_selected)
 	_timeline_track.home_turn_selected.connect(_on_timeline_home_turn_selected)
 	_timeline_track.dropoff_selected.connect(_on_timeline_dropoff_selected)
+	_timeline_track.dropoff_quick_placed.connect(func(t_sec: float) -> void:
+		if _dropoff_type_option != null:
+			var tid := DROPOFF_TYPE_IDS[clampi(_dropoff_type_option.selected, 0, DROPOFF_TYPE_IDS.size() - 1)]
+			_quick_add_dropoff_type(tid, t_sec)
+	)
 	_timeline_track.brush_painted.connect(_on_timeline_brush_painted)
 	_timeline_track.visual_lane_picked.connect(func(lane: int) -> void:
 		_selected_visual_lane = lane
@@ -2340,15 +2429,42 @@ func _build_metronome_editor(parent: VBoxContainer) -> void:
 
 func _build_dropoff_editor(parent: VBoxContainer) -> void:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 3)
 	parent.add_child(box)
 	_tab_panels.append(box)
 
+	# Row 0: 时间轴快捷放置栏（时间轴为主流程）
+	var quick_row := HBoxContainer.new()
+	quick_row.add_theme_constant_override("separation", 6)
+	box.add_child(quick_row)
+
+	quick_row.add_child(_make_label("时间轴快捷放置 (Shift+左键):", 11, Color(0.75, 0.92, 1.0)))
+	var q_fwd := _make_button("+ 向前音符 >>", Color(0.14, 0.52, 0.56, 0.98), 110.0)
+	q_fwd.pressed.connect(func() -> void: _quick_add_dropoff_type("forward"))
+	quick_row.add_child(q_fwd)
+
+	var q_bwd := _make_button("+ 向后音符 <<", Color(0.68, 0.36, 0.16, 0.98), 110.0)
+	q_bwd.pressed.connect(func() -> void: _quick_add_dropoff_type("backward"))
+	quick_row.add_child(q_bwd)
+
+	var q_drop := _make_button("+ 送客/车灯", Color(0.20, 0.54, 0.34, 0.98), 96.0)
+	q_drop.pressed.connect(func() -> void: _quick_add_dropoff_type("dropoff"))
+	quick_row.add_child(q_drop)
+
+	var q_blk := _make_button("+ 黑屏节点(分段)", Color(0.42, 0.24, 0.62, 0.98), 120.0)
+	q_blk.pressed.connect(func() -> void: _quick_add_dropoff_type("blackout"))
+	quick_row.add_child(q_blk)
+
+	var renum_btn := _make_button("重排站台灯号", Color(0.26, 0.38, 0.52, 0.96), 104.0)
+	renum_btn.pressed.connect(_renumber_dropoff_platforms)
+	quick_row.add_child(renum_btn)
+
+	# Row 1: 节点选择、类型、拍数、方向
 	var row1 := HBoxContainer.new()
 	row1.add_theme_constant_override("separation", 6)
 	box.add_child(row1)
 
-	_dropoff_picker = _make_option([], 160.0)
+	_dropoff_picker = _make_option([], 170.0)
 	_dropoff_picker.name = "DropoffNodePicker"
 	_dropoff_picker.item_selected.connect(func(i: int) -> void:
 		_selected_dropoff_index = i - 1
@@ -2359,24 +2475,18 @@ func _build_dropoff_editor(parent: VBoxContainer) -> void:
 	)
 	row1.add_child(_dropoff_picker)
 
-	row1.add_child(_make_label("乘客", 12, Color(0.95, 0.90, 0.72)))
-	_dropoff_passenger_edit = LineEdit.new()
-	_dropoff_passenger_edit.placeholder_text = "乘客名"
-	_dropoff_passenger_edit.custom_minimum_size = Vector2(96.0, 28.0)
-	row1.add_child(_dropoff_passenger_edit)
-
-	row1.add_child(_make_label("站点", 12, Color(0.95, 0.90, 0.72)))
-	_dropoff_station_edit = LineEdit.new()
-	_dropoff_station_edit.placeholder_text = "站名"
-	_dropoff_station_edit.custom_minimum_size = Vector2(96.0, 28.0)
-	row1.add_child(_dropoff_station_edit)
+	_dropoff_type_option = _make_option(DROPOFF_TYPE_LABELS, 146.0)
+	_dropoff_type_option.item_selected.connect(func(_i: int) -> void:
+		_update_dropoff_type_controls()
+	)
+	row1.add_child(_dropoff_type_option)
 
 	row1.add_child(_make_label("预告拍", 12, Color(0.75, 0.92, 1.0)))
 	_dropoff_cue_spin = SpinBox.new()
 	_dropoff_cue_spin.min_value = 0.0
 	_dropoff_cue_spin.max_value = 9999.0
 	_dropoff_cue_spin.step = 0.25
-	_dropoff_cue_spin.custom_minimum_size = Vector2(74.0, 28.0)
+	_dropoff_cue_spin.custom_minimum_size = Vector2(70.0, 26.0)
 	row1.add_child(_dropoff_cue_spin)
 
 	row1.add_child(_make_label("目标拍", 12, Color(0.75, 0.92, 1.0)))
@@ -2384,10 +2494,10 @@ func _build_dropoff_editor(parent: VBoxContainer) -> void:
 	_dropoff_target_spin.min_value = 0.0
 	_dropoff_target_spin.max_value = 9999.0
 	_dropoff_target_spin.step = 0.25
-	_dropoff_target_spin.custom_minimum_size = Vector2(74.0, 28.0)
+	_dropoff_target_spin.custom_minimum_size = Vector2(70.0, 26.0)
 	row1.add_child(_dropoff_target_spin)
 
-	var grab_beat_btn := _make_button("取当前拍", Color(0.24, 0.42, 0.56, 0.96), 74.0)
+	var grab_beat_btn := _make_button("取当前拍", Color(0.24, 0.42, 0.56, 0.96), 72.0)
 	grab_beat_btn.pressed.connect(func() -> void:
 		if _chart == null:
 			return
@@ -2398,51 +2508,89 @@ func _build_dropoff_editor(parent: VBoxContainer) -> void:
 	)
 	row1.add_child(grab_beat_btn)
 
-	_dropoff_dir_option = _make_option(DIRECTION_LABELS, 76.0)
-	row1.add_child(_dropoff_dir_option)
+	var add_dn_btn := _make_button("+ 新增", Color(0.18, 0.54, 0.36, 0.98), 66.0)
+	add_dn_btn.pressed.connect(_add_dropoff_node)
+	row1.add_child(add_dn_btn)
+
+	_dropoff_apply_btn = _make_button("应用", Color(0.16, 0.48, 0.62, 0.98), 58.0)
+	_dropoff_apply_btn.pressed.connect(_apply_dropoff_node)
+	row1.add_child(_dropoff_apply_btn)
+
+	_dropoff_delete_btn = _make_button("删除", Color(0.56, 0.22, 0.24, 0.95), 58.0)
+	_dropoff_delete_btn.pressed.connect(_delete_dropoff_node)
+	row1.add_child(_dropoff_delete_btn)
+
+	# Row 2A: 送客/车灯专属属性（站台灯标号、车灯ID、轨道侧、站名、表情、对白）
+	_dropoff_detail_row = HBoxContainer.new()
+	_dropoff_detail_row.add_theme_constant_override("separation", 5)
+	box.add_child(_dropoff_detail_row)
+
+	_dropoff_detail_row.add_child(_make_label("灯号", 12, Color(1.0, 0.90, 0.56)))
+	_dropoff_platform_spin = SpinBox.new()
+	_dropoff_platform_spin.min_value = 1
+	_dropoff_platform_spin.max_value = 99
+	_dropoff_platform_spin.step = 1
+	_dropoff_platform_spin.value = 1
+	_dropoff_platform_spin.custom_minimum_size = Vector2(60.0, 26.0)
+	_dropoff_detail_row.add_child(_dropoff_platform_spin)
+
+	_dropoff_detail_row.add_child(_make_label("车灯ID", 12, Color(0.95, 0.90, 0.72)))
+	_dropoff_car_light_edit = LineEdit.new()
+	_dropoff_car_light_edit.placeholder_text = "车灯/乘客ID"
+	_dropoff_car_light_edit.custom_minimum_size = Vector2(88.0, 26.0)
+	_dropoff_detail_row.add_child(_dropoff_car_light_edit)
+
+	_dropoff_passenger_edit = LineEdit.new()
+	_dropoff_passenger_edit.placeholder_text = "乘客名"
+	_dropoff_passenger_edit.custom_minimum_size = Vector2(76.0, 26.0)
+	_dropoff_detail_row.add_child(_dropoff_passenger_edit)
+
+	_dropoff_station_edit = LineEdit.new()
+	_dropoff_station_edit.placeholder_text = "站名"
+	_dropoff_station_edit.custom_minimum_size = Vector2(78.0, 26.0)
+	_dropoff_detail_row.add_child(_dropoff_station_edit)
+
+	_dropoff_dir_option = _make_option(DIRECTION_LABELS, 70.0)
+	_dropoff_detail_row.add_child(_dropoff_dir_option)
 
 	_dropoff_light_check = CheckBox.new()
 	_dropoff_light_check.focus_mode = Control.FOCUS_NONE
-	_dropoff_light_check.text = "车站灯"
-	row1.add_child(_dropoff_light_check)
+	_dropoff_light_check.button_pressed = true
+	_dropoff_light_check.text = "亮灯"
+	_dropoff_detail_row.add_child(_dropoff_light_check)
 
-	var row2 := HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 6)
-	box.add_child(row2)
-
-	row2.add_child(_make_label("表情", 12, Color(0.86, 0.92, 0.98)))
 	_dropoff_expr_edit = LineEdit.new()
-	_dropoff_expr_edit.placeholder_text = "表情ID"
-	_dropoff_expr_edit.custom_minimum_size = Vector2(104.0, 28.0)
-	row2.add_child(_dropoff_expr_edit)
+	_dropoff_expr_edit.placeholder_text = "表情(happy)"
+	_dropoff_expr_edit.custom_minimum_size = Vector2(84.0, 26.0)
+	_dropoff_detail_row.add_child(_dropoff_expr_edit)
 
-	row2.add_child(_make_label("对白", 12, Color(0.86, 0.92, 0.98)))
 	_dropoff_dialogue_edit = LineEdit.new()
-	_dropoff_dialogue_edit.placeholder_text = "乘客到站对白..."
+	_dropoff_dialogue_edit.placeholder_text = "到站对白..."
 	_dropoff_dialogue_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_dropoff_dialogue_edit.custom_minimum_size = Vector2(180.0, 28.0)
-	row2.add_child(_dropoff_dialogue_edit)
+	_dropoff_dialogue_edit.custom_minimum_size = Vector2(140.0, 26.0)
+	_dropoff_detail_row.add_child(_dropoff_dialogue_edit)
 
-	var add_dn_btn := _make_button("+ 新增送客节点", Color(0.18, 0.54, 0.36, 0.98), 116.0)
-	add_dn_btn.pressed.connect(_add_dropoff_node)
-	row2.add_child(add_dn_btn)
+	# Row 2B: 黑屏节点专属属性（自定义时长 + 新段落站台灯顺序/触发配置）
+	_dropoff_blackout_row = HBoxContainer.new()
+	_dropoff_blackout_row.add_theme_constant_override("separation", 8)
+	_dropoff_blackout_row.visible = false
+	box.add_child(_dropoff_blackout_row)
 
-	_dropoff_apply_btn = _make_button("应用修改", Color(0.16, 0.48, 0.62, 0.98), 80.0)
-	_dropoff_apply_btn.pressed.connect(_apply_dropoff_node)
-	row2.add_child(_dropoff_apply_btn)
+	_dropoff_blackout_row.add_child(_make_label("黑屏时长(秒)", 12, Color(0.88, 0.72, 1.0)))
+	_dropoff_duration_spin = SpinBox.new()
+	_dropoff_duration_spin.min_value = 0.1
+	_dropoff_duration_spin.max_value = 20.0
+	_dropoff_duration_spin.step = 0.1
+	_dropoff_duration_spin.value = 1.0
+	_dropoff_duration_spin.custom_minimum_size = Vector2(82.0, 26.0)
+	_dropoff_blackout_row.add_child(_dropoff_duration_spin)
 
-	_dropoff_delete_btn = _make_button("删除节点", Color(0.56, 0.22, 0.24, 0.95), 80.0)
-	_dropoff_delete_btn.pressed.connect(_delete_dropoff_node)
-	row2.add_child(_dropoff_delete_btn)
-
-	var add_st_btn := _make_button("+ 放置车站元件", Color(0.72, 0.54, 0.14, 0.98), 118.0)
-	add_st_btn.pressed.connect(func() -> void:
-		_selected_prop_type = "station"
-		_selected_prop_lane = 0
-		_selected_prop_station_light = _dropoff_light_check.button_pressed
-		add_track_prop_at_current_time("station", 0, 0, 0)
-	)
-	row2.add_child(add_st_btn)
+	_dropoff_blackout_row.add_child(_make_label("新段落站台灯顺序(触发配置)", 12, Color(0.75, 0.92, 1.0)))
+	_dropoff_order_edit = LineEdit.new()
+	_dropoff_order_edit.placeholder_text = "例如: 1,2,3 (留空则按该段送客节点自动排序)"
+	_dropoff_order_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dropoff_order_edit.custom_minimum_size = Vector2(260.0, 26.0)
+	_dropoff_blackout_row.add_child(_dropoff_order_edit)
 
 
 func _build_home_turns_editor(parent: VBoxContainer) -> void:
@@ -2585,7 +2733,7 @@ func _switch_tab(tab_idx: int) -> void:
 		_tab_panels[i].visible = (i == _active_tab_index)
 		_tab_buttons[i].modulate = Color(1.0, 1.0, 1.0, 1.0) if i == _active_tab_index else Color(0.68, 0.74, 0.82, 0.88)
 	if _bottom_panel != null:
-		var dock_h: float = BOTTOM_BAR_HEIGHT + 34.0 if _active_tab_index in [3, 5] else BOTTOM_BAR_HEIGHT
+		var dock_h: float = BOTTOM_BAR_HEIGHT + (56.0 if _active_tab_index == 5 else (34.0 if _active_tab_index == 3 else 0.0))
 		_bottom_panel.position = Vector2(0.0, VIEWPORT_SIZE.y - dock_h)
 		_bottom_panel.size = Vector2(VIEWPORT_SIZE.x, dock_h)
 	_refresh_ui()
@@ -2596,6 +2744,8 @@ func _on_chart_mode_selected(index: int) -> void:
 		return
 	var mode: String = CHART_MODE_IDS[clampi(index, 0, CHART_MODE_IDS.size() - 1)]
 	_chart.chart_mode = mode
+	if mode == "monorail_dropoff" and (_chart.bgm_path.is_empty() or _chart.bgm_path.ends_with("level1_bgm.ogg")):
+		_chart.bgm_path = "res://assets/audio/bgm/level2_bgm.mp3"
 	if mode == "home_turns" and not _chart.home_turns.is_empty():
 		_chart.rebuild_home_turn_actors(_duration_sec)
 	_apply_chart_mode_visibility()
@@ -2693,22 +2843,57 @@ func _update_prop_type_controls() -> void:
 	_prop_station_light_check.visible = is_station
 
 
+func _update_dropoff_type_controls() -> void:
+	if _dropoff_type_option == null:
+		return
+	var tid := DROPOFF_TYPE_IDS[clampi(_dropoff_type_option.selected, 0, DROPOFF_TYPE_IDS.size() - 1)]
+	if _dropoff_detail_row != null:
+		_dropoff_detail_row.visible = (tid == "dropoff")
+	if _dropoff_blackout_row != null:
+		_dropoff_blackout_row.visible = (tid == "blackout")
+
+
+func _next_platform_number_at(target_beat: float) -> int:
+	if _chart == null:
+		return 1
+	var seg_start := 0.0
+	for dn: Dictionary in _chart.dropoff_nodes:
+		if str(dn.get("node_type", "dropoff")) == "blackout":
+			var bt := float(dn.get("target_beat", 0.0))
+			if bt <= target_beat + 0.001 and bt >= seg_start:
+				seg_start = bt
+	var count := 0
+	for dn: Dictionary in _chart.dropoff_nodes:
+		if str(dn.get("node_type", "dropoff")) == "dropoff":
+			var dt := float(dn.get("target_beat", 0.0))
+			if dt >= seg_start - 0.001 and dt <= target_beat + 0.001:
+				count += 1
+	return count + 1
+
+
 func _refresh_dropoff_editor() -> void:
 	if _dropoff_picker == null:
 		return
 	_dropoff_picker.clear()
-	_dropoff_picker.add_item("新建送客节点")
+	_dropoff_picker.add_item("新建时间轴节点")
 	if _chart != null:
 		for i: int in range(_chart.dropoff_nodes.size()):
 			var dn: Dictionary = _chart.dropoff_nodes[i]
-			var who := str(dn.get("passenger", "")).strip_edges()
-			if who.is_empty():
-				who = str(dn.get("id", "drop_%02d" % (i + 1)))
-			var st := str(dn.get("station", "")).strip_edges()
-			var dir_arrow := "←" if str(dn.get("direction", "left")) == "left" else "→"
-			_dropoff_picker.add_item("#%d · 拍%.2f %s@%s %s" % [
-				i + 1, float(dn.get("target_beat", 0.0)), who, st if not st.is_empty() else "未填站", dir_arrow
-			])
+			var ntype := str(dn.get("node_type", "dropoff"))
+			var beat_val := float(dn.get("target_beat", 0.0))
+			if ntype == "forward":
+				_dropoff_picker.add_item("#%d · 拍%.2f · >> 向前音符" % [i + 1, beat_val])
+			elif ntype == "backward":
+				_dropoff_picker.add_item("#%d · 拍%.2f · << 向后音符" % [i + 1, beat_val])
+			elif ntype == "blackout":
+				_dropoff_picker.add_item("#%d · 拍%.2f · 黑屏(%.1fs)" % [i + 1, beat_val, float(dn.get("duration_sec", 1.0))])
+			else:
+				var pnum := int(dn.get("platform_number", 0))
+				var st := str(dn.get("station", "")).strip_edges()
+				var dir_arrow := "←" if str(dn.get("direction", "left")) == "left" else "→"
+				_dropoff_picker.add_item("#%d · 拍%.2f · 灯#%d %s %s" % [
+					i + 1, beat_val, maxi(1, pnum), st if not st.is_empty() else "车灯", dir_arrow
+				])
 		if _selected_dropoff_index >= _chart.dropoff_nodes.size():
 			_selected_dropoff_index = _chart.dropoff_nodes.size() - 1
 	else:
@@ -2725,34 +2910,101 @@ func _refresh_dropoff_fields() -> void:
 	_dropoff_delete_btn.disabled = not valid
 	if valid:
 		var dn: Dictionary = _chart.dropoff_nodes[_selected_dropoff_index]
+		var ntype := str(dn.get("node_type", "dropoff"))
+		var tidx := DROPOFF_TYPE_IDS.find(ntype)
+		_dropoff_type_option.select(maxi(0, tidx))
 		_dropoff_passenger_edit.text = str(dn.get("passenger", ""))
 		_dropoff_station_edit.text = str(dn.get("station", ""))
 		_dropoff_cue_spin.set_value_no_signal(float(dn.get("cue_beat", 0.0)))
 		_dropoff_target_spin.set_value_no_signal(float(dn.get("target_beat", 0.0)))
 		_dropoff_dir_option.select(0 if str(dn.get("direction", "left")) == "left" else 1)
+		_dropoff_platform_spin.set_value_no_signal(float(maxi(1, int(dn.get("platform_number", 1)))))
+		_dropoff_car_light_edit.text = str(dn.get("car_light_id", ""))
+		_dropoff_duration_spin.set_value_no_signal(float(dn.get("duration_sec", 1.0)))
+		_dropoff_order_edit.text = str(dn.get("segment_light_order", ""))
 		_dropoff_expr_edit.text = str(dn.get("expression", ""))
 		_dropoff_dialogue_edit.text = str(dn.get("dialogue", ""))
-		_dropoff_light_check.set_pressed_no_signal(bool(dn.get("station_light", false)))
+		_dropoff_light_check.set_pressed_no_signal(bool(dn.get("station_light", true)))
 	else:
 		var cur_beat := snappedf(_current_time / maxf(_chart.get_beat_sec(), 0.05), 0.25) if _chart != null else 0.0
 		_dropoff_cue_spin.set_value_no_signal(maxf(0.0, cur_beat - 2.0))
 		_dropoff_target_spin.set_value_no_signal(cur_beat)
+		_dropoff_platform_spin.set_value_no_signal(float(_next_platform_number_at(cur_beat)))
+	_update_dropoff_type_controls()
 
 
 func _read_dropoff_form_dict(fallback_id: String) -> Dictionary:
 	_dropoff_cue_spin.apply()
 	_dropoff_target_spin.apply()
+	_dropoff_platform_spin.apply()
+	_dropoff_duration_spin.apply()
+	var ntype := DROPOFF_TYPE_IDS[clampi(_dropoff_type_option.selected, 0, DROPOFF_TYPE_IDS.size() - 1)]
 	return Chart.normalize_dropoff_node({
 		"id": fallback_id,
+		"node_type": ntype,
 		"passenger": _dropoff_passenger_edit.text.strip_edges(),
 		"station": _dropoff_station_edit.text.strip_edges(),
 		"cue_beat": _dropoff_cue_spin.value,
 		"target_beat": _dropoff_target_spin.value,
 		"direction": DIRECTION_IDS[clampi(_dropoff_dir_option.selected, 0, 1)],
+		"platform_number": int(_dropoff_platform_spin.value),
+		"car_light_id": _dropoff_car_light_edit.text.strip_edges(),
+		"duration_sec": _dropoff_duration_spin.value,
+		"segment_light_order": _dropoff_order_edit.text.strip_edges(),
 		"expression": _dropoff_expr_edit.text.strip_edges(),
 		"dialogue": _dropoff_dialogue_edit.text,
 		"station_light": _dropoff_light_check.button_pressed,
 	}, fallback_id)
+
+
+func _quick_add_dropoff_type(node_type: String, time_sec: float = -1.0) -> void:
+	if _chart == null:
+		return
+	var t_val := time_sec if time_sec >= 0.0 else _current_time
+	var beat_val := snappedf(t_val / maxf(_chart.get_beat_sec(), 0.05), 0.25)
+	var cue_val := maxf(0.0, beat_val - 2.0)
+	var used: Dictionary[String, bool] = {}
+	for existing: Dictionary in _chart.dropoff_nodes:
+		used[str(existing.get("id", ""))] = true
+	var prefix := "blk_" if node_type == "blackout" else ("dir_" if node_type in ["forward", "backward"] else "drop_")
+	var nid := _next_id(prefix, used)
+	var raw := {
+		"id": nid,
+		"node_type": node_type,
+		"cue_beat": beat_val if node_type == "blackout" else cue_val,
+		"target_beat": beat_val,
+		"direction": "right" if node_type == "forward" else "left",
+		"station_light": node_type == "dropoff",
+		"platform_number": _next_platform_number_at(beat_val) if node_type == "dropoff" else 0,
+		"duration_sec": 1.0 if node_type == "blackout" else 0.0,
+	}
+	var dn := Chart.normalize_dropoff_node(raw, nid)
+	_chart.dropoff_nodes.append(dn)
+	_chart.sort_nodes_and_segments()
+	_selected_dropoff_index = _chart.dropoff_nodes.find(dn)
+	_refresh_dropoff_editor()
+	set_status_message("已放置 %s 节点（拍 %.2f）" % [node_type, beat_val])
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _renumber_dropoff_platforms() -> void:
+	if _chart == null:
+		return
+	_chart.sort_nodes_and_segments()
+	var num := 1
+	for i: int in range(_chart.dropoff_nodes.size()):
+		var dn: Dictionary = _chart.dropoff_nodes[i]
+		var ntype := str(dn.get("node_type", "dropoff"))
+		if ntype == "blackout":
+			num = 1
+		elif ntype == "dropoff":
+			dn["platform_number"] = num
+			num += 1
+	_refresh_dropoff_editor()
+	_refresh_ui()
+	set_status_message("已按黑屏段落重排站台灯标号 (1, 2, 3...)")
+	chart_changed.emit(_chart)
 
 
 func _add_dropoff_node() -> void:

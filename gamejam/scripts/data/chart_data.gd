@@ -56,6 +56,13 @@ const VALID_HOME_TURN_ACTORS: PackedStringArray = [
 	"player",
 ]
 
+const VALID_DROPOFF_NODE_TYPES: PackedStringArray = [
+	"dropoff",
+	"forward",
+	"backward",
+	"blackout",
+]
+
 
 class ChartTiming extends RefCounted:
 	var judge_window_sec: float = 0.28
@@ -305,8 +312,15 @@ static func normalize_bound_event(raw: Dictionary, fallback_id: String = "") -> 
 
 
 static func normalize_dropoff_node(raw: Dictionary, fallback_id: String = "") -> Dictionary:
+	var node_type := str(raw.get("node_type", "dropoff")).strip_edges().to_lower()
+	if node_type not in VALID_DROPOFF_NODE_TYPES:
+		node_type = "dropoff"
 	var direction := str(raw.get("direction", "left")).strip_edges().to_lower()
 	if direction not in ["left", "right"]:
+		direction = "left"
+	if node_type == "forward":
+		direction = "right"
+	elif node_type == "backward":
 		direction = "left"
 	var cue_beat := float(raw.get("cue_beat", 0.0))
 	if not is_finite(cue_beat) or cue_beat < 0.0:
@@ -314,8 +328,13 @@ static func normalize_dropoff_node(raw: Dictionary, fallback_id: String = "") ->
 	var target_beat := float(raw.get("target_beat", cue_beat))
 	if not is_finite(target_beat) or target_beat < cue_beat:
 		target_beat = cue_beat
+	var dur_sec := float(raw.get("duration_sec", 1.0 if node_type == "blackout" else 0.0))
+	if not is_finite(dur_sec) or dur_sec < 0.0:
+		dur_sec = 1.0 if node_type == "blackout" else 0.0
+	var platform_num := maxi(0, int(raw.get("platform_number", 0)))
 	var out := {
 		"id": str(raw.get("id", fallback_id)).strip_edges(),
+		"node_type": node_type,
 		"passenger": str(raw.get("passenger", "")),
 		"station": str(raw.get("station", "")),
 		"cue_beat": cue_beat,
@@ -324,6 +343,10 @@ static func normalize_dropoff_node(raw: Dictionary, fallback_id: String = "") ->
 		"expression": str(raw.get("expression", "")),
 		"dialogue": str(raw.get("dialogue", "")),
 		"station_light": bool(raw.get("station_light", false)),
+		"platform_number": platform_num,
+		"car_light_id": str(raw.get("car_light_id", "")).strip_edges(),
+		"duration_sec": dur_sec,
+		"segment_light_order": str(raw.get("segment_light_order", "")).strip_edges(),
 	}
 	if out["id"].is_empty() and not fallback_id.is_empty():
 		out["id"] = fallback_id
@@ -450,7 +473,7 @@ func get_effective_duration_sec(fallback_min: float = 22.0) -> float:
 	for dnode: Dictionary in dropoff_nodes:
 		var t_beat := float(dnode.get("target_beat", 0.0))
 		if is_finite(t_beat):
-			dur = maxf(dur, t_beat * beat_sec + 2.0)
+			dur = maxf(dur, t_beat * beat_sec + maxf(0.0, float(dnode.get("duration_sec", 0.0))) + 2.0)
 	for turn: Dictionary in home_turns:
 		var t_sec := float(turn.get("time_sec", 0.0))
 		if is_finite(t_sec):

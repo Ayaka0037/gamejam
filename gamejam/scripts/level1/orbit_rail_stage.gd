@@ -254,7 +254,7 @@ void fragment() {
 	_train_face_shader = Shader.new()
 	_train_face_shader.code = """
 shader_type spatial;
-render_mode unshaded, cull_disabled, blend_mix;
+render_mode unshaded, cull_disabled, blend_mix, depth_prepass_alpha;
 uniform sampler2D tex : source_color, filter_linear_mipmap;
 uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float alpha_scale = 1.0;
@@ -1074,6 +1074,8 @@ func _build_bands(length: float, sections: Array[Dictionary]) -> void:
 		# 补轨甲板前后厚实侧裙，升起吻合时呈现整块预制路基感
 		_box(overlay, Vector3(96.0, 0.72, 0.24), Vector3(0.0, -0.52, -start * _speed), _cliff_strata_mat)
 		_box(overlay, Vector3(96.0, 0.72, 0.24), Vector3(0.0, -0.52, -end * _speed), _cliff_strata_mat)
+		_add_connector_seam_quad(overlay, Vector3(float(section.from) * Sequence.LANE_WIDTH, 0.11, -start * _speed), Color("#ffcf87"))
+		_add_connector_seam_quad(overlay, Vector3(float(section.to) * Sequence.LANE_WIDTH, 0.11, -end * _speed), Color("#68f5c8"))
 		_deck_meshes[tick] = overlay
 		_broken_meshes[tick] = _build_failed_gap(section, sections)
 		_waiting_cliff_meshes[tick] = _build_waiting_cliff(section, sections)
@@ -1423,8 +1425,36 @@ func _make_joint_ring(node_name: String, material: Material) -> MeshInstance3D:
 	inst.material_override = material
 	inst.scale = Vector3(1.0, 0.16, 1.0)
 	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat_col := (material as StandardMaterial3D).albedo_color if material is StandardMaterial3D else Color.WHITE
+	_add_connector_seam_quad(inst, Vector3(0.0, -0.02, 0.0), mat_col, Vector3(1.0, 6.25, 1.0))
 	_switch_fx_root.add_child(inst)
 	return inst
+
+
+func _add_connector_seam_quad(parent: Node3D, pos: Vector3, tint: Color, quad_scale: Vector3 = Vector3.ONE) -> void:
+	var tex: Texture2D = load("res://assets/sprites/track/track_connect_fx.png") as Texture2D
+	if tex == null:
+		tex = ArtB1.tex("orig51")
+	if tex == null:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = tex
+	mat.albedo_color = Color(tint.r, tint.g, tint.b, 0.82)
+	mat.render_priority = 9
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.3, 1.2)
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = quad
+	mesh.material_override = mat
+	mesh.position = pos
+	mesh.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	mesh.scale = quad_scale
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mesh)
 
 
 func clear_turn_prediction() -> void:
@@ -1868,6 +1898,8 @@ func _set_train_mats_params(
 
 
 func _reset_mirror_visuals_inactive() -> void:
+	if _train != null:
+		_train.visible = true
 	if _mirror_train_root != null:
 		_mirror_train_root.visible = false
 	if _collision_flash_mesh != null:
@@ -1877,6 +1909,7 @@ func _reset_mirror_visuals_inactive() -> void:
 		_blackout_overlay.color.a = 0.0
 	var glow_on := 1.0 if bool(_mirror_state.get("makeup_glow", false)) else 0.0
 	_set_train_mats_params(_entity_train_mats, Color(1.0, 1.0, 1.0, 1.0), 1.0, 0.0, glow_on, 0.0)
+	_set_train_mats_params(_mirror_train_mats, Color(0.76, 0.94, 1.0, 0.56), 1.0, 0.0, 0.0, 0.0)
 	if _entity_glow_shell != null:
 		_entity_glow_shell.visible = glow_on > 0.0
 	if _mirror_glow_shell != null:

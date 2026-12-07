@@ -2,6 +2,7 @@ class_name MapTrackerControl
 extends Control
 
 const _CHART_DATA = preload("res://scripts/data/chart_data.gd")
+const FOOTER_FONT: Font = preload("res://assets/fonts/KeinanMaruPopJP.ttf")
 
 const MAP_SIZE: Vector2 = Vector2(168.0, 178.0)
 const ASSET_DIR: String = "res://assets/sprites/ui/hud/"
@@ -336,7 +337,7 @@ func _draw_train_marker() -> void:
 
 
 func _draw_footer_label() -> void:
-	var font: Font = get_theme_default_font()
+	var font: Font = FOOTER_FONT
 	if font == null:
 		return
 	var is_hazard: bool = _hazard_state == "cliff_fall" or _hazard_state == "blackout"

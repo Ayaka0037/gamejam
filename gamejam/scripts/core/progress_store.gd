@@ -9,6 +9,8 @@ const ITEM_ESPRESSO := "espresso"
 const ITEM_CELESTIAL_RECEIVER := "celestial_receiver"
 const ITEM_RED_SCARF := "red_scarf"
 const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const DEV_GRANT_AMOUNT := 10000
+const DEV_SETTINGS_PATH := "user://game_settings.json"
 
 static func get_shop_catalog() -> Array[Dictionary]:
 	return [
@@ -153,6 +155,8 @@ static func default_progress() -> Dictionary:
 		"chapter_states": {},
 		"dialogue_records": {"first": {}, "replay": {}, "repeatable": {}},
 		"ending_flags": {},
+		"dev_mode": false,
+		"dev_currency_granted": false,
 	}
 
 
@@ -199,6 +203,8 @@ static func load_progress(slot := 0) -> Dictionary:
 	progress["chapter_states"] = data.get("chapter_states", {}).duplicate(true) if data.get("chapter_states") is Dictionary else {}
 	progress["dialogue_records"] = _normalize_dialogue_records(data.get("dialogue_records", {}))
 	progress["ending_flags"] = data.get("ending_flags", {}).duplicate(true) if data.get("ending_flags") is Dictionary else {}
+	progress["dev_mode"] = is_same(data.get("dev_mode"), true)
+	progress["dev_currency_granted"] = is_same(data.get("dev_currency_granted"), true)
 	return progress
 
 
@@ -229,6 +235,8 @@ static func save_progress(progress: Dictionary, slot: int = 0) -> Error:
 		"chapter_states": progress.get("chapter_states", {}).duplicate(true) if progress.get("chapter_states") is Dictionary else {},
 		"dialogue_records": _normalize_dialogue_records(progress.get("dialogue_records", {})),
 		"ending_flags": progress.get("ending_flags", {}).duplicate(true) if progress.get("ending_flags") is Dictionary else {},
+		"dev_mode": is_same(progress.get("dev_mode"), true),
+		"dev_currency_granted": is_same(progress.get("dev_currency_granted"), true),
 	}
 	var temporary := SAVE_PATH + ".tmp"
 	var file: FileAccess = FileAccess.open(temporary, FileAccess.WRITE)
@@ -619,3 +627,174 @@ static func has_dialogue_seen(category: String, key: String, slot: int = -1) -> 
 	if not bucket is Dictionary:
 		return false
 	return is_same((bucket as Dictionary).get(cleaned_key), true)
+
+
+static func _read_dev_mode_setting() -> bool:
+	if not FileAccess.file_exists(DEV_SETTINGS_PATH):
+		return false
+	var file := FileAccess.open(DEV_SETTINGS_PATH, FileAccess.READ)
+	if file == null:
+		return false
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	if parsed is Dictionary:
+		return is_same((parsed as Dictionary).get("dev_mode"), true)
+	return false
+
+
+static func _write_dev_mode_setting(enabled: bool) -> void:
+	var data: Dictionary = {}
+	if FileAccess.file_exists(DEV_SETTINGS_PATH):
+		var rfile := FileAccess.open(DEV_SETTINGS_PATH, FileAccess.READ)
+		if rfile != null:
+			var parsed: Variant = JSON.parse_string(rfile.get_as_text())
+			rfile.close()
+			if parsed is Dictionary:
+				data = (parsed as Dictionary).duplicate(true)
+	data["dev_mode"] = enabled
+	var wfile := FileAccess.open(DEV_SETTINGS_PATH, FileAccess.WRITE)
+	if wfile != null:
+		wfile.store_string(JSON.stringify(data, "  ", true))
+		wfile.flush()
+		wfile.close()
+
+
+static func is_dev_mode(slot: int = 0) -> bool:
+	if _read_dev_mode_setting():
+		return true
+	var target_slot := slot if slot > 0 else recent()
+	if target_slot > 0 and FileAccess.file_exists(path(target_slot)):
+		var progress := load_progress(target_slot)
+		return is_same(progress.get("dev_mode"), true)
+	return false
+
+
+static func apply_dev_mode_currency_if_needed(progress: Dictionary) -> bool:
+	if not is_same(progress.get("dev_mode"), true):
+		return false
+	if is_same(progress.get("dev_currency_granted"), true):
+		return false
+	progress["currency"] = maxi(DEV_GRANT_AMOUNT, int(progress.get("currency", 0)) + DEV_GRANT_AMOUNT)
+	progress["dev_currency_granted"] = true
+	return true
+
+
+static func set_dev_mode(enabled: bool, slot: int = 0) -> Error:
+	_write_dev_mode_setting(enabled)
+	var target_slot := slot if slot > 0 else recent()
+	if target_slot <= 0:
+		return OK
+	var progress := load_progress(target_slot)
+	progress["dev_mode"] = enabled
+	if enabled:
+		apply_dev_mode_currency_if_needed(progress)
+	return save_progress(progress, target_slot)
+
+
+static func grant_dev_currency(amount: int = DEV_GRANT_AMOUNT, slot: int = 0) -> Dictionary:
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var progress := load_progress(target_slot)
+	var next_currency := maxi(0, int(progress.get("currency", 0)) + amount)
+	progress["currency"] = next_currency
+	progress["dev_currency_granted"] = true
+	var err := save_progress(progress, target_slot)
+	return {"ok": err == OK, "currency": next_currency, "slot": target_slot}
+
+
+static func get_dev_item_catalog() -> Array[Dictionary]:
+	var items: Array[Dictionary] = []
+	for entry: Dictionary in get_shop_catalog():
+		items.append({
+			"id": str(entry.get("id", "")),
+			"name": str(entry.get("name", "")),
+			"category": "shop",
+			"category_label": "商店道具",
+			"desc": str(entry.get("desc", "")),
+		})
+	var badges: Array[Dictionary] = [
+		{
+			"id": "escape",
+			"name": "出逃结局徽章 (B1)",
+			"category": "badge",
+			"category_label": "徽章 / 结局",
+			"desc": "解锁「出逃结局」与存档 B1 徽章标记。",
+		},
+		{
+			"id": "control",
+			"name": "掌控结局徽章 (B1)",
+			"category": "badge",
+			"category_label": "徽章 / 结局",
+			"desc": "解锁「掌控结局」与存档 B1 徽章标记。",
+		},
+		{
+			"id": "normal_stop",
+			"name": "常态停靠结局徽章 (B1)",
+			"category": "badge",
+			"category_label": "徽章 / 结局",
+			"desc": "解锁「常态停靠结局」与存档 B1 徽章标记。",
+		},
+	]
+	items.append_array(badges)
+	return items
+
+
+static func toggle_owned_item(item_id: String, slot: int = 0) -> Dictionary:
+	var cleaned := item_id.strip_edges()
+	if cleaned.is_empty():
+		return {"ok": false, "owned": false}
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var progress := load_progress(target_slot)
+	var owned: Array[String] = _normalize_string_array(progress.get("owned_items", []))
+	var now_owned := false
+	if owned.has(cleaned):
+		owned.erase(cleaned)
+		now_owned = false
+	else:
+		owned.append(cleaned)
+		now_owned = true
+		if cleaned == ITEM_CELESTIAL_RECEIVER and _normalize_unlock_code(progress.get("editor_unlock_code", "")).is_empty():
+			progress["editor_unlock_code"] = _generate_unlock_code()
+	progress["owned_items"] = owned
+	var err := save_progress(progress, target_slot)
+	return {"ok": err == OK, "owned": now_owned, "slot": target_slot}
+
+
+static func toggle_unlocked_ending(ending_id: String, slot: int = 0) -> Dictionary:
+	var cleaned := ending_id.strip_edges()
+	if cleaned.is_empty():
+		return {"ok": false, "unlocked": false}
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var progress := load_progress(target_slot)
+	var endings: Array[String] = _normalize_string_array(progress.get("unlocked_endings", []))
+	var now_unlocked := false
+	if endings.has(cleaned):
+		endings.erase(cleaned)
+		now_unlocked = false
+	else:
+		endings.append(cleaned)
+		now_unlocked = true
+	progress["unlocked_endings"] = endings
+	var err := save_progress(progress, target_slot)
+	return {"ok": err == OK, "unlocked": now_unlocked, "slot": target_slot}
+
+
+static func set_espresso_used(used: bool, slot: int = 0) -> Error:
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var progress := load_progress(target_slot)
+	progress["espresso_used"] = used
+	return save_progress(progress, target_slot)
+
+
+static func set_editor_unlocked(unlocked: bool, slot: int = 0) -> Error:
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var progress := load_progress(target_slot)
+	progress["editor_unlocked"] = unlocked
+	return save_progress(progress, target_slot)
+
+
+static func unlock_all_chapters(slot: int = 0) -> Error:
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var progress := load_progress(target_slot)
+	progress["unlocked"] = 4
+	progress["story_round"] = 4
+	return save_progress(progress, target_slot)

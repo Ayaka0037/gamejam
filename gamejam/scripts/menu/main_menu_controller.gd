@@ -2,6 +2,7 @@ extends "res://scripts/psd_room_art.gd"
 
 const Progress = preload("res://scripts/core/progress_store.gd")
 const StoryEditorOverlay = preload("res://scripts/menu/story_editor_overlay.gd")
+const SettingsPanelScript = preload("res://scripts/menu/settings_panel.gd")
 const ROOM := "res://scenes/duty_room.tscn"
 const V2_DIR := "res://assets/paint_v2/"
 var background: TextureRect
@@ -10,6 +11,13 @@ var saves: Control
 var confirming: Control
 var credits_page: Control
 var story_editor: Control
+var dev_panel_host: Control
+var _dev_bar: HBoxContainer
+var _dev_toggle_btn: Button
+var _dev_menu_btn: Button
+var _dev_story_btn: Button
+var _settings_dev_toggle_btn: Button
+var _settings_dev_menu_btn: Button
 var entering := false
 
 var prompt: Control
@@ -98,9 +106,14 @@ func _ready() -> void:
 	icon(saves,"cross","关闭",Rect2(973,415,35,39),saves.hide)
 	credits_page = _build_credits_page()
 	prompt = overlay()
-	if _is_authoring_build():
-		story_editor = StoryEditorOverlay.new()
-		add_child(story_editor)
+	dev_panel_host = SettingsPanelScript.new()
+	add_child(dev_panel_host)
+	dev_panel_host.dev_mode_changed.connect(func(_enabled: bool) -> void: _sync_dev_ui())
+	dev_panel_host.dev_inventory_changed.connect(_sync_dev_ui)
+	_build_dev_bar()
+	_build_settings_dev_controls()
+	_ensure_story_editor()
+	_sync_dev_ui()
 
 
 func _process(delta: float) -> void:
@@ -142,7 +155,103 @@ func _bind_button_glow(b: Button, glow: TextureRect, idx: int) -> void:
 
 
 func _is_authoring_build() -> bool:
-	return OS.has_feature("editor") or OS.has_feature("authoring") or Progress.is_chart_editor_unlocked()
+	return OS.has_feature("editor") or OS.has_feature("authoring") or Progress.is_chart_editor_unlocked() or Progress.is_dev_mode()
+
+
+func _ensure_story_editor() -> void:
+	if story_editor == null and _is_authoring_build():
+		story_editor = StoryEditorOverlay.new()
+		add_child(story_editor)
+
+
+func _build_dev_bar() -> void:
+	_dev_bar = HBoxContainer.new()
+	_dev_bar.name = "DevModeBar"
+	_dev_bar.position = Vector2(20, 18)
+	_dev_bar.add_theme_constant_override("separation", 8)
+	add_child(_dev_bar)
+
+	_dev_toggle_btn = _make_dev_bar_btn("开发者模式：关", _on_dev_toggle_pressed, false)
+	_dev_bar.add_child(_dev_toggle_btn)
+
+	_dev_menu_btn = _make_dev_bar_btn("开发者道具面板", func() -> void:
+		if dev_panel_host != null and dev_panel_host.has_method("open_dev_menu"):
+			dev_panel_host.open_dev_menu()
+	, true)
+	_dev_bar.add_child(_dev_menu_btn)
+
+	_dev_story_btn = _make_dev_bar_btn("剧情编辑器 [F2]", func() -> void:
+		_ensure_story_editor()
+		if story_editor != null:
+			story_editor.open_editor()
+	, false)
+	_dev_bar.add_child(_dev_story_btn)
+
+
+func _build_settings_dev_controls() -> void:
+	if settings == null:
+		return
+	var row := HBoxContainer.new()
+	row.name = "SettingsDevBar"
+	row.position = Vector2(24, 636)
+	row.add_theme_constant_override("separation", 8)
+	settings.add_child(row)
+
+	_settings_dev_toggle_btn = _make_dev_bar_btn("开发者模式：关", _on_dev_toggle_pressed, false)
+	row.add_child(_settings_dev_toggle_btn)
+
+	_settings_dev_menu_btn = _make_dev_bar_btn("开发者道具面板", func() -> void:
+		if dev_panel_host != null and dev_panel_host.has_method("open_dev_menu"):
+			dev_panel_host.open_dev_menu()
+	, true)
+	row.add_child(_settings_dev_menu_btn)
+
+
+func _make_dev_bar_btn(caption: String, handler: Callable, accent: bool) -> Button:
+	var btn := Button.new()
+	btn.text = caption
+	btn.pressed.connect(handler)
+	btn.add_theme_font_size_override("font_size", 14)
+	btn.add_theme_color_override("font_color", Color("#f5eddb"))
+	var fill := Color(0.16, 0.36, 0.32, 0.90) if accent else Color(0.11, 0.16, 0.19, 0.86)
+	var border := Color("#b8d8b0") if accent else Color("#6f7d6e")
+	var normal_st := StyleBoxFlat.new()
+	normal_st.bg_color = fill
+	normal_st.border_color = border
+	normal_st.set_border_width_all(1)
+	normal_st.set_corner_radius_all(5)
+	normal_st.set_content_margin_all(7)
+	var hover_st := normal_st.duplicate() as StyleBoxFlat
+	hover_st.bg_color = fill.lightened(0.15)
+	btn.add_theme_stylebox_override("normal", normal_st)
+	btn.add_theme_stylebox_override("hover", hover_st)
+	btn.add_theme_stylebox_override("pressed", hover_st)
+	return btn
+
+
+func _on_dev_toggle_pressed() -> void:
+	var next_state := not Progress.is_dev_mode()
+	if dev_panel_host != null and dev_panel_host.has_method("set_dev_mode_enabled"):
+		dev_panel_host.set_dev_mode_enabled(next_state)
+	else:
+		Progress.set_dev_mode(next_state)
+		_sync_dev_ui()
+
+
+func _sync_dev_ui() -> void:
+	var enabled := Progress.is_dev_mode()
+	if enabled:
+		_ensure_story_editor()
+	if _dev_toggle_btn != null:
+		_dev_toggle_btn.text = "开发者模式：开" if enabled else "开发者模式：关"
+	if _dev_menu_btn != null:
+		_dev_menu_btn.visible = enabled
+	if _dev_story_btn != null:
+		_dev_story_btn.visible = enabled
+	if _settings_dev_toggle_btn != null:
+		_settings_dev_toggle_btn.text = "开发者模式：开" if enabled else "开发者模式：关"
+	if _settings_dev_menu_btn != null:
+		_settings_dev_menu_btn.visible = enabled
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -292,9 +401,17 @@ func enter_level():
 func begin(i:int,fresh_game:bool):
 	if entering: return
 	Progress.current = i
-	if fresh_game and Progress.save_progress({}) != OK:
-		ask("保存失败","返回",dismiss)
-		return
+	if fresh_game:
+		var init_data: Dictionary = {}
+		if Progress.is_dev_mode():
+			init_data["dev_mode"] = true
+			init_data["currency"] = Progress.DEV_GRANT_AMOUNT
+			init_data["dev_currency_granted"] = true
+		if Progress.save_progress(init_data) != OK:
+			ask("保存失败","返回",dismiss)
+			return
+	elif Progress.is_dev_mode():
+		Progress.set_dev_mode(true, i)
 	Progress.remember(i)
 	entering = true
 	overlay().show()

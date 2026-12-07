@@ -18,6 +18,7 @@ const LEFT_ACCENT: Color = Color("#5be5ff")
 const RIGHT_ACCENT: Color = Color("#ffd078")
 const CLIFF_ACCENT: Color = Color("#ff5647")
 const REPAIR_ACCENT: Color = Color("#6bf5d0")
+const GUIDE_FONT: Font = preload("res://assets/fonts/KeinanMaruPopJP.ttf")
 
 # Perspective horizontal strip boundaries spanning y = 405.0 (nose) to 959.0 (foreground).
 const SLICE_Y_BOUNDS: Array[float] = [
@@ -77,6 +78,7 @@ var _scroll_phase: float = 0.0
 class SeamOverlayNode extends Node2D:
 	var highlights: Array[Dictionary] = []
 	var song_time: float = 0.0
+	var connect_tex: Texture2D
 
 	func _draw() -> void:
 		for item: Dictionary in highlights:
@@ -95,9 +97,15 @@ class SeamOverlayNode extends Node2D:
 				draw_dashed_line(p0, p1, Color(color, 0.92 * alpha), 4.0, 12.0)
 			elif fx_mode == "repair_bridge_glow":
 				var glow: float = 0.72 + 0.28 * sin(song_time * 11.0)
+				if connect_tex != null:
+					var tex_rect := Rect2(center_x - half_w, y - 22.0, half_w * 2.0, 44.0)
+					draw_texture_rect(connect_tex, tex_rect, false, Color(color.lerp(Color.WHITE, 0.4), 0.75 * alpha * glow))
 				draw_line(p0, p1, Color(color, 0.30 * alpha * glow), 18.0, true)
 				draw_line(p0, p1, Color(Color.WHITE, 0.80 * alpha * glow), 3.0, true)
 			else:
+				if connect_tex != null:
+					var tex_rect := Rect2(center_x - half_w * 0.85, y - 16.0, half_w * 1.7, 32.0)
+					draw_texture_rect(connect_tex, tex_rect, false, Color(color.lerp(Color.WHITE, 0.35), 0.45 * alpha))
 				draw_line(p0, p1, Color(color, 0.28 * alpha), 10.0, true)
 				draw_line(p0, p1, Color(color, 0.72 * alpha), 2.5, true)
 
@@ -191,7 +199,7 @@ class TurnIndicatorLayer extends Node2D:
 			draw_texture_rect(arrow_tex, Rect2(icon_pos, icon_sz), false, Color(accent.lerp(Color.WHITE, 0.35), intensity))
 
 		# Label text ("← 左转 · 槽位 1" / "→ 右转 · 槽位 2").
-		var font: Font = ThemeDB.fallback_font
+		var font: Font = GUIDE_FONT
 		if font != null:
 			var label: String = ""
 			if has_target_node and target_slot > 0:
@@ -248,6 +256,7 @@ func _ensure_built() -> void:
 	_seam_overlay = SeamOverlayNode.new()
 	_seam_overlay.name = "AutoBrushSeamOverlay"
 	_seam_overlay.z_index = 2
+	_seam_overlay.connect_tex = _source_textures.get(SEGMENT_REPAIR) as Texture2D
 	add_child(_seam_overlay)
 
 	_cliff_sprite = Sprite2D.new()

@@ -2,7 +2,10 @@ extends ColorRect
 
 signal closed
 signal feel_changed(config: FeelTuningConfigScript)
+signal dev_mode_changed(enabled: bool)
+signal dev_inventory_changed
 
+const Progress = preload("res://scripts/core/progress_store.gd")
 const FeelTuningConfigScript = preload("res://scripts/core/feel_tuning_config.gd")
 const RenderQuality = preload("res://scripts/core/render_quality.gd")
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
@@ -35,6 +38,7 @@ var _ui_built: bool = false
 var _syncing_ui: bool = false
 var _volume_percent: float = DEFAULT_VOLUME_PERCENT
 var _fullscreen_enabled: bool = false
+var _dev_mode_enabled: bool = false
 var _render_quality_index: int = RenderQuality.DEFAULT_QUALITY_INDEX
 var _previous_focus: Control
 var _open_tween: Tween
@@ -45,6 +49,11 @@ var _offset_slider: HSlider
 var _quality_slider: HSlider
 var _animations_toggle: CheckButton
 var _fullscreen_toggle: CheckButton
+var _dev_mode_toggle: CheckButton
+var _dev_menu_button: Button
+var _dev_menu_overlay: PanelContainer
+var _dev_menu_info_label: Label
+var _dev_menu_items_box: VBoxContainer
 var _volume_value_label: Label
 var _offset_value_label: Label
 var _quality_value_label: Label
@@ -70,11 +79,14 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_open:
+	if not _is_open and (_dev_menu_overlay == null or not _dev_menu_overlay.visible):
 		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		_close_panel()
+		if _dev_menu_overlay != null and _dev_menu_overlay.visible:
+			close_dev_menu()
+		else:
+			_close_panel()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -83,9 +95,14 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
 		if mouse_event.button_index == MOUSE_BUTTON_LEFT and mouse_event.pressed:
-			if _popup_panel == null or not _popup_panel.get_rect().has_point(mouse_event.position):
+			var in_popup := _popup_panel != null and _popup_panel.get_rect().has_point(mouse_event.position)
+			var in_dev := _dev_menu_overlay != null and _dev_menu_overlay.visible and _dev_menu_overlay.get_rect().has_point(mouse_event.position)
+			if not in_popup and not in_dev:
 				get_viewport().set_input_as_handled()
-				_close_panel()
+				if _dev_menu_overlay != null and _dev_menu_overlay.visible:
+					close_dev_menu()
+				else:
+					_close_panel()
 
 
 func set_open(opened: bool) -> void:
@@ -96,6 +113,8 @@ func set_open(opened: bool) -> void:
 	if opened:
 		_capture_previous_focus()
 		_is_open = true
+		if _popup_panel != null:
+			_popup_panel.visible = true
 		visible = true
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		modulate.a = 1.0
@@ -172,10 +191,10 @@ func _ensure_ui_built() -> void:
 	_popup_panel.name = "PopupPanel"
 	_popup_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_popup_panel.offset_left = 28.0
-	_popup_panel.offset_top = -548.0
+	_popup_panel.offset_top = -592.0
 	_popup_panel.offset_right = 528.0
 	_popup_panel.offset_bottom = -28.0
-	_popup_panel.custom_minimum_size = Vector2(500.0, 520.0)
+	_popup_panel.custom_minimum_size = Vector2(500.0, 564.0)
 	_popup_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_popup_panel.add_theme_stylebox_override(
 		"panel",
@@ -282,6 +301,33 @@ func _ensure_ui_built() -> void:
 	_fullscreen_toggle = _add_toggle_row(content, "全屏显示", "FullscreenToggle")
 	_fullscreen_toggle.get_parent().visible = OS.has_feature("pc")
 	_fullscreen_toggle.toggled.connect(_on_fullscreen_toggled)
+
+	var dev_row := HBoxContainer.new()
+	dev_row.custom_minimum_size = Vector2(0.0, 34.0)
+	dev_row.add_theme_constant_override("separation", 8)
+	content.add_child(dev_row)
+
+	var dev_lbl := Label.new()
+	dev_lbl.text = "开发者模式"
+	dev_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dev_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	dev_lbl.add_theme_font_size_override("font_size", 15)
+	dev_lbl.add_theme_color_override("font_color", COLOR_TEXT)
+	dev_row.add_child(dev_lbl)
+
+	_dev_menu_button = Button.new()
+	_dev_menu_button.name = "DevMenuButton"
+	_dev_menu_button.text = "开发者面板"
+	_dev_menu_button.custom_minimum_size = Vector2(108.0, 30.0)
+	_style_button(_dev_menu_button, true)
+	_dev_menu_button.pressed.connect(open_dev_menu)
+	dev_row.add_child(_dev_menu_button)
+
+	_dev_mode_toggle = CheckButton.new()
+	_dev_mode_toggle.name = "DevModeToggle"
+	_dev_mode_toggle.focus_mode = Control.FOCUS_ALL
+	_dev_mode_toggle.toggled.connect(_on_dev_mode_toggled)
+	dev_row.add_child(_dev_mode_toggle)
 
 	var spacer: Control = Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -416,6 +462,7 @@ func _load_and_apply_settings() -> void:
 	)
 	_fullscreen_enabled = _read_display_mode(data)
 	_render_quality_index = RenderQuality.read_quality_index(data)
+	_dev_mode_enabled = is_same(data.get("dev_mode"), true) or Progress.is_dev_mode()
 
 	_apply_volume(_volume_percent)
 	_apply_fullscreen(_fullscreen_enabled)
@@ -498,6 +545,10 @@ func _sync_controls_from_settings() -> void:
 	_quality_value_label.text = RenderQuality.quality_label(_render_quality_index)
 	_animations_toggle.set_pressed_no_signal(feel.ui_animations_enabled)
 	_fullscreen_toggle.set_pressed_no_signal(_fullscreen_enabled)
+	if _dev_mode_toggle != null:
+		_dev_mode_toggle.set_pressed_no_signal(_dev_mode_enabled)
+	if _dev_menu_button != null:
+		_dev_menu_button.visible = _dev_mode_enabled
 	_syncing_ui = false
 
 
@@ -554,6 +605,248 @@ func _on_fullscreen_toggled(enabled: bool) -> void:
 	)
 
 
+func _on_dev_mode_toggled(enabled: bool) -> void:
+	if _syncing_ui:
+		return
+	_dev_mode_enabled = enabled
+	if _dev_menu_button != null:
+		_dev_menu_button.visible = enabled
+	Progress.set_dev_mode(enabled)
+	_save_game_settings()
+	if not enabled and _dev_menu_overlay != null and _dev_menu_overlay.visible:
+		close_dev_menu()
+	_set_status(
+		"开发者模式已开启（首次自动发放 +10000 货币）" if enabled else "开发者模式已关闭",
+		COLOR_OK if enabled else COLOR_MUTED
+	)
+	dev_mode_changed.emit(enabled)
+	dev_inventory_changed.emit()
+
+
+func is_dev_mode_enabled() -> bool:
+	return _dev_mode_enabled
+
+
+func set_dev_mode_enabled(enabled: bool) -> void:
+	_ensure_ui_built()
+	_dev_mode_enabled = enabled
+	Progress.set_dev_mode(enabled)
+	_save_game_settings()
+	_sync_controls_from_settings()
+	dev_mode_changed.emit(enabled)
+	dev_inventory_changed.emit()
+
+
+func open_dev_menu() -> void:
+	_ensure_ui_built()
+	_ensure_dev_menu_built()
+	_refresh_dev_menu()
+	if _popup_panel != null:
+		_popup_panel.visible = _is_open
+	_dev_menu_overlay.visible = true
+	if not visible:
+		visible = true
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+func close_dev_menu() -> void:
+	if _dev_menu_overlay != null:
+		_dev_menu_overlay.visible = false
+	if not _is_open:
+		visible = false
+
+
+func _ensure_dev_menu_built() -> void:
+	if _dev_menu_overlay != null:
+		return
+	_dev_menu_overlay = PanelContainer.new()
+	_dev_menu_overlay.name = "DevMenuOverlay"
+	_dev_menu_overlay.position = Vector2(544.0, 48.0)
+	_dev_menu_overlay.size = Vector2(468.0, 624.0)
+	_dev_menu_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	var panel_st := StyleBoxFlat.new()
+	panel_st.bg_color = Color("#182428")
+	panel_st.border_color = Color("#8fb9b0")
+	panel_st.set_border_width_all(2)
+	panel_st.set_corner_radius_all(8)
+	panel_st.set_content_margin_all(14)
+	_dev_menu_overlay.add_theme_stylebox_override("panel", panel_st)
+	_dev_menu_overlay.visible = false
+	add_child(_dev_menu_overlay)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_dev_menu_overlay.add_child(vbox)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	vbox.add_child(hdr)
+
+	var title := Label.new()
+	title.text = "开发者道具与调试面板"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 19)
+	title.add_theme_color_override("font_color", COLOR_TEXT)
+	hdr.add_child(title)
+
+	var close_btn := _make_dev_btn("关闭", close_dev_menu, false)
+	hdr.add_child(close_btn)
+
+	_dev_menu_info_label = Label.new()
+	_dev_menu_info_label.add_theme_font_size_override("font_size", 14)
+	_dev_menu_info_label.add_theme_color_override("font_color", COLOR_OK)
+	vbox.add_child(_dev_menu_info_label)
+
+	var quick_row := HBoxContainer.new()
+	quick_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(quick_row)
+
+	var grant_cb := func() -> void:
+		Progress.grant_dev_currency(Progress.DEV_GRANT_AMOUNT)
+		_refresh_dev_menu()
+		dev_inventory_changed.emit()
+	var grant_btn := _make_dev_btn("+10000 货币", grant_cb, true)
+	quick_row.add_child(grant_btn)
+
+	var unlock_days_cb := func() -> void:
+		Progress.unlock_all_chapters()
+		_refresh_dev_menu()
+		dev_inventory_changed.emit()
+	var unlock_days_btn := _make_dev_btn("解锁全部 4 天", unlock_days_cb, false)
+	quick_row.add_child(unlock_days_btn)
+
+	var sep := HSeparator.new()
+	vbox.add_child(sep)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+
+	_dev_menu_items_box = VBoxContainer.new()
+	_dev_menu_items_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dev_menu_items_box.add_theme_constant_override("separation", 6)
+	scroll.add_child(_dev_menu_items_box)
+
+
+func _refresh_dev_menu() -> void:
+	if _dev_menu_items_box == null:
+		return
+	for child: Node in _dev_menu_items_box.get_children():
+		_dev_menu_items_box.remove_child(child)
+		child.queue_free()
+
+	var active_slot := maxi(1, Progress.recent())
+	var progress := Progress.load_progress(active_slot)
+	var currency := int(progress.get("currency", 0))
+	var unlocked_day := int(progress.get("unlocked", 1))
+	_dev_menu_info_label.text = "当前存档：存档 %d   |   货币：%d   |   已解锁至第 %d 天" % [active_slot, currency, unlocked_day]
+
+	var owned: Array = progress.get("owned_items", [])
+	var endings: Array = progress.get("unlocked_endings", [])
+	var last_category := ""
+
+	for entry: Dictionary in Progress.get_dev_item_catalog():
+		var cat := str(entry.get("category_label", ""))
+		if cat != last_category:
+			last_category = cat
+			var cat_lbl := Label.new()
+			cat_lbl.text = "— %s —" % cat
+			cat_lbl.add_theme_font_size_override("font_size", 14)
+			cat_lbl.add_theme_color_override("font_color", COLOR_ACCENT)
+			_dev_menu_items_box.add_child(cat_lbl)
+
+		var item_id := str(entry.get("id", ""))
+		var item_cat := str(entry.get("category", "shop"))
+		var is_active := owned.has(item_id) if item_cat == "shop" else endings.has(item_id)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		_dev_menu_items_box.add_child(row)
+
+		var name_col := VBoxContainer.new()
+		name_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_col.add_theme_constant_override("separation", 1)
+		row.add_child(name_col)
+
+		var name_lbl := Label.new()
+		name_lbl.text = "%s (%s)" % [str(entry.get("name", "")), item_id]
+		name_lbl.add_theme_font_size_override("font_size", 14)
+		name_lbl.add_theme_color_override("font_color", COLOR_TEXT)
+		name_col.add_child(name_lbl)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = str(entry.get("desc", ""))
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 11)
+		desc_lbl.add_theme_color_override("font_color", COLOR_MUTED)
+		name_col.add_child(desc_lbl)
+
+		var toggle_label := ("已拥有 ✓" if is_active else "点击获取") if item_cat == "shop" else ("已解锁 ✓" if is_active else "点击解锁")
+		var toggle_cb := func() -> void:
+			if item_cat == "shop":
+				Progress.toggle_owned_item(item_id, active_slot)
+			else:
+				Progress.toggle_unlocked_ending(item_id, active_slot)
+			_refresh_dev_menu()
+			dev_inventory_changed.emit()
+		var toggle_btn := _make_dev_btn(toggle_label, toggle_cb, is_active)
+		toggle_btn.custom_minimum_size = Vector2(96.0, 32.0)
+		row.add_child(toggle_btn)
+
+	var flags_lbl := Label.new()
+	flags_lbl.text = "— 特殊状态开关 —"
+	flags_lbl.add_theme_font_size_override("font_size", 14)
+	flags_lbl.add_theme_color_override("font_color", COLOR_ACCENT)
+	_dev_menu_items_box.add_child(flags_lbl)
+
+	var espresso_active := is_same(progress.get("espresso_used"), true)
+	var espresso_cb := func() -> void:
+		Progress.set_espresso_used(not espresso_active, active_slot)
+		_refresh_dev_menu()
+		dev_inventory_changed.emit()
+	var espresso_btn := _make_dev_btn(
+		"浓缩咖啡已生效 ✓（点击切换）" if espresso_active else "浓缩咖啡未生效（点击生效）",
+		espresso_cb,
+		espresso_active
+	)
+	_dev_menu_items_box.add_child(espresso_btn)
+
+	var editor_active := is_same(progress.get("editor_unlocked"), true)
+	var editor_cb := func() -> void:
+		Progress.set_editor_unlocked(not editor_active, active_slot)
+		_refresh_dev_menu()
+		dev_inventory_changed.emit()
+	var editor_btn := _make_dev_btn(
+		"F2 编辑器已解锁 ✓（点击切换）" if editor_active else "F2 编辑器未解锁（点击解锁）",
+		editor_cb,
+		editor_active
+	)
+	_dev_menu_items_box.add_child(editor_btn)
+
+
+func _make_dev_btn(caption: String, handler: Callable, accent: bool) -> Button:
+	var btn := Button.new()
+	btn.text = caption
+	btn.pressed.connect(handler)
+	btn.add_theme_font_size_override("font_size", 13)
+	btn.add_theme_color_override("font_color", COLOR_TEXT)
+	var fill := Color("#2b6156") if accent else Color("#28393e")
+	var border := COLOR_OK if accent else COLOR_BORDER
+	var normal_st := StyleBoxFlat.new()
+	normal_st.bg_color = fill
+	normal_st.border_color = border
+	normal_st.set_border_width_all(1)
+	normal_st.set_corner_radius_all(4)
+	normal_st.set_content_margin_all(6)
+	var hover_st := normal_st.duplicate() as StyleBoxFlat
+	hover_st.bg_color = fill.lightened(0.15)
+	btn.add_theme_stylebox_override("normal", normal_st)
+	btn.add_theme_stylebox_override("hover", hover_st)
+	btn.add_theme_stylebox_override("pressed", hover_st)
+	return btn
+
+
 func _on_quality_changed(value: float) -> void:
 	if _syncing_ui:
 		return
@@ -579,6 +872,7 @@ func _save_game_settings() -> bool:
 	data["volume"] = _volume_percent
 	data["display_mode"] = "fullscreen" if _fullscreen_enabled else "windowed"
 	data["render_quality"] = _render_quality_index
+	data["dev_mode"] = _dev_mode_enabled
 	return _write_json_dictionary(game_settings_path, data)
 
 

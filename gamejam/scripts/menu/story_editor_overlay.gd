@@ -86,6 +86,12 @@ var _awake_edit: LineEdit
 var _sleep_list: ItemList
 var _sleep_edit: LineEdit
 
+var _inline_edit: LineEdit
+var _inline_target_kind: String = ""
+var _inline_target_index: int = -1
+var _inline_original_text: String = ""
+var _inline_closing := false
+
 var _status_label: Label
 
 
@@ -135,6 +141,7 @@ func open_editor() -> void:
 
 
 func close_editor() -> void:
+	_commit_inline_edit()
 	hide()
 
 
@@ -228,6 +235,7 @@ func _build_ui() -> void:
 	_line_list = ItemList.new()
 	_line_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_line_list.item_selected.connect(_on_line_selected)
+	_line_list.item_activated.connect(_begin_inline_edit.bind("mainline"))
 	left.add_child(_line_list)
 
 	# 右侧：主线属性检查器 + 顺序预览
@@ -321,7 +329,7 @@ func _build_ui() -> void:
 	pool_panel.add_child(pool_vbox)
 
 	var pool_title := Label.new()
-	pool_title.text = "【小框 2 · 点击互动池子】点击角色触发的随机台词（分为「非睡眠」与「睡眠」）"
+	pool_title.text = "【小框 2 · 点击互动池子】点击角色触发的随机台词（双击列表行可直接行内编辑）"
 	pool_title.add_theme_font_size_override("font_size", 15)
 	pool_title.add_theme_color_override("font_color", Color("#cbb8f0"))
 	pool_vbox.add_child(pool_title)
@@ -353,6 +361,7 @@ func _build_ui() -> void:
 	_awake_list = ItemList.new()
 	_awake_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_awake_list.item_selected.connect(_on_awake_selected)
+	_awake_list.item_activated.connect(_begin_inline_edit.bind("awake"))
 	awake_v.add_child(_awake_list)
 
 	_awake_edit = LineEdit.new()
@@ -382,6 +391,7 @@ func _build_ui() -> void:
 	_sleep_list = ItemList.new()
 	_sleep_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_sleep_list.item_selected.connect(_on_sleep_selected)
+	_sleep_list.item_activated.connect(_begin_inline_edit.bind("sleep"))
 	sleep_v.add_child(_sleep_list)
 
 	_sleep_edit = LineEdit.new()
@@ -393,6 +403,22 @@ func _build_ui() -> void:
 	_status_label = Label.new()
 	_status_label.add_theme_color_override("font_color", Color("#ffd4a1"))
 	root_box.add_child(_status_label)
+
+	_inline_edit = LineEdit.new()
+	_inline_edit.name = "InlineDialogueEdit"
+	_inline_edit.visible = false
+	_inline_edit.placeholder_text = "输入台词内容，Enter 保存，Esc 取消"
+	var inline_style := StyleBoxFlat.new()
+	inline_style.bg_color = Color("#0b151e")
+	inline_style.border_color = Color("#8fd3ea")
+	inline_style.set_border_width_all(2)
+	inline_style.set_corner_radius_all(3)
+	inline_style.set_content_margin_all(4)
+	_inline_edit.add_theme_stylebox_override("normal", inline_style)
+	_inline_edit.add_theme_stylebox_override("focus", inline_style)
+	_inline_edit.text_submitted.connect(func(_t: String) -> void: _commit_inline_edit())
+	_inline_edit.focus_exited.connect(_commit_inline_edit)
+	add_child(_inline_edit)
 
 
 func _make_section_panel(bg: Color, border: Color, margin: int = 10) -> PanelContainer:
@@ -420,6 +446,7 @@ func _reload_from_disk() -> void:
 
 
 func _on_segment_selected(index: int) -> void:
+	_commit_inline_edit()
 	_commit_current_line()
 	_write_segment_back()
 	_current_segment_index = clampi(index, 0, SEGMENTS.size() - 1)
@@ -851,10 +878,129 @@ func _make_label(caption: String) -> Label:
 	return lbl
 
 
+func _begin_inline_edit(index: int, kind: String) -> void:
+	if index < 0:
+		return
+	_commit_inline_edit()
+	var target_list: ItemList = null
+	var raw_text := ""
+	match kind:
+		"mainline":
+			if index >= _lines.size():
+				return
+			_on_line_selected(index)
+			_line_list.select(index)
+			target_list = _line_list
+			raw_text = str(_lines[index].get("text", ""))
+		"awake":
+			if index >= _awake_lines.size():
+				return
+			_on_awake_selected(index)
+			_awake_list.select(index)
+			target_list = _awake_list
+			raw_text = _awake_lines[index]
+		"sleep":
+			if index >= _sleep_lines.size():
+				return
+			_on_sleep_selected(index)
+			_sleep_list.select(index)
+			target_list = _sleep_list
+			raw_text = _sleep_lines[index]
+		_:
+			return
+	if target_list == null or _inline_edit == null:
+		return
+	_inline_target_kind = kind
+	_inline_target_index = index
+	_inline_original_text = raw_text
+	var item_rect: Rect2 = target_list.get_item_rect(index, false)
+	var v_scroll := target_list.get_v_scroll_bar()
+	var scroll_y := v_scroll.value if (v_scroll != null and v_scroll.visible) else 0.0
+	var list_pos := target_list.global_position - global_position
+	var row_h := maxf(28.0, item_rect.size.y)
+	var row_y := clampf(list_pos.y + item_rect.position.y - scroll_y, list_pos.y, list_pos.y + maxf(0.0, target_list.size.y - row_h))
+	var bar_w := v_scroll.size.x if (v_scroll != null and v_scroll.visible) else 0.0
+	var row_w := maxf(120.0, target_list.size.x - bar_w - 4.0)
+	_inline_edit.position = Vector2(list_pos.x + 2.0, row_y)
+	_inline_edit.size = Vector2(row_w, row_h)
+	_inline_edit.text = raw_text
+	_inline_edit.visible = true
+	call_deferred("_focus_inline_edit")
+
+
+func _focus_inline_edit() -> void:
+	if _inline_edit != null and _inline_edit.visible:
+		_inline_edit.grab_focus()
+		_inline_edit.select_all()
+		_inline_edit.caret_column = _inline_edit.text.length()
+
+
+func _commit_inline_edit() -> void:
+	if _inline_closing or _inline_edit == null or not _inline_edit.visible:
+		return
+	_inline_closing = true
+	var kind := _inline_target_kind
+	var idx := _inline_target_index
+	var new_text := _inline_edit.text
+	_inline_edit.visible = false
+	_inline_target_kind = ""
+	_inline_target_index = -1
+	if idx >= 0:
+		var changed := false
+		match kind:
+			"mainline":
+				if idx < _lines.size():
+					var trimmed := new_text.strip_edges()
+					if trimmed.is_empty():
+						trimmed = _inline_original_text
+					_lines[idx]["text"] = trimmed
+					_selected_line_index = idx
+					_preview_index = idx
+					_refresh_list()
+					_refresh_inspector()
+					_refresh_preview()
+					changed = true
+			"awake":
+				if idx < _awake_lines.size():
+					var trimmed := new_text.strip_edges()
+					if not trimmed.is_empty():
+						_awake_lines[idx] = trimmed
+					_selected_awake_index = idx
+					_refresh_pool_ui()
+					changed = true
+			"sleep":
+				if idx < _sleep_lines.size():
+					var trimmed := new_text.strip_edges()
+					if not trimmed.is_empty():
+						_sleep_lines[idx] = trimmed
+					_selected_sleep_index = idx
+					_refresh_pool_ui()
+					changed = true
+		if changed:
+			_write_segment_back()
+			var err := StoryLoader.save_to_file(_raw_data)
+			if _status_label != null:
+				_status_label.text = ("已行内保存 -> %s" % StoryLoader.USER_STORY_PATH) if err == OK else ("保存失败：%s" % error_string(err))
+	_inline_closing = false
+
+
+func _cancel_inline_edit() -> void:
+	if _inline_closing or _inline_edit == null or not _inline_edit.visible:
+		return
+	_inline_closing = true
+	_inline_edit.visible = false
+	_inline_target_kind = ""
+	_inline_target_index = -1
+	_inline_closing = false
+
+
 func _input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
 	if key.pressed and not key.echo and key.keycode == KEY_ESCAPE:
-		close_editor()
+		if _inline_edit != null and _inline_edit.visible:
+			_cancel_inline_edit()
+		else:
+			close_editor()
 		get_viewport().set_input_as_handled()

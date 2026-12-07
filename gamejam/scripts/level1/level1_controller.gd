@@ -21,6 +21,7 @@ const UiAnimatorScript = preload("res://scripts/level1/ui_animator.gd")
 const PauseBlurShader = preload("res://scripts/level1/pause_blur.gdshader")
 const TutorialGuideOverlayScript = preload("res://scripts/level1/tutorial_guide_overlay.gd")
 const LevelEventDirectorScript = preload("res://scripts/level1/level_event_director.gd")
+const Level2MonorailScript = preload("res://scripts/level2/level2_monorail_controller.gd")
 
 const UI_FONT_PATH: String = "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH: String = "res://assets/fonts/KeinanPop.ttf"
@@ -200,22 +201,12 @@ var _mirror_state: Dictionary = {
 
 # 猫咪程序化兜底音频播放器
 var _cat_sfx_player: AudioStreamPlayer
+var _b1_sfx_players: Array[AudioStreamPlayer] = []
+var _b1_sfx_cache: Dictionary = {}
 
-# 第二关“单轨送客”状态与右侧 HUD
-var _monorail_hud_root: Control
-var _monorail_portrait_rect: TextureRect
-var _monorail_portrait_fallback: Label
-var _monorail_dialogue_label: Label
-var _monorail_combo_label: Label
-var _monorail_cue_label: Label
-var _monorail_resolved_ids: Dictionary = {}
-var _monorail_train_step: int = 0
-var _monorail_miss_teleport_until: float = -1.0
+# 第二关“单轨送客”控制器与状态
+var _level2_ctrl := Level2MonorailScript.new()
 var _monorail_hidden_score: int = 0
-var _monorail_active_station_id: String = ""
-var _monorail_station_lights: Dictionary = {}
-var _monorail_expression: String = "normal"
-var _monorail_last_cue_id: String = ""
 
 const PSD = preload("res://scripts/level1/b1_art.gd")
 var song_art: TextureRect
@@ -568,6 +559,9 @@ func _build_hud(hud: Control) -> void:
 		pair[1].mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pair[0].self_modulate.a = 0.0
 	combo_label.position = _hud_pos(1010, 600)
+	speed_label.clip_contents = false
+	b1_speed.position = Vector2.ZERO
+	b1_speed.z_index = 2
 	b1_combo.position = Vector2.ZERO
 	b1_speed.scale = _hud_size(1, 1)
 	b1_combo.scale = _hud_size(1, 1)
@@ -1301,7 +1295,8 @@ func toggle_pause() -> void:
 		return
 	if game_state == GameState.IDLE:
 		idle_pause = not idle_pause
-		if idle_pause: audio_clock.play_sfx("result")
+		if idle_pause:
+			_play_b1_sfx("pause")
 		pause_overlay.visible = idle_pause
 		start_button.disabled = idle_pause
 		return
@@ -1311,7 +1306,7 @@ func toggle_pause() -> void:
 	match game_state:
 		GameState.RUNNING:
 			game_state = GameState.PAUSED
-			audio_clock.play_sfx("result")
+			_play_b1_sfx("pause")
 			if track_slots.movement and track_slots.movement.is_running(): track_slots.movement.pause()
 			audio_clock.set_paused(true)
 			blue_lever.set_input_enabled(false)
@@ -1531,7 +1526,7 @@ func _tick_gameplay(delta: float) -> void:
 	_advance_mirror_merge(delta)
 	_advance_feedback(delta)
 	if _is_monorail_mode():
-		_tick_monorail_dropoff(song_time)
+		_tick_monorail_dropoff(song_time, delta)
 	else:
 		_resolve_overdue_nodes(song_time)
 		_resolve_rail_events(song_time)
@@ -1546,6 +1541,7 @@ func _tick_gameplay(delta: float) -> void:
 func _tick_finished(delta: float) -> void:
 	if failed: return
 	world_view.set_running_visual(true, delta)
+	_advance_mirror_merge(delta)
 	_advance_feedback(delta)
 	world_view.sync_procedural_and_fx(audio_clock.get_duration_sec(), true, chart, resolved_ids, delta)
 	_sync_rail_views(audio_clock.get_duration_sec())
@@ -1865,8 +1861,7 @@ func set_chart_editor_open(opened: bool) -> void:
 	if chart_editor.has_method("set_active_slot"):
 		chart_editor.call("set_active_slot", _active_slot)
 	chart_editor.set_editor_active(true)
-	if _monorail_hud_root != null:
-		_monorail_hud_root.hide()
+	_level2_ctrl.set_visible_hud(false)
 	_fit_hud_for_editor()
 	chart_editor.set_playing_state(false)
 	scrub_to_time(current_t)
@@ -2101,26 +2096,30 @@ func _select_level(slot: int) -> void:
 	_demo_mode = false
 	_level2_missing_chart = false
 	var path := _slot_path(slot)
-	if slot == 2 and not FileAccess.file_exists(path) and not editor_mode_active:
-		# 缺第 2 关谱时明确提示，绝不静默误播第 1 关
-		_active_slot = 2
-		_level2_missing_chart = true
-		if is_instance_valid(_level_picker):
-			_level_picker.hide()
-			_level_picker.queue_free()
-		chart = Chart.new()
-		chart.level_id = "level_2_monorail_missing"
-		chart.station_name = "第 2 关 · 缺少谱面"
-		chart.chart_mode = "monorail_dropoff"
-		chart.duration_sec = 24.0
-		chart.rail_sequence.make_single_track(chart.duration_sec)
-		_station_label.text = chart.station_name
-		audio_clock.setup("", chart.duration_sec, 0.0)
-		if chart_editor != null and chart_editor.has_method("set_active_slot"):
-			chart_editor.call("set_active_slot", _active_slot)
-		restart_level()
-		_show_feedback("缺少第 2 关谱面，请先通过 F2 制谱保存", Color("#ff9482"))
-		return
+	if slot == 2 and not FileAccess.file_exists(path):
+		if FileAccess.file_exists("res://data/level2_chart.json"):
+			path = "res://data/level2_chart.json"
+		elif not editor_mode_active:
+			# 缺第 2 关谱时明确提示，绝不静默误播第 1 关
+			_active_slot = 2
+			_level2_missing_chart = true
+			if is_instance_valid(_level_picker):
+				_level_picker.hide()
+				_level_picker.queue_free()
+			chart = Chart.new()
+			chart.level_id = "level_2_monorail_missing"
+			chart.station_name = "第 2 关 · 缺少谱面"
+			chart.chart_mode = "monorail_dropoff"
+			chart.bgm_path = Level2MonorailScript.LEVEL2_BGM_PATH
+			chart.duration_sec = 24.0
+			chart.rail_sequence.make_single_track(chart.duration_sec)
+			_station_label.text = chart.station_name
+			audio_clock.setup(chart.bgm_path, chart.duration_sec, 0.0)
+			if chart_editor != null and chart_editor.has_method("set_active_slot"):
+				chart_editor.call("set_active_slot", _active_slot)
+			restart_level()
+			_show_feedback("缺少第 2 关谱面，请先通过 F2 制谱保存", Color("#ff9482"))
+			return
 	var missing := not FileAccess.file_exists(path) and slot > 1 and not editor_mode_active
 	if not FileAccess.file_exists(path) and (slot == 1 or missing):
 		path = CHART_PATH
@@ -2148,6 +2147,7 @@ func _select_level(slot: int) -> void:
 	chart.station_name = "第 %d 关" % slot
 	if slot == 2:
 		chart.chart_mode = "monorail_dropoff"
+		chart.bgm_path = Level2MonorailScript.LEVEL2_BGM_PATH
 	chart.duration_sec = 24.0
 	chart.rail_sequence.make_single_track(chart.duration_sec)
 	_station_label.text = _station_name()
@@ -2456,7 +2456,7 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 			continue
 
 		# 2. 镜子回归门
-		if prop.prop_type == "mirror_return":
+		if prop.prop_type in ["mirror_return", "mirror_return_opaque", "mirror_return_translucent"]:
 			resolved_prop_ids[prop.id] = "passed"
 			if bool(_mirror_state.get("active", false)) and not bool(_mirror_state.get("colliding", false)):
 				var entity_l := int(_mirror_state.get("entity_lane", current_lane))
@@ -2465,7 +2465,7 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 				var matched := (mirror_l == prop.lane) if accept_mirror else (entity_l == prop.lane)
 				if matched:
 					world_view.trigger_mirror_door_fx(prop.id)
-					audio_clock.play_sfx("mirror")
+					_play_b1_sfx("mirror_pass")
 					if accept_mirror:
 						current_lane = mirror_l
 					_mirror_state["entity_lane"] = current_lane
@@ -2551,6 +2551,9 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 		prop_avoid_count += int(not hit)
 		if hit and prop.prop_type == "weed":
 			world_view.trigger_weed_shatter(prop.id)
+			_play_b1_sfx("weed")
+		elif hit:
+			_play_b1_sfx("element_trigger")
 		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
 		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, allow_neg)
 		score = int(result["score"])
@@ -2562,6 +2565,8 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 			hit_this_tick = hit_this_tick or hit
 	if score != score_before:
 		_update_score_labels()
+		if score > score_before:
+			_play_b1_sfx("score_add")
 	if not messages.is_empty():
 		_prop_feedback_remaining = FEEDBACK_DURATION_SEC
 		_set_feedback_label(_prop_feedback_label, " · ".join(messages), Color("#ff6b78") if lost_points else Color("#6cf59d"))
@@ -2776,8 +2781,7 @@ func _update_score_labels() -> void:
 	b1_combo.set_value(combo)
 	combo_label.text = "COMBO %d" % combo
 	score_label.hide()
-	if _monorail_combo_label != null:
-		_monorail_combo_label.text = "COMBO\n%d" % combo
+	_level2_ctrl.set_combo(combo)
 
 
 func _on_track_finished() -> void:
@@ -2787,7 +2791,7 @@ func _on_track_finished() -> void:
 	if game_state != GameState.RUNNING and game_state != GameState.PAUSED:
 		return
 	if _is_monorail_mode():
-		_tick_monorail_dropoff(audio_clock.get_duration_sec() + 5.0)
+		_tick_monorail_dropoff(audio_clock.get_duration_sec() + 5.0, 0.0)
 	else:
 		_resolve_rail_events(audio_clock.get_duration_sec())
 		_resolve_track_props(audio_clock.get_duration_sec())
@@ -3545,110 +3549,9 @@ func _build_v2_overlays() -> void:
 	_mini_story_btn.pressed.connect(_on_mini_story_continue_pressed)
 	ms_vbox.add_child(_mini_story_btn)
 
-	# 5. 第二关“单轨送客”右侧 HUD（约占右侧 40%：主角立绘、跨栏异形对白框、右下角蓝色 Combo）
+	# 5. 第二关“单轨送客”右侧 HUD（委托给 Level2MonorailController）
 	var hud_root: Control = _get_control(_get_layer("HudLayer", 10), "HudRoot")
-	_monorail_hud_root = Control.new()
-	_monorail_hud_root.name = "MonorailRightHud"
-	_monorail_hud_root.position = Vector2.ZERO
-	_monorail_hud_root.size = VIEWPORT_SIZE
-	_monorail_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_apply_ui_font_theme(_monorail_hud_root, 24)
-	_monorail_hud_root.hide()
-	hud_root.add_child(_monorail_hud_root)
-
-	var right_bg := PanelContainer.new()
-	right_bg.position = Vector2(794, 0)
-	right_bg.size = Vector2(529, 959)
-	right_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var rbg_sb := StyleBoxFlat.new()
-	rbg_sb.bg_color = Color(0.08, 0.11, 0.14, 0.92)
-	rbg_sb.border_color = Color("#4d8ea8")
-	rbg_sb.border_width_left = 3
-	right_bg.add_theme_stylebox_override("panel", rbg_sb)
-	_monorail_hud_root.add_child(right_bg)
-
-	# 顶部操作提示（位于左侧 60% 上方，绝不被右侧对白遮挡）
-	_monorail_cue_label = Label.new()
-	_monorail_cue_label.position = Vector2(210, 118)
-	_monorail_cue_label.size = Vector2(540, 52)
-	_monorail_cue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_monorail_cue_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_monorail_cue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_monorail_cue_label.add_theme_font_size_override("font_size", 28)
-	_monorail_cue_label.add_theme_color_override("font_color", Color("#8af2ff"))
-	_monorail_cue_label.add_theme_color_override("font_outline_color", Color("#0d1a24"))
-	_monorail_cue_label.add_theme_constant_override("outline_size", 5)
-	_monorail_hud_root.add_child(_monorail_cue_label)
-
-	# 右侧主角立绘
-	_monorail_portrait_rect = TextureRect.new()
-	_monorail_portrait_rect.position = Vector2(820, 72)
-	_monorail_portrait_rect.size = Vector2(476, 540)
-	_monorail_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_monorail_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_monorail_portrait_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for portrait_candidate: String in ["res://assets/paint/B25.png", "res://assets/paint/B13.png", "res://assets/paint/B21.png"]:
-		if ResourceLoader.exists(portrait_candidate):
-			_monorail_portrait_rect.texture = load(portrait_candidate)
-			break
-	_monorail_hud_root.add_child(_monorail_portrait_rect)
-
-	_monorail_portrait_fallback = Label.new()
-	_monorail_portrait_fallback.position = Vector2(820, 260)
-	_monorail_portrait_fallback.size = Vector2(476, 80)
-	_monorail_portrait_fallback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_monorail_portrait_fallback.text = "【主角立绘】"
-	_monorail_portrait_fallback.visible = _monorail_portrait_rect.texture == null
-	_monorail_hud_root.add_child(_monorail_portrait_fallback)
-
-	# 跨栏异形对白框（轻跨左/右分界线，位于中下部，不遮挡顶部提示）
-	var bubble_box := PanelContainer.new()
-	bubble_box.position = Vector2(732, 608)
-	bubble_box.size = Vector2(560, 168)
-	bubble_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bb_sb := StyleBoxFlat.new()
-	bb_sb.bg_color = Color(0.96, 0.94, 0.89, 0.95)
-	bb_sb.border_color = Color("#34586e")
-	bb_sb.set_border_width_all(3)
-	bb_sb.corner_radius_top_left = 26
-	bb_sb.corner_radius_top_right = 8
-	bb_sb.corner_radius_bottom_left = 10
-	bb_sb.corner_radius_bottom_right = 26
-	bb_sb.set_content_margin_all(18)
-	bubble_box.add_theme_stylebox_override("panel", bb_sb)
-	_monorail_hud_root.add_child(bubble_box)
-
-	if ResourceLoader.exists("res://assets/paint_v2/mono_bubble_1.png"):
-		var bubble_art := TextureRect.new()
-		bubble_art.texture = load("res://assets/paint_v2/mono_bubble_1.png")
-		bubble_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		bubble_art.stretch_mode = TextureRect.STRETCH_SCALE
-		bubble_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		bubble_art.modulate.a = 0.25
-		bubble_box.add_child(bubble_art)
-
-	_monorail_dialogue_label = Label.new()
-	_monorail_dialogue_label.text = "准备就绪，按节拍左右停靠送客吧。"
-	_monorail_dialogue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_monorail_dialogue_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_monorail_dialogue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_monorail_dialogue_label.add_theme_font_size_override("font_size", 24)
-	_monorail_dialogue_label.add_theme_color_override("font_color", Color("#1e2d38"))
-	bubble_box.add_child(_monorail_dialogue_label)
-
-	# 右下角蓝色 Combo
-	_monorail_combo_label = Label.new()
-	_monorail_combo_label.position = Vector2(1010, 792)
-	_monorail_combo_label.size = Vector2(280, 128)
-	_monorail_combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_monorail_combo_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_monorail_combo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_monorail_combo_label.text = "COMBO\n0"
-	_monorail_combo_label.add_theme_font_size_override("font_size", 40)
-	_monorail_combo_label.add_theme_color_override("font_color", Color("#58d4ff"))
-	_monorail_combo_label.add_theme_color_override("font_outline_color", Color("#0c2436"))
-	_monorail_combo_label.add_theme_constant_override("outline_size", 6)
-	_monorail_hud_root.add_child(_monorail_combo_label)
+	_level2_ctrl.setup_hud(hud_root)
 
 
 func _configure_event_director(is_preview: bool = false) -> void:
@@ -3969,6 +3872,8 @@ func _reset_mirror_state() -> void:
 		"colliding": false,
 		"collision_phase": 0.0,
 	}
+	if world_view != null:
+		world_view.sync_mirror_state(_mirror_state)
 
 
 func _advance_mirror_merge(delta: float) -> void:
@@ -3981,6 +3886,35 @@ func _advance_mirror_merge(delta: float) -> void:
 		_mirror_state["merging"] = false
 		_mirror_state["merge_progress"] = 0.0
 	world_view.sync_mirror_state(_mirror_state)
+
+
+func _play_b1_sfx(sfx_id: String) -> void:
+	var stream: AudioStream = _b1_sfx_cache.get(sfx_id) as AudioStream
+	if stream == null:
+		var path := "res://assets/audio/sfx/%s.wav" % sfx_id
+		stream = AudioClock.load_audio_from_any_path(path)
+		if stream == null and ResourceLoader.exists(path):
+			stream = ResourceLoader.load(path) as AudioStream
+		if stream == null:
+			if audio_clock != null:
+				audio_clock.play_sfx(sfx_id)
+			return
+		_b1_sfx_cache[sfx_id] = stream
+	var player: AudioStreamPlayer = null
+	for p: AudioStreamPlayer in _b1_sfx_players:
+		if is_instance_valid(p) and not p.playing:
+			player = p
+			break
+	if player == null:
+		player = AudioStreamPlayer.new()
+		player.name = "B1SfxPlayer_%d" % _b1_sfx_players.size()
+		player.process_mode = Node.PROCESS_MODE_ALWAYS
+		if AudioServer.get_bus_index("SFX") >= 0:
+			player.bus = "SFX"
+		add_child(player)
+		_b1_sfx_players.append(player)
+	player.stream = stream
+	player.play()
 
 
 func _play_cat_sfx(variant_idx: int) -> void:
@@ -4031,27 +3965,13 @@ func _is_monorail_mode() -> bool:
 
 
 func _reset_monorail_state() -> void:
-	_monorail_resolved_ids.clear()
-	_monorail_train_step = 0
-	_monorail_miss_teleport_until = -1.0
 	_monorail_hidden_score = 0
-	_monorail_active_station_id = ""
-	_monorail_station_lights.clear()
-	_monorail_expression = "normal"
-	_monorail_last_cue_id = ""
-	if _monorail_dialogue_label != null:
-		_monorail_dialogue_label.text = "准备就绪，按节拍左右停靠送客吧。"
-	if _monorail_cue_label != null:
-		_monorail_cue_label.text = ""
-	if _monorail_combo_label != null:
-		_monorail_combo_label.text = "COMBO\n0"
-	_set_monorail_expression("normal")
+	_level2_ctrl.reset(chart)
 
 
 func _apply_monorail_hud_layout() -> void:
 	var monorail := _is_monorail_mode() and not editor_mode_active
-	if _monorail_hud_root != null:
-		_monorail_hud_root.visible = monorail
+	_level2_ctrl.set_visible_hud(monorail)
 	if is_instance_valid(strip):
 		strip.visible = not monorail
 	if monorail:
@@ -4064,141 +3984,45 @@ func _apply_monorail_hud_layout() -> void:
 		score_label.get_parent().show()
 
 
+func _monorail_callbacks() -> Dictionary:
+	return {
+		"on_hit": func(pts: int, msg: String) -> void:
+			hit_count += 1
+			combo += 1
+			max_combo = maxi(max_combo, combo)
+			score += pts
+			_monorail_hidden_score += pts
+			_update_score_labels()
+			_show_feedback(msg, Color("#68f5c8"))
+			audio_clock.play_sfx("hit")
+			_play_b1_sfx("score_add"),
+		"on_miss": func(is_wrong: bool, msg: String) -> void:
+			if is_wrong:
+				wrong_count += 1
+			else:
+				miss_count += 1
+			combo = 0
+			_monorail_hidden_score -= 50
+			_update_score_labels()
+			if not msg.is_empty():
+				_show_feedback(msg, Color("#ff895a"))
+			audio_clock.play_sfx("miss"),
+		"on_feedback": func(msg: String, col: Color) -> void:
+			_show_feedback(msg, col),
+	}
+
+
 func _handle_monorail_lever_input(song_time: float, direction: String) -> void:
-	if chart == null or chart.dropoff_nodes.is_empty():
-		return
-	var beat_sec := chart.get_beat_sec()
-	var judge_win := _effective_judge_window_sec()
-	var best_node: Dictionary = {}
-	var best_dt := INF
-	for item: Dictionary in chart.dropoff_nodes:
-		var nid := str(item.get("id", ""))
-		if nid.is_empty() or _monorail_resolved_ids.has(nid):
-			continue
-		var target_t := float(item.get("target_beat", 0.0)) * beat_sec
-		var dt := absf(song_time - target_t)
-		if dt <= judge_win and dt < best_dt:
-			best_dt = dt
-			best_node = item
-	if best_node.is_empty():
+	var handled := _level2_ctrl.handle_input(song_time, direction, chart, _effective_judge_window_sec(), _monorail_callbacks())
+	if not handled:
 		audio_clock.play_sfx("lever")
-		return
-	var nid := str(best_node.get("id", ""))
-	var expected_dir := str(best_node.get("direction", "left")).strip_edges().to_lower()
-	if direction == expected_dir:
-		_monorail_resolved_ids[nid] = "hit"
-		hit_count += 1
-		combo += 1
-		max_combo = maxi(max_combo, combo)
-		score += 100
-		_monorail_hidden_score += 100
-		var dir_sign := -1 if direction == "left" else 1
-		_monorail_train_step += dir_sign
-		current_lane = clampi(_monorail_train_step, -1, 1)
-		world_view.trigger_train_turn(direction, current_lane)
-		world_view.spawn_passenger_dropoff_fx(dir_sign)
-		_monorail_active_station_id = nid
-		if bool(best_node.get("station_light", true)):
-			_monorail_station_lights[nid] = true
-		var expr := str(best_node.get("expression", "happy"))
-		if not expr.is_empty():
-			_set_monorail_expression(expr)
-		var line := str(best_node.get("dialogue", "")).strip_edges()
-		if not line.is_empty() and _monorail_dialogue_label != null:
-			_monorail_dialogue_label.text = line
-		elif _monorail_dialogue_label != null:
-			var st_name := str(best_node.get("station", "前方站台"))
-			_monorail_dialogue_label.text = "已安全送达「%s」！" % st_name
-		_update_score_labels()
-		_show_feedback("送客成功 +100", Color("#68f5c8"))
-		audio_clock.play_sfx("hit")
-	else:
-		_fail_monorail_node(best_node, song_time, true)
 
 
-func _tick_monorail_dropoff(song_time: float) -> void:
-	if chart == null or chart.dropoff_nodes.is_empty():
-		return
-	var beat_sec := chart.get_beat_sec()
-	var judge_win := _effective_judge_window_sec()
-	if _monorail_miss_teleport_until > 0.0 and song_time >= _monorail_miss_teleport_until:
-		_monorail_miss_teleport_until = -1.0
-		current_lane = 0
-		world_view.set_train_lane_immediate(0)
-	var cue_text := ""
-	for item: Dictionary in chart.dropoff_nodes:
-		var nid := str(item.get("id", ""))
-		if nid.is_empty() or _monorail_resolved_ids.has(nid):
-			continue
-		var cue_t := float(item.get("cue_beat", 0.0)) * beat_sec
-		var target_t := float(item.get("target_beat", 0.0)) * beat_sec
-		if song_time > target_t + judge_win:
-			_fail_monorail_node(item, song_time, false)
-			continue
-		if song_time >= cue_t and song_time <= target_t + judge_win:
-			var dir_cn := "← 向左停靠" if str(item.get("direction", "left")) == "left" else "向右停靠 →"
-			var st_name := str(item.get("station", ""))
-			cue_text = "%s  %s" % [dir_cn, st_name] if not st_name.is_empty() else dir_cn
-			if _monorail_last_cue_id != nid:
-				_monorail_last_cue_id = nid
-				_monorail_active_station_id = nid
-			break
-	if _monorail_cue_label != null:
-		_monorail_cue_label.text = cue_text
+func _tick_monorail_dropoff(song_time: float, delta: float = 0.0) -> void:
+	_level2_ctrl.tick(song_time, delta, chart, world_view, _effective_judge_window_sec(), _monorail_callbacks())
 
 
-func _fail_monorail_node(node: Dictionary, song_time: float, is_wrong_input: bool) -> void:
-	var nid := str(node.get("id", ""))
-	_monorail_resolved_ids[nid] = "wrong" if is_wrong_input else "miss"
-	if is_wrong_input:
-		wrong_count += 1
-	else:
-		miss_count += 1
-	combo = 0
-	_monorail_hidden_score -= 50
-	# 送客失误：空一拍直接瞬移到下一个拍位置，断 Combo，不切表情，隐藏得分减少
-	_monorail_miss_teleport_until = song_time + chart.get_beat_sec()
-	_update_score_labels()
-	_show_feedback("送客失误（空一拍瞬移）", Color("#ff895a"))
-	audio_clock.play_sfx("miss")
-
-
-func _sync_monorail_stage(_song_time: float) -> void:
-	if chart == null:
-		return
-	var beat_sec := chart.get_beat_sec()
-	var stations: Array[Dictionary] = []
-	for item: Dictionary in chart.dropoff_nodes:
-		var nid := str(item.get("id", ""))
-		var target_t := float(item.get("target_beat", 0.0)) * beat_sec
-		var side := -1 if str(item.get("direction", "left")) == "left" else 1
-		stations.append({
-			"id": nid,
-			"time_sec": target_t,
-			"side": side,
-			"light_on": bool(_monorail_station_lights.get(nid, false)) or nid == _monorail_active_station_id,
-			"label": str(item.get("station", "")),
-		})
-	world_view.sync_monorail_state({
-		"enabled": true,
-		"stations": stations,
-		"active_station_id": _monorail_active_station_id,
-		"station_lights": _monorail_station_lights,
-	})
-
-
-func _set_monorail_expression(expr_name: String) -> void:
-	_monorail_expression = expr_name
-	if _monorail_portrait_rect == null:
-		return
-	match expr_name.strip_edges().to_lower():
-		"happy", "smile", "joy":
-			_monorail_portrait_rect.modulate = Color(1.04, 1.02, 0.96, 1.0)
-		"surprise", "alert":
-			_monorail_portrait_rect.modulate = Color(0.96, 1.04, 1.08, 1.0)
-		"sad", "tired":
-			_monorail_portrait_rect.modulate = Color(0.86, 0.90, 0.98, 1.0)
-		_:
-			_monorail_portrait_rect.modulate = Color.WHITE
+func _sync_monorail_stage(song_time: float) -> void:
+	_level2_ctrl.sync_stage(song_time, chart, world_view)
 
 

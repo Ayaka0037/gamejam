@@ -595,6 +595,7 @@ func _lay() -> void:
 		_status.text = "轨形与起终车道不匹配。"
 		return
 	var next: Array[Dictionary] = []
+	var continued_target := false
 	for section: Dictionary in sequence.sections:
 		var a := int(section.start)
 		var b := int(section.end)
@@ -614,9 +615,22 @@ func _lay() -> void:
 			var branch := _slice_straight(section, start, end)
 			next.append(branch)
 		if b > end:
-			var tail := section.duplicate()
-			tail.start = end
-			next.append(tail)
+			if to != from and not _keep_branch.button_pressed:
+				if not continued_target and sequence.section_at(end, to).is_empty():
+					var target_tail := b
+					for track: Dictionary in sequence.sections:
+						if int(track.from) == to and int(track.start) > end:
+							target_tail = mini(target_tail, int(track.start))
+					if target_tail > end:
+						var cont := {"start": end, "end": target_tail, "from": to, "to": to, "shape": "straight"}
+						if target_tail == b and section.has("exact_end"):
+							cont["exact_end"] = section["exact_end"]
+						next.append(cont)
+					continued_target = true
+			else:
+				var tail := section.duplicate()
+				tail.start = end
+				next.append(tail)
 	_section = {"start":start, "end":end, "from":from, "to":to, "shape":shape}
 	next.append(_section)
 	sequence.sections = next
@@ -635,7 +649,11 @@ func _fill() -> void:
 
 func _delete_section() -> void:
 	if not _section.is_empty():
+		var deleted_id := Sequence.section_id(_section)
 		chart.rail_sequence.sections.erase(_section)
+		for junction: Variant in chart.rail_sequence.route_choices.keys():
+			if str(chart.rail_sequence.route_choices[junction]) == deleted_id:
+				chart.rail_sequence.route_choices.erase(junction)
 		_section = {}
 		_edit()
 
@@ -1166,7 +1184,10 @@ func _create_bend(point: Vector3, direction: int, keep: bool) -> void:
 			if int(track.from) == target and int(track.start) > end:
 				tail = mini(tail, int(track.start))
 		if tail > end:
-			seq.sections.append({"start":end,"end":tail,"from":target,"to":target,"shape":"straight"})
+			var cont := {"start":end,"end":tail,"from":target,"to":target,"shape":"straight"}
+			if tail == int(line.end) and line.has("exact_end"):
+				cont["exact_end"] = line["exact_end"]
+			seq.sections.append(cont)
 	seq.map_authored = true
 	_section = bend
 	_edit()
@@ -1367,9 +1388,12 @@ func commit_pending_edits() -> String:
 	_commit_bound_event_form()
 	var sequence: RefCounted = chart.rail_sequence
 	if not _event.is_empty() and (_event_index < 0 or _event_index >= sequence.events.size() or _event != sequence.events[_event_index]):
-		var event_error := _commit_event_draft()
-		if not event_error.is_empty():
-			return event_error
+		if sequence.valid_event(_event) or _page == 1:
+			var event_error := _commit_event_draft()
+			if not event_error.is_empty():
+				return event_error
+		else:
+			_event = {}
 	if _mode_dirty:
 		var mode_error := _commit_mode_draft()
 		if not mode_error.is_empty():
