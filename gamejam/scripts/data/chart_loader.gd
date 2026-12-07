@@ -44,6 +44,12 @@ static func parse_dict(raw: Variant) -> LoadResult:
 		result.errors.append("schema_version 必须为 1")
 	chart.level_id = _nonempty_string(fields, "level_id", "", result)
 	chart.station_name = _nonempty_string(fields, "station_name", "", result)
+	if fields.has("chart_mode"):
+		chart.chart_mode = _nonempty_string(fields, "chart_mode", "", result)
+		if not chart.chart_mode.is_empty() and chart.chart_mode not in Chart.VALID_CHART_MODES:
+			result.errors.append("chart_mode 必须为 %s 之一" % "/".join(Chart.VALID_CHART_MODES))
+	else:
+		chart.chart_mode = "drive"
 	chart.bgm_path = _nonempty_string(fields, "bgm_path", "", result)
 	if not _is_valid_bgm_path(chart.bgm_path):
 		result.errors.append("bgm_path 必须是有效音频路径")
@@ -72,11 +78,19 @@ static func parse_dict(raw: Variant) -> LoadResult:
 		_parse_metronome_segments(fields.get("metronome_segments"), chart, result)
 	if fields.has("track_props"):
 		_parse_track_props(fields.get("track_props"), chart, result)
+	if fields.has("bound_events"):
+		_parse_bound_events(fields.get("bound_events"), chart, result)
+	if fields.has("dropoff_nodes"):
+		_parse_dropoff_nodes(fields.get("dropoff_nodes"), chart, result)
+	if fields.has("home_turns"):
+		_parse_home_turns(fields.get("home_turns"), chart, result)
 	if fields.has("rail_sequence"):
 		if chart.rail_sequence.from_dict(fields.rail_sequence):
 			result.errors.append_array(chart.validate_rail_sequence(chart.get_effective_duration_sec()))
 		else:
 			result.errors.append("rail_sequence 格式无效")
+	else:
+		result.errors.append_array(chart.validate_mirror_doors())
 	if result.errors.is_empty():
 		chart.sort_track_props()
 		result.ok = true
@@ -165,12 +179,25 @@ static func to_dict(chart: Chart) -> Dictionary:
 		}
 		if not prop.rail_section.is_empty():
 			prop_fields["rail_section"] = prop.rail_section
+		if not prop.shatterable:
+			prop_fields["shatterable"] = false
+		if prop.prop_type in ["mirror_split", "mirror_return"] or prop.mirror_dir != "left":
+			prop_fields["mirror_dir"] = prop.mirror_dir
+		if prop.prop_type in ["mirror_split", "mirror_return"] or prop.mirror_accept != "entity":
+			prop_fields["mirror_accept"] = prop.mirror_accept
+		if not prop.pair_id.is_empty():
+			prop_fields["pair_id"] = prop.pair_id
+		if prop.station_light or prop.prop_type == "station":
+			prop_fields["station_light"] = prop.station_light
+		if not prop.ext.is_empty():
+			prop_fields["ext"] = prop.ext.duplicate(true)
 		props_array.append(prop_fields)
 
 	var payload: Dictionary = {
 		"schema_version": chart.schema_version,
 		"level_id": chart.level_id,
 		"station_name": chart.station_name,
+		"chart_mode": chart.chart_mode,
 		"bgm_path": chart.bgm_path,
 		"audio_offset_sec": chart.audio_offset_sec,
 		"bpm": chart.bpm,
@@ -189,6 +216,21 @@ static func to_dict(chart: Chart) -> Dictionary:
 	if chart.uses_metronome_track():
 		payload["metronome_segments"] = metro_array
 	payload["track_props"] = props_array
+	if not chart.bound_events.is_empty():
+		var ev_array: Array[Dictionary] = []
+		for ev: Dictionary in chart.bound_events:
+			ev_array.append(Chart.normalize_bound_event(ev))
+		payload["bound_events"] = ev_array
+	if not chart.dropoff_nodes.is_empty():
+		var dn_array: Array[Dictionary] = []
+		for dn: Dictionary in chart.dropoff_nodes:
+			dn_array.append(Chart.normalize_dropoff_node(dn))
+		payload["dropoff_nodes"] = dn_array
+	if not chart.home_turns.is_empty():
+		var ht_array: Array[Dictionary] = []
+		for ht: Dictionary in chart.home_turns:
+			ht_array.append(Chart.normalize_home_turn(ht))
+		payload["home_turns"] = ht_array
 	if not chart.rail_sequence.is_empty():
 		payload["rail_sequence"] = chart.rail_sequence.to_dict()
 	return payload
@@ -274,7 +316,7 @@ static func _parse_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void
 		return
 	var nodes: Array = raw
 	if nodes.is_empty():
-		if chart.duration_sec > 0.0:
+		if chart.duration_sec > 0.0 or chart.chart_mode != "drive":
 			return
 		result.errors.append("nodes 必须是非空数组（或设置 duration_sec > 0 的空白制谱模板）")
 		return
@@ -473,7 +515,136 @@ static func _parse_track_props(raw: Variant, chart: Chart, result: LoadResult) -
 			prop.miss_score_delta = _integer(fields, "miss_score_delta", prefix, result)
 		else:
 			prop.miss_score_delta = 0
+		if fields.has("shatterable"):
+			prop.shatterable = _boolean(fields, "shatterable", prefix, result)
+		else:
+			prop.shatterable = true
+		if fields.has("mirror_dir"):
+			prop.mirror_dir = _nonempty_string(fields, "mirror_dir", prefix, result).to_lower()
+			if not prop.mirror_dir.is_empty() and prop.mirror_dir not in Chart.VALID_MIRROR_DIRS:
+				result.errors.append("%smirror_dir 必须为 left 或 right" % prefix)
+		else:
+			prop.mirror_dir = "left"
+		if fields.has("mirror_accept"):
+			prop.mirror_accept = _nonempty_string(fields, "mirror_accept", prefix, result).to_lower()
+			if not prop.mirror_accept.is_empty() and prop.mirror_accept not in Chart.VALID_MIRROR_ACCEPTS:
+				result.errors.append("%smirror_accept 必须为 entity 或 mirror" % prefix)
+		else:
+			prop.mirror_accept = "entity"
+		if fields.has("pair_id"):
+			prop.pair_id = str(fields.get("pair_id", "")).strip_edges()
+		if fields.has("station_light"):
+			prop.station_light = _boolean(fields, "station_light", prefix, result)
+		if fields.has("ext"):
+			if fields["ext"] is Dictionary:
+				prop.ext = (fields["ext"] as Dictionary).duplicate(true)
+			else:
+				result.errors.append("%sext 必须是对象" % prefix)
 		chart.track_props.append(prop)
+
+
+static func _parse_bound_events(raw: Variant, chart: Chart, result: LoadResult) -> void:
+	if not raw is Array:
+		result.errors.append("bound_events 必须是数组")
+		return
+	var raw_list: Array = raw
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw_list.size()):
+		var prefix: String = "bound_events[%d]." % index
+		if not raw_list[index] is Dictionary:
+			result.errors.append("bound_events[%d] 必须是对象" % index)
+			continue
+		var fields: Dictionary = raw_list[index]
+		var ev_id: String = _nonempty_string(fields, "id", prefix, result)
+		if not ev_id.is_empty():
+			if ids.has(ev_id):
+				result.errors.append("%sid 重复：%s" % [prefix, ev_id])
+			ids[ev_id] = true
+		var trigger_time: float = _number(fields, "trigger_time_sec", prefix, result)
+		if is_finite(trigger_time) and trigger_time < 0.0:
+			result.errors.append("%strigger_time_sec 必须大于或等于 0" % prefix)
+		var duration_sec: float = 0.0
+		if fields.has("duration_sec"):
+			duration_sec = _number(fields, "duration_sec", prefix, result)
+			if is_finite(duration_sec) and duration_sec < 0.0:
+				result.errors.append("%sduration_sec 必须大于或等于 0" % prefix)
+		var return_mode: String = str(fields.get("end_return_mode", "continue")).strip_edges()
+		if return_mode not in Chart.VALID_EVENT_RETURN_MODES:
+			result.errors.append("%send_return_mode 必须为 %s 之一" % [
+				prefix, "/".join(Chart.VALID_EVENT_RETURN_MODES)
+			])
+		var chart_slot: int = 0
+		if fields.has("chart_slot"):
+			chart_slot = _nonnegative_int(fields, "chart_slot", prefix, result)
+		for bool_key: String in [
+			"continue_remaining", "control_train", "control_music",
+			"control_chart", "control_input", "wait_click"
+		]:
+			if fields.has(bool_key):
+				_boolean(fields, bool_key, prefix, result)
+		var normalized := Chart.normalize_bound_event(fields, ev_id)
+		normalized["chart_slot"] = maxi(0, chart_slot)
+		chart.bound_events.append(normalized)
+
+
+static func _parse_dropoff_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void:
+	if not raw is Array:
+		result.errors.append("dropoff_nodes 必须是数组")
+		return
+	var raw_list: Array = raw
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw_list.size()):
+		var prefix: String = "dropoff_nodes[%d]." % index
+		if not raw_list[index] is Dictionary:
+			result.errors.append("dropoff_nodes[%d] 必须是对象" % index)
+			continue
+		var fields: Dictionary = raw_list[index]
+		var node_id: String = _nonempty_string(fields, "id", prefix, result)
+		if not node_id.is_empty():
+			if ids.has(node_id):
+				result.errors.append("%sid 重复：%s" % [prefix, node_id])
+			ids[node_id] = true
+		var cue_beat: float = _number(fields, "cue_beat", prefix, result)
+		if is_finite(cue_beat) and cue_beat < 0.0:
+			result.errors.append("%scue_beat 必须大于或等于 0" % prefix)
+		var target_beat: float = _number(fields, "target_beat", prefix, result)
+		if is_finite(cue_beat) and is_finite(target_beat) and target_beat < cue_beat:
+			result.errors.append("%starget_beat 必须大于或等于 cue_beat" % prefix)
+		var direction: String = _nonempty_string(fields, "direction", prefix, result).to_lower()
+		if not direction.is_empty() and direction not in ["left", "right"]:
+			result.errors.append("%sdirection 必须为 left 或 right" % prefix)
+		if fields.has("station_light"):
+			_boolean(fields, "station_light", prefix, result)
+		chart.dropoff_nodes.append(Chart.normalize_dropoff_node(fields, node_id))
+
+
+static func _parse_home_turns(raw: Variant, chart: Chart, result: LoadResult) -> void:
+	if not raw is Array:
+		result.errors.append("home_turns 必须是数组")
+		return
+	var raw_list: Array = raw
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw_list.size()):
+		var prefix: String = "home_turns[%d]." % index
+		if not raw_list[index] is Dictionary:
+			result.errors.append("home_turns[%d] 必须是对象" % index)
+			continue
+		var fields: Dictionary = raw_list[index]
+		var turn_id: String = _nonempty_string(fields, "id", prefix, result)
+		if not turn_id.is_empty():
+			if ids.has(turn_id):
+				result.errors.append("%sid 重复：%s" % [prefix, turn_id])
+			ids[turn_id] = true
+		var time_sec: float = _number(fields, "time_sec", prefix, result)
+		if is_finite(time_sec) and time_sec < 0.0:
+			result.errors.append("%stime_sec 必须大于或等于 0" % prefix)
+		if fields.has("actor"):
+			var actor: String = _nonempty_string(fields, "actor", prefix, result).to_lower()
+			if not actor.is_empty() and actor not in Chart.VALID_HOME_TURN_ACTORS:
+				result.errors.append("%sactor 必须为 protagonist 或 player" % prefix)
+		if fields.has("locked_end"):
+			_boolean(fields, "locked_end", prefix, result)
+		chart.home_turns.append(Chart.normalize_home_turn(fields, turn_id))
 
 
 static func _nonempty_string(

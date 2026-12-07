@@ -19,6 +19,15 @@ const TuningPanelControlScript = preload("res://scripts/level1/tuning_panel_cont
 const FeelTuningScript = preload("res://scripts/core/feel_tuning_config.gd")
 const UiAnimatorScript = preload("res://scripts/level1/ui_animator.gd")
 const PauseBlurShader = preload("res://scripts/level1/pause_blur.gdshader")
+const TutorialGuideOverlayScript = preload("res://scripts/level1/tutorial_guide_overlay.gd")
+const LevelEventDirectorScript = preload("res://scripts/level1/level_event_director.gd")
+
+const UI_FONT_PATH: String = "res://assets/fonts/KeinanMaruPopJP.ttf"
+const UI_FONT_FALLBACK_PATH: String = "res://assets/fonts/KeinanPop.ttf"
+const UI_FONT_FALLBACK_2_PATH: String = "res://assets/fonts/SumrSans.ttf"
+const MIRROR_MERGE_DURATION_SEC: float = 0.65
+const MIRROR_COLLISION_DURATION_SEC: float = 1.80
+const EQUIP_CHECK_DURATION_SEC: float = 2.00
 
 const CHART_PATH: String = "res://data/level1_chart.json"
 const SAVED_CHART_PATH: String = "user://level1_chart.json"
@@ -43,7 +52,7 @@ const STARTUP_GATE_DURATION_SEC: float = 0.70
 
 # T2: 增加 STARTING（开场黄色栏子抬杆打开阶段，完全打开后才进入 RUNNING 开始计时与行驶）
 enum GameState { IDLE, STARTING, RUNNING, PAUSED, FINISHED }
-enum HazardState { NORMAL, CLIFF_FALL, BLACKOUT, RECOVER }
+enum HazardState { NORMAL, CLIFF_FALL, BLACKOUT, RECOVER, MIRROR_COLLISION }
 
 var game_state: GameState = GameState.IDLE
 var hazard_state: HazardState = HazardState.NORMAL
@@ -144,6 +153,68 @@ var _slot_custom_previews: Array[TextureRect] = []
 var _slot_custom_status: Label
 var _slot_icon_names := ConfigFile.new()
 
+# V2.0 主控集成：教学引导、事件导演、镜子门、猫咪、单轨送客、装备检定与统一确认框
+var _ui_font: Font
+var _tutorial_overlay: Control
+var _event_director: Node
+var _is_preview_event_run: bool = false
+var _event_paused_train: bool = false
+var _event_paused_music: bool = false
+var _event_paused_chart: bool = false
+var _event_locked_input: bool = false
+var _used_trio_rescue_this_run: bool = false
+var _level4_ending_context: Dictionary = {}
+var _level4_loop_btn: Button
+var _chapter_committed_this_run: bool = false
+var _level2_missing_chart: bool = false
+
+# 统一“要继续吗？”确认弹窗 & 行车前 2 秒黑屏装备检定 & 第 4 关小窗口剧情
+var _continue_confirm_root: Control
+var _equip_check_root: Control
+var _equip_check_title: Label
+var _equip_check_body: Label
+var _equip_check_cg_box: PanelContainer
+var _equip_check_active: bool = false
+var _equip_check_done_for_run: bool = false
+var _mini_story_root: Control
+var _mini_story_title: Label
+var _mini_story_body: Label
+var _mini_story_btn: Button
+var _mini_story_active: bool = false
+
+# 镜子门双车与回归状态
+var _mirror_state: Dictionary = {
+	"active": false,
+	"center_lane": 0,
+	"entity_lane": 0,
+	"mirror_lane": 0,
+	"makeup_glow": false,
+	"merging": false,
+	"merge_progress": 0.0,
+	"surviving_is_mirror": false,
+	"colliding": false,
+	"collision_phase": 0.0,
+}
+
+# 猫咪程序化兜底音频播放器
+var _cat_sfx_player: AudioStreamPlayer
+
+# 第二关“单轨送客”状态与右侧 HUD
+var _monorail_hud_root: Control
+var _monorail_portrait_rect: TextureRect
+var _monorail_portrait_fallback: Label
+var _monorail_dialogue_label: Label
+var _monorail_combo_label: Label
+var _monorail_cue_label: Label
+var _monorail_resolved_ids: Dictionary = {}
+var _monorail_train_step: int = 0
+var _monorail_miss_teleport_until: float = -1.0
+var _monorail_hidden_score: int = 0
+var _monorail_active_station_id: String = ""
+var _monorail_station_lights: Dictionary = {}
+var _monorail_expression: String = "normal"
+var _monorail_last_cue_id: String = ""
+
 
 func _ready() -> void:
 	var chart_path := CHART_PATH
@@ -214,13 +285,15 @@ func _ready() -> void:
 	world_view.scale = Vector2.ONE*factor
 	world_view.position.x = (1040.0-1323.0*factor)/2.0
 	for child in get_children():
-		if child is CanvasLayer and child != pause_overlay and child != result_overlay:
+		if child is CanvasLayer and child != pause_overlay and child != result_overlay and child.name != "TutorialOverlayLayer":
 			child.scale = Vector2.ONE*factor
 			child.offset.x = world_view.position.x
 	_restart_cover = _screen_rect(_get_layer("RestartTransitionLayer", 40), "RestartCover")
 	_restart_cover.color = Color(0.0, 0.0, 0.0, 0.0)
 	_restart_cover.hide()
 	_build_item_and_unlock_overlays()
+	_build_v2_overlays()
+	_configure_event_director(false)
 
 func _assemble_stage() -> void:
 	audio_clock = get_node_or_null("AudioClock") as AudioClockScript
@@ -447,6 +520,23 @@ func _build_tool_overlays() -> void:
 	chart_editor.save_requested.connect(_on_editor_save_requested)
 	chart_editor.bgm_imported.connect(_on_editor_bgm_imported)
 	chart_editor.perspective_changed.connect(_on_editor_perspective_changed)
+	if chart_editor.has_signal("event_preview_requested"):
+		chart_editor.connect("event_preview_requested", _on_editor_event_preview_requested)
+
+	_event_director = LevelEventDirectorScript.new()
+	_event_director.name = "LevelEventDirector"
+	add_child(_event_director)
+	_event_director.intro_and_tutorial_requested.connect(_on_intro_and_tutorial_requested)
+	_event_director.event_control_changed.connect(_on_event_control_changed)
+	_event_director.mini_story_requested.connect(_on_mini_story_requested)
+	_event_director.event_finished.connect(_on_director_event_finished)
+	_event_director.ending_requested.connect(_on_director_ending_requested)
+
+	_tutorial_overlay = TutorialGuideOverlayScript.new()
+	_get_layer("TutorialOverlayLayer", 34).add_child(_tutorial_overlay)
+	_tutorial_overlay.intro_aperture_finished.connect(_on_tutorial_intro_aperture_finished)
+	_tutorial_overlay.auto_action_triggered.connect(_on_tutorial_auto_action_triggered)
+	_tutorial_overlay.sequence_finished.connect(_on_tutorial_sequence_finished)
 
 
 func _build_slot_customize_panel() -> void:
@@ -663,9 +753,11 @@ var offset_ms := 0
 var beat_start := 0
 var exit_confirm: Control
 
-func _home(reset := false):
+func _home(reset := false, commit_result := false):
 	if _restarting:
 		return
+	if commit_result and not failed and not _is_preview_event_run:
+		_commit_chapter_progress_if_needed()
 	if reset:
 		var data := Saves.load_progress()
 		data.opening_seen = false
@@ -697,7 +789,7 @@ func _build_pause_overlay() -> void:
 	page.paint(page,"A72")
 	page.hit(page,"退出",Rect2(270,600,87,72),func():exit_confirm.show())
 	page.hit(page,"返回",Rect2(359,600,101,72),toggle_pause)
-	page.hit(page,"重开",Rect2(272,536,86,44),_restart_with_transition,true)
+	page.hit(page,"重开",Rect2(272,536,86,44),_show_continue_confirm,true)
 	for row in 2:
 		var bus := 0 if row == 0 else AudioServer.get_bus_index("SFX")
 		if bus < 0: continue
@@ -782,21 +874,25 @@ func _build_result_overlay() -> void:
 	_result_panel = page.paint(page,"A68")
 	result_details = _add_label(page,"Result","",Rect2(273,338,177,155),18,HORIZONTAL_ALIGNMENT_CENTER)
 	result_details.add_theme_color_override("font_color",Color("#263038"))
-	return_btn = page.hit(page,"返回",Rect2(344,492,87,49),_home,true)
-	retry = page.hit(page,"重来",Rect2(286,465,144,43),_restart_with_transition,true)
-	reset_btn = page.hit(page,"回到当天开始",Rect2(266,515,197,52),_home.bind(true),true)
-	for b in [retry,reset_btn,return_btn]:
+	return_btn = page.hit(page,"返回",Rect2(344,492,87,49),_home.bind(false, true),true)
+	retry = page.hit(page,"重来",Rect2(286,465,144,43),_show_continue_confirm,true)
+	reset_btn = page.hit(page,"回到当天开始",Rect2(266,515,197,52),_home.bind(true, false),true)
+	_level4_loop_btn = page.hit(page,"进入多周目",Rect2(276,544,180,44),_on_enter_multi_loop_pressed,true)
+	_level4_loop_btn.hide()
+	for b in [retry,reset_btn,return_btn,_level4_loop_btn]:
 		b.add_theme_color_override("font_color",Color("#202938"))
 
-func _fail():
+func _fail(reason: String = "列车坠落"):
 	failed = true
 	game_state = GameState.FINISHED
 	audio_clock.stop_and_reset()
 	blue_lever.set_input_enabled(false)
 	pause_button.disabled = true
 	world_view.hide()
-	result_details.text = "列车坠落"
+	result_details.text = reason
 	return_btn.hide()
+	if _level4_loop_btn != null:
+		_level4_loop_btn.hide()
 	retry.show()
 	reset_btn.show()
 	result_overlay.show()
@@ -878,6 +974,8 @@ func _apply_idle_state() -> void:
 	world_view.show()
 	retry.hide()
 	reset_btn.hide()
+	if _level4_loop_btn != null:
+		_level4_loop_btn.hide()
 	return_btn.show()
 	_adjust(0)
 	game_state = GameState.IDLE
@@ -887,11 +985,36 @@ func _apply_idle_state() -> void:
 	gate_hand.show()
 	gate_arm.modulate.a = 1.0
 	gate_hand.modulate.a = 1.0
-	start_button.disabled = chart == null
+	start_button.disabled = chart == null or _level2_missing_chart
 	_level_button.disabled = false
 	pause_button.disabled = false
 	pause_overlay.hide()
 	result_overlay.hide()
+	if _continue_confirm_root != null:
+		_continue_confirm_root.hide()
+	if _equip_check_root != null:
+		_equip_check_root.hide()
+	if _mini_story_root != null:
+		_mini_story_root.hide()
+	_equip_check_active = false
+	_equip_check_done_for_run = false
+	_mini_story_active = false
+	_event_paused_train = false
+	_event_paused_music = false
+	_event_paused_chart = false
+	_event_locked_input = false
+	_used_trio_rescue_this_run = false
+	_level4_ending_context.clear()
+	_chapter_committed_this_run = false
+	_is_preview_event_run = false
+	_reset_mirror_state()
+	_reset_monorail_state()
+	if world_view != null:
+		world_view.clear_rose_stains()
+		world_view.sync_mirror_state(_mirror_state)
+		world_view.set_monorail_mode(_is_monorail_mode())
+	if _event_director != null:
+		_event_director.reset_run()
 	UiAnimatorScript.reset_overlay(_pause_overlay_root)
 	UiAnimatorScript.reset_overlay(_result_overlay_root, _result_panel)
 	result_details.text = ""
@@ -943,16 +1066,26 @@ func _apply_idle_state() -> void:
 	_set_hazard_state(HazardState.NORMAL)
 	_update_score_labels()
 	_set_speed(0.0)
+	_apply_monorail_hud_layout()
 	# T1: 常规 UI 稳态归位
 	UiAnimatorScript.restore_base_positions(_hud_anim_targets)
 
 
 # T2: 点击启动按钮先播放开场黄色栏子打开动画；栏子完全打开后才开始 BGM 播放、计时与列车行驶
 func start_level() -> void:
-	if _restarting or idle_pause or editor_mode_active or game_state != GameState.IDLE or start_locked or chart == null:
+	if _restarting or idle_pause or editor_mode_active or game_state != GameState.IDLE or start_locked or chart == null or _level2_missing_chart or _equip_check_active:
 		return
 	if is_instance_valid(_level_picker) and _level_picker.visible:
 		return
+	if _tutorial_overlay != null and _tutorial_overlay.is_active():
+		_tutorial_overlay.handle_player_input("start_drive")
+	if _should_show_pre_run_equipment_check():
+		_run_pre_run_equipment_check()
+		return
+	_begin_start_gate_sequence()
+
+
+func _begin_start_gate_sequence() -> void:
 	start_locked = true
 	start_button.disabled = true
 	_level_button.disabled = true
@@ -1059,6 +1192,7 @@ func restart_level() -> void:
 	game_state = GameState.IDLE
 	audio_clock.stop_and_reset()
 	_apply_idle_state()
+	_configure_event_director(false)
 	if was_editing:
 		_restore_hud_after_editor()
 		track_slots.reset_state()
@@ -1084,8 +1218,18 @@ func _effective_judge_window_sec() -> float:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if countdown: return
+	if countdown or _equip_check_active: return
 	if _heliocentric_cutscene_playing:
+		return
+	if _continue_confirm_root != null and _continue_confirm_root.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
+			_continue_confirm_root.hide()
+		return
+	if _mini_story_active and _mini_story_root != null and _mini_story_root.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
+			get_viewport().set_input_as_handled()
+			_on_mini_story_continue_pressed()
 		return
 	if _f2_unlock_root != null and _f2_unlock_root.visible:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -1115,7 +1259,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			and game_state in [GameState.IDLE,GameState.STARTING, GameState.RUNNING, GameState.PAUSED]:
 		get_viewport().set_input_as_handled()
 		toggle_pause()
-	elif not editor_mode_active and game_state == GameState.RUNNING and not event.is_echo():
+		return
+	if not editor_mode_active and not event.is_echo() and _tutorial_overlay != null and _tutorial_overlay.is_active():
+		var tut_action := _map_event_to_tutorial_action(event)
+		if not tut_action.is_empty():
+			var accepted: bool = _tutorial_overlay.handle_player_input(tut_action)
+			if _tutorial_overlay.is_driving_locked():
+				get_viewport().set_input_as_handled()
+				if accepted:
+					_execute_tutorial_action(tut_action)
+				return
+	if not editor_mode_active and game_state == GameState.RUNNING and not event.is_echo():
+		if _event_locked_input or (_tutorial_overlay != null and _tutorial_overlay.is_driving_locked()):
+			return
 		var left_pressed: bool = (InputMap.has_action(&"steer_left") and event.is_action_pressed(&"steer_left")) \
 			or (event is InputEventKey and event.pressed and event.keycode in [KEY_LEFT, KEY_A])
 		var right_pressed: bool = (InputMap.has_action(&"steer_right") and event.is_action_pressed(&"steer_right")) \
@@ -1174,18 +1330,30 @@ func step_simulation(delta: float) -> void:
 
 
 func _tick_gameplay(delta: float) -> void:
-	if _heliocentric_cutscene_playing:
+	if _heliocentric_cutscene_playing or _mini_story_active:
+		return
+	if _tutorial_overlay != null and _tutorial_overlay.should_pause_gameplay():
 		return
 	var song_time: float = audio_clock.get_song_time_sec()
+	if _event_director != null:
+		_event_director.evaluate(song_time, _is_preview_event_run)
+		_event_director.tick(delta)
+	if _mini_story_active or _event_paused_train:
+		world_view.set_running_visual(false, 0.0)
+		return
 	world_view.set_running_visual(true, delta)
 	_advance_hazard(delta)
 	if failed or _heliocentric_cutscene_playing: return
+	_advance_mirror_merge(delta)
 	_advance_feedback(delta)
-	_resolve_overdue_nodes(song_time)
-	_resolve_rail_events(song_time)
-	_update_drive_mode(song_time)
-	_resolve_track_props(song_time)
-	_resolve_runtime_roses(song_time)
+	if _is_monorail_mode():
+		_tick_monorail_dropoff(song_time)
+	else:
+		_resolve_overdue_nodes(song_time)
+		_resolve_rail_events(song_time)
+		_update_drive_mode(song_time)
+		_resolve_track_props(song_time)
+		_resolve_runtime_roses(song_time)
 	# T1: 匀速巡航稳态速度显示
 	_set_speed(_drive_speed_kmh())
 	_sync_views(song_time, delta)
@@ -1221,13 +1389,18 @@ func _sync_rail_views(time: float, preview: bool = false) -> void:
 	var fall_progress := 1.0 if hazard_state == HazardState.BLACKOUT else clampf(hazard_timer / maxf(0.01, chart.timing.cliff_fall_duration_sec), 0.0, 1.0)
 	world_view.get_node("SwitchmanLayer").position.y = _actor_y + (1200.0 * fall_progress * fall_progress if fell else 0.0)
 	world_view.set_orbit_fall(32.0 * fall_progress * fall_progress if fell else 0.0, _gap_fall_anchor)
-	var viewport_rect := chart_editor.rail_viewport_rect() if preview else Rect2(-32, -1, 1387, 961)
+	var is_monorail := _is_monorail_mode() and not preview
+	var viewport_rect := chart_editor.rail_viewport_rect() if preview else (Rect2(-32, -1, 826, 961) if is_monorail else Rect2(-32, -1, 1387, 961))
 	var pose := chart_editor.rail_viewport_pose() if preview else Vector3(INF, INF, INF)
 	var pan := chart_editor.rail_viewport_pan() if preview else Vector2(INF, INF)
 	world_view.set_orbit_preview(viewport_rect, pose, pan)
 	world_view.set_free_lane(current_lane)
+	world_view.set_monorail_mode(is_monorail)
+	world_view.sync_mirror_state(_mirror_state)
 	world_view.sync_orbit(chart, time, decisions, {} if preview else resolved_prop_ids, preview, selected_lane, true)
-	world_view.sync_gardening_roses(_gardening_kit_active and not preview, _runtime_roses, _resolved_rose_ids)
+	world_view.sync_gardening_roses(_gardening_kit_active and not preview and not is_monorail, _runtime_roses, _resolved_rose_ids)
+	if is_monorail:
+		_sync_monorail_stage(time)
 	if _route_map == null:
 		_route_map = RouteMap.new()
 		_route_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1273,6 +1446,10 @@ func _sync_rail_views(time: float, preview: bool = false) -> void:
 	if showing:
 		track_slots.set_rail_candidates(sequence.candidates(event))
 		track_slots.update_cycle(sequence.slot_elapsed(event,time),sequence.slot_step(chart.get_beat_sec(),event),true)
+	if is_monorail:
+		track_slots.hide()
+		rhythm_chart.hide()
+		return
 	if sequence.active_events().is_empty() and not sequence.route_authored:
 		rhythm_chart.show()
 		return
@@ -1450,7 +1627,11 @@ func set_chart_editor_open(opened: bool) -> void:
 	_advance_feedback(maxf(feedback_remaining, _prop_feedback_remaining))
 	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
 	chart_editor.bind_perspective_config(perspective_config)
+	if chart_editor.has_method("set_active_slot"):
+		chart_editor.call("set_active_slot", _active_slot)
 	chart_editor.set_editor_active(true)
+	if _monorail_hud_root != null:
+		_monorail_hud_root.hide()
 	_fit_hud_for_editor()
 	chart_editor.set_playing_state(false)
 	scrub_to_time(current_t)
@@ -1659,7 +1840,28 @@ func _show_level_picker() -> void:
 
 
 func _select_level(slot: int) -> void:
+	_level2_missing_chart = false
 	var path := _slot_path(slot)
+	if slot == 2 and not FileAccess.file_exists(path) and not editor_mode_active:
+		# 缺第 2 关谱时明确提示，绝不静默误播第 1 关
+		_active_slot = 2
+		_level2_missing_chart = true
+		if is_instance_valid(_level_picker):
+			_level_picker.hide()
+			_level_picker.queue_free()
+		chart = Chart.new()
+		chart.level_id = "level_2_monorail_missing"
+		chart.station_name = "第 2 关 · 缺少谱面"
+		chart.chart_mode = "monorail_dropoff"
+		chart.duration_sec = 24.0
+		chart.rail_sequence.make_single_track(chart.duration_sec)
+		_station_label.text = chart.station_name
+		audio_clock.setup("", chart.duration_sec, 0.0)
+		if chart_editor != null and chart_editor.has_method("set_active_slot"):
+			chart_editor.call("set_active_slot", _active_slot)
+		restart_level()
+		_show_feedback("缺少第 2 关谱面，请先通过 F2 制谱保存", Color("#ff9482"))
+		return
 	var missing := not FileAccess.file_exists(path) and slot > 1 and not editor_mode_active
 	if not FileAccess.file_exists(path) and (slot == 1 or missing):
 		path = CHART_PATH
@@ -1669,6 +1871,8 @@ func _select_level(slot: int) -> void:
 				_level_picker.title = "第 %d 关谱面读取失败" % slot
 			return
 		_active_slot = slot
+		if chart_editor != null and chart_editor.has_method("set_active_slot"):
+			chart_editor.call("set_active_slot", _active_slot)
 		if missing: _station_label.text = "第%d关未制谱\n试玩内置谱面"%slot
 		if is_instance_valid(_level_picker):
 			_level_picker.hide()
@@ -1676,11 +1880,15 @@ func _select_level(slot: int) -> void:
 		restart_level()
 		return
 	_active_slot = slot
+	if chart_editor != null and chart_editor.has_method("set_active_slot"):
+		chart_editor.call("set_active_slot", _active_slot)
 	if is_instance_valid(_level_picker):
 		_level_picker.hide()
 		_level_picker.queue_free()
 	chart = Chart.new()
 	chart.station_name = "第 %d 关" % slot
+	if slot == 2:
+		chart.chart_mode = "monorail_dropoff"
 	chart.duration_sec = 24.0
 	chart.rail_sequence.make_single_track(chart.duration_sec)
 	_station_label.text = _station_name()
@@ -1780,6 +1988,10 @@ func _write_chart_slot(updated_chart: Chart, slot: int) -> bool:
 	var error := ChartReader.save_to_file(updated_chart, _slot_path(slot))
 	if error == OK:
 		_active_slot = slot
+		if slot == 2:
+			_level2_missing_chart = false
+		if chart_editor != null and chart_editor.has_method("set_active_slot"):
+			chart_editor.call("set_active_slot", _active_slot)
 	if error == OK:
 		chart_editor.set_status_message("第 %d 关已保存并核验。%d 段轨道，%d 组选轨，%d 个镜头帧。" %
 			[slot, updated_chart.rail_sequence.sections.size(), updated_chart.rail_sequence.events.size(), updated_chart.rail_sequence.cameras.size()])
@@ -1846,7 +2058,18 @@ func _on_lever_state_changed(state: String) -> void:
 func _on_lever_triggered(direction: String) -> void:
 	if editor_mode_active or game_state != GameState.RUNNING:
 		return
+	if _event_locked_input or _mini_story_active:
+		return
+	if _tutorial_overlay != null and _tutorial_overlay.is_active():
+		var tut_dir := "steer_left" if direction == "left" else "steer_right"
+		var accepted: bool = _tutorial_overlay.handle_player_input(tut_dir)
+		if _tutorial_overlay.is_driving_locked() and not accepted:
+			return
 	var song_time: float = audio_clock.get_song_time_sec()
+	if _is_monorail_mode():
+		_handle_monorail_lever_input(song_time, direction)
+		_sync_views(song_time)
+		return
 	_resolve_overdue_nodes(song_time)
 	# Resolve earlier contacts using the lane before this input.
 	_resolve_rail_events(song_time)
@@ -1865,18 +2088,28 @@ func _on_lever_triggered(direction: String) -> void:
 	var judge_win := _effective_judge_window_sec()
 	var candidate := Rules.find_best_candidate_node(notes, resolved_ids, song_time, judge_win, direction)
 	var valid_turn := candidate != null and candidate.direction == direction
-	# 一次性自动化云台：局内首次转向方向失误自动纠正（对坠崖无效）
+	# 一次性自动化云台：手和摇杆分离，自动正确操作一次（对坠崖无效）
 	if not valid_turn and candidate != null and candidate.direction != direction and _gimbal_charges > 0 and candidate.effect_type != "cliff_repair":
 		_gimbal_charges -= 1
 		direction = candidate.direction
 		valid_turn = true
+		_play_gimbal_auto_lever_fx(direction)
 		_show_feedback("一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
-	if not _free_mode_active and not valid_turn:
+	var mirror_dual_active := bool(_mirror_state.get("active", false)) and not bool(_mirror_state.get("merging", false)) and not bool(_mirror_state.get("colliding", false))
+	if not _free_mode_active and not valid_turn and not mirror_dual_active:
 		if not chart.rail_sequence.sections.is_empty():
 			world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, current_lane, current_lane)
 		return
 	var previous_lane := current_lane
-	if _free_mode_active or not chart.rail_sequence.route_authored:
+	if mirror_dual_active:
+		# 双车期间无最边缘轨道限制、允许交错，实体车与镜像车严格轴对称移动
+		var delta_lane := -1 if direction == "left" else 1
+		current_lane = current_lane + delta_lane
+		_mirror_state["entity_lane"] = current_lane
+		_mirror_state["mirror_lane"] = 2 * int(_mirror_state.get("center_lane", 0)) - current_lane
+		world_view.sync_mirror_state(_mirror_state)
+		world_view.trigger_train_turn(direction, clampi(current_lane, -1, 1))
+	elif _free_mode_active or not chart.rail_sequence.route_authored:
 		var delta_lane := -1 if direction == "left" else 1
 		current_lane = current_lane + delta_lane if _free_mode_active else clampi(current_lane + delta_lane, -1, 1)
 		world_view.trigger_train_turn(direction, current_lane)
@@ -1897,10 +2130,18 @@ func _resolve_overdue_nodes(song_time: float) -> void:
 			# 一次性自动化云台：漏判转向类型失误时自动纠正（对坠崖无效）
 			if _gimbal_charges > 0 and node.effect_type != "cliff_repair":
 				_gimbal_charges -= 1
-				if _free_mode_active or not chart.rail_sequence.route_authored:
+				var mirror_dual := bool(_mirror_state.get("active", false)) and not bool(_mirror_state.get("merging", false))
+				if mirror_dual:
+					var delta_lane := -1 if node.direction == "left" else 1
+					current_lane += delta_lane
+					_mirror_state["entity_lane"] = current_lane
+					_mirror_state["mirror_lane"] = 2 * int(_mirror_state.get("center_lane", 0)) - current_lane
+					world_view.sync_mirror_state(_mirror_state)
+				elif _free_mode_active or not chart.rail_sequence.route_authored:
 					var delta_lane := -1 if node.direction == "left" else 1
 					current_lane = current_lane + delta_lane if _free_mode_active else clampi(current_lane + delta_lane, -1, 1)
-				world_view.trigger_train_turn(node.direction, current_lane)
+				_play_gimbal_auto_lever_fx(node.direction)
+				world_view.trigger_train_turn(node.direction, clampi(current_lane, -1, 1))
 				_resolve_node(node, Rules.Outcome.HIT)
 				_show_feedback("一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
 				continue
@@ -1908,7 +2149,7 @@ func _resolve_overdue_nodes(song_time: float) -> void:
 			miss_count += 1
 
 
-# T10: 轨道部件碰撞判定（由当前左/中/右三轨道路径决定相撞或不相撞，触发可配置加减分）
+# T10: 轨道部件碰撞判定（支持杂草/蝙蝠/猫咪/玫瑰/镜子门分裂与回归/车站）
 func _resolve_track_props(song_time: float, include_at_time: bool = true) -> void:
 	if chart == null or chart.track_props.is_empty():
 		return
@@ -1916,32 +2157,134 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 	var hit_this_tick: bool = false
 	var lost_points: bool = false
 	var score_before: int = score
+	var allow_neg: bool = chart.scoring.allow_negative_score if chart != null else false
 	for prop: Chart.TrackPropData in chart.track_props:
 		if prop.time_sec > song_time or (not include_at_time and prop.time_sec == song_time):
 			break
 		if resolved_prop_ids.has(prop.id):
 			continue
 
-		var hit: bool = current_lane == prop.lane
-		if not chart.rail_sequence.sections.is_empty() and chart.rail_sequence.mode_at(prop.time_sec) != "free":
-			var rail: Dictionary = chart.rail_sequence.route_section(prop.time_sec, _rail_decisions)
-			var actual: Vector3 = chart.rail_sequence.world_point(rail, prop.time_sec)
-			var lane_section := chart.get_prop_rail_section(prop)
-			var prop_x: float = float(prop.lane) * chart.rail_sequence.LANE_WIDTH
-			if not lane_section.is_empty():
-				var prop_location: Vector3 = chart.rail_sequence.world_point(lane_section, prop.time_sec)
-				prop_x = prop_location.x
-			hit = rail == lane_section if not lane_section.is_empty() else absf(actual.x - prop_x) < 0.4
-			if hit and not lane_section.is_empty():
-				for event: Dictionary in chart.rail_sequence.events:
-					if chart.rail_sequence.break_section(event) == lane_section and _rail_decisions.get(int(event.break_tick)) != "hit":
-						hit = false
-						break
+		# 1. 镜子分裂门
+		if prop.prop_type == "mirror_split":
+			resolved_prop_ids[prop.id] = "passed"
+			world_view.trigger_mirror_door_fx(prop.id)
+			var center_l := current_lane
+			var shift := -1 if prop.mirror_dir == "left" else 1
+			var entity_l := center_l + shift
+			var mirror_l := 2 * center_l - entity_l
+			current_lane = entity_l
+			_mirror_state = {
+				"active": true,
+				"center_lane": center_l,
+				"entity_lane": entity_l,
+				"mirror_lane": mirror_l,
+				"makeup_glow": Saves.has_item(Saves.ITEM_INFINITE_MIRROR),
+				"merging": false,
+				"merge_progress": 0.0,
+				"surviving_is_mirror": false,
+				"colliding": false,
+				"collision_phase": 0.0,
+			}
+			world_view.sync_mirror_state(_mirror_state)
+			messages.append("镜像分裂")
+			continue
+
+		# 2. 镜子回归门
+		if prop.prop_type == "mirror_return":
+			resolved_prop_ids[prop.id] = "passed"
+			if bool(_mirror_state.get("active", false)) and not bool(_mirror_state.get("colliding", false)):
+				var entity_l := int(_mirror_state.get("entity_lane", current_lane))
+				var mirror_l := int(_mirror_state.get("mirror_lane", current_lane))
+				var accept_mirror := prop.mirror_accept == "mirror"
+				var matched := (mirror_l == prop.lane) if accept_mirror else (entity_l == prop.lane)
+				if matched:
+					world_view.trigger_mirror_door_fx(prop.id)
+					if accept_mirror:
+						current_lane = mirror_l
+					_mirror_state["entity_lane"] = current_lane
+					_mirror_state["merging"] = true
+					_mirror_state["merge_progress"] = 0.0
+					_mirror_state["surviving_is_mirror"] = accept_mirror
+					_mirror_state["makeup_glow"] = false
+					world_view.sync_mirror_state(_mirror_state)
+					messages.append("镜像回归")
+				else:
+					_mirror_state["colliding"] = true
+					_mirror_state["collision_phase"] = 0.0
+					_mirror_state["makeup_glow"] = false
+					world_view.sync_mirror_state(_mirror_state)
+					hazard_timer = 0.0
+					_set_hazard_state(HazardState.MIRROR_COLLISION)
+					messages.append("镜像回归失败！")
+					lost_points = true
+					hit_this_tick = true
+			continue
+
+		# 3. 车站仅视觉展示
+		if prop.prop_type == "station":
+			resolved_prop_ids[prop.id] = "passed"
+			continue
+
+		# 4. 猫咪：仅实体车检测；同轨惊吓躲开 +50，相邻轨绕开 +30，触发 5 种猫声
+		if prop.prop_type == "cat":
+			var dist := absi(current_lane - prop.lane)
+			if dist == 0:
+				resolved_prop_ids[prop.id] = "scared"
+				prop_hit_count += 1
+				var flee_dir := -1.0 if (posmod(hash(prop.id), 2) == 0) else 1.0
+				world_view.trigger_cat_flee(prop.id, flee_dir)
+				var cat_res := Rules.apply_prop_score(score, 50, allow_neg)
+				score = int(cat_res["score"])
+				_play_cat_sfx(posmod(hash(prop.id), 5))
+				messages.append("惊吓猫咪 %+d" % int(cat_res["delta"]))
+				hit_this_tick = true
+			elif dist == 1:
+				resolved_prop_ids[prop.id] = "avoided"
+				prop_avoid_count += 1
+				var cat_res := Rules.apply_prop_score(score, 30, allow_neg)
+				score = int(cat_res["score"])
+				_play_cat_sfx(posmod(hash(prop.id) + 2, 5))
+				messages.append("绕开猫咪 %+d" % int(cat_res["delta"]))
+			else:
+				resolved_prop_ids[prop.id] = "passed"
+			continue
+
+		# 5. 玫瑰：仅在拥有园艺套装时生效；避开 +100，撞击 -75 清 Combo，不计 Bad/Miss，车头下侧叠加六选一痕迹
+		if prop.prop_type == "rose":
+			if not _gardening_kit_active:
+				resolved_prop_ids[prop.id] = "inactive"
+				continue
+			var rose_hit: bool = _check_entity_prop_collision(prop)
+			resolved_prop_ids[prop.id] = "hit" if rose_hit else "avoided"
+			prop_hit_count += int(rose_hit)
+			prop_avoid_count += int(not rose_hit)
+			if rose_hit:
+				combo = 0
+				world_view.add_rose_stain()
+				var rose_res := Rules.apply_prop_score(score, -75, allow_neg)
+				score = int(rose_res["score"])
+				messages.append("撞到玫瑰 %+d" % int(rose_res["delta"]))
+				lost_points = true
+				hit_this_tick = true
+			else:
+				var rose_res := Rules.apply_prop_score(score, 100, allow_neg)
+				score = int(rose_res["score"])
+				messages.append("避开玫瑰 %+d" % int(rose_res["delta"]))
+			continue
+
+		# 6. 杂草：仅 prop.shatterable == true 参与碰撞，撞后碎裂消失，不留车头痕迹
+		if prop.prop_type == "weed" and not prop.shatterable:
+			resolved_prop_ids[prop.id] = "decor"
+			continue
+
+		var hit: bool = _check_entity_prop_collision(prop)
 		resolved_prop_ids[prop.id] = "hit" if hit else "avoided"
 		prop_hit_count += int(hit)
 		prop_avoid_count += int(not hit)
+		if hit and prop.prop_type == "weed":
+			world_view.trigger_weed_shatter(prop.id)
 		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
-		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, chart.scoring.allow_negative_score)
+		var result: Dictionary = Rules.apply_prop_score(score, requested_delta, allow_neg)
 		score = int(result["score"])
 		# A zero-point dodge is silent, so it cannot obscure a simultaneous hit.
 		if hit or requested_delta != 0:
@@ -1956,6 +2299,27 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 		_set_feedback_label(_prop_feedback_label, " · ".join(messages), Color("#ff6b78") if lost_points else Color("#6cf59d"))
 		if hit_this_tick:
 			audio_clock.play_sfx("prop_bad" if lost_points else "prop_good")
+
+
+func _check_entity_prop_collision(prop: Chart.TrackPropData) -> bool:
+	var hit: bool = current_lane == prop.lane
+	if bool(_mirror_state.get("active", false)):
+		return hit
+	if not chart.rail_sequence.sections.is_empty() and chart.rail_sequence.mode_at(prop.time_sec) != "free":
+		var rail: Dictionary = chart.rail_sequence.route_section(prop.time_sec, _rail_decisions)
+		var actual: Vector3 = chart.rail_sequence.world_point(rail, prop.time_sec)
+		var lane_section := chart.get_prop_rail_section(prop)
+		var prop_x: float = float(prop.lane) * chart.rail_sequence.LANE_WIDTH
+		if not lane_section.is_empty():
+			var prop_location: Vector3 = chart.rail_sequence.world_point(lane_section, prop.time_sec)
+			prop_x = prop_location.x
+		hit = rail == lane_section if not lane_section.is_empty() else absf(actual.x - prop_x) < 0.4
+		if hit and not lane_section.is_empty():
+			for event: Dictionary in chart.rail_sequence.events:
+				if chart.rail_sequence.break_section(event) == lane_section and _rail_decisions.get(int(event.break_tick)) != "hit":
+					hit = false
+					break
+	return hit
 
 
 func _resolve_node(node: Chart.ChartNodeData, outcome: Rules.Outcome, at_cliff: bool = false) -> void:
@@ -2038,12 +2402,21 @@ func _advance_hazard(delta: float) -> void:
 	hazard_timer += delta
 	while hazard_state != HazardState.NORMAL:
 		var duration: float = _hazard_duration()
+		if hazard_state == HazardState.MIRROR_COLLISION:
+			var phase := clampf(hazard_timer / maxf(0.01, duration), 0.0, 1.0)
+			_mirror_state["collision_phase"] = phase
+			world_view.sync_mirror_state(_mirror_state)
+			if phase > 0.72:
+				_set_blackout_alpha(clampf((phase - 0.72) / 0.28, 0.0, 1.0))
 		if hazard_timer < duration and not is_equal_approx(hazard_timer, duration):
 			break
 		hazard_timer = maxf(0.0, hazard_timer - duration)
 		match hazard_state:
 			HazardState.CLIFF_FALL:
-				_fail()
+				_fail("列车坠落")
+				return
+			HazardState.MIRROR_COLLISION:
+				_fail("镜像相撞")
 				return
 			HazardState.BLACKOUT:
 				_set_hazard_state(HazardState.RECOVER)
@@ -2058,6 +2431,8 @@ func _hazard_duration() -> float:
 	match hazard_state:
 		HazardState.CLIFF_FALL:
 			return chart.timing.cliff_fall_duration_sec
+		HazardState.MIRROR_COLLISION:
+			return MIRROR_COLLISION_DURATION_SEC
 		HazardState.BLACKOUT:
 			return chart.timing.blackout_duration_sec
 		HazardState.RECOVER:
@@ -2072,6 +2447,9 @@ func _set_hazard_state(next_state: HazardState) -> void:
 			world_view.set_hazard_state("normal")
 			_set_blackout_alpha(0.0)
 		HazardState.CLIFF_FALL:
+			world_view.set_hazard_state("cliff_fall")
+			_set_blackout_alpha(0.0)
+		HazardState.MIRROR_COLLISION:
 			world_view.set_hazard_state("cliff_fall")
 			_set_blackout_alpha(0.0)
 		HazardState.BLACKOUT:
@@ -2128,6 +2506,8 @@ func _set_speed(value: float) -> void:
 func _update_score_labels() -> void:
 	combo_label.text = "COMBO %d" % combo
 	score_label.text = "SCORE %d" % score
+	if _monorail_combo_label != null:
+		_monorail_combo_label.text = "COMBO\n%d" % combo
 
 
 func _on_track_finished() -> void:
@@ -2136,26 +2516,55 @@ func _on_track_finished() -> void:
 		return
 	if game_state != GameState.RUNNING and game_state != GameState.PAUSED:
 		return
-	_resolve_rail_events(audio_clock.get_duration_sec())
-	_resolve_track_props(audio_clock.get_duration_sec())
-	if hazard_state == HazardState.CLIFF_FALL: return
-	var saved := Saves.record_level_finished("level%d"%_active_slot, score)
+	if _is_monorail_mode():
+		_tick_monorail_dropoff(audio_clock.get_duration_sec() + 5.0)
+	else:
+		_resolve_rail_events(audio_clock.get_duration_sec())
+		_resolve_track_props(audio_clock.get_duration_sec())
+	if hazard_state in [HazardState.CLIFF_FALL, HazardState.MIRROR_COLLISION]:
+		return
 	game_state = GameState.FINISHED
 	hazard_timer = 0.0
 	_set_hazard_state(HazardState.NORMAL)
 	blue_lever.set_input_enabled(false)
 	pause_button.disabled = true
 	pause_overlay.hide()
-	for node: Chart.ChartNodeData in chart.route_notes(_forecast_route(_rail_decisions)):
-		if not resolved_ids.has(node.id):
-			resolved_ids[node.id] = "miss"
-			miss_count += 1
+	if not _is_monorail_mode():
+		for node: Chart.ChartNodeData in chart.route_notes(_forecast_route(_rail_decisions)):
+			if not resolved_ids.has(node.id):
+				resolved_ids[node.id] = "miss"
+				miss_count += 1
 	_set_speed(_drive_speed_kmh())
 	_sync_views(audio_clock.get_duration_sec())
 	metronome.reset_state()
-	var grade := "S" if _accuracy() >= 0.95 else ("A" if _accuracy() >= 0.8 else ("B" if _accuracy() >= 0.6 else "C"))
-	result_details.text = "得分  %d\n最高连击  %d\n评级  %s\n正确率  %.1f%%" % [score,max_combo,grade,_accuracy()*100]
-	if saved != OK: result_details.text += "\n进度保存失败"
+	# 评级统一走 JudgmentRules.compute_grade(bad_count, miss_count) -> A / B / D（无 C，无 Bad 即 A）
+	var grade: String = Rules.compute_grade(wrong_count, miss_count)
+	var save_ok := true
+	if not _is_preview_event_run:
+		save_ok = _commit_chapter_progress_if_needed(grade)
+	var details_text := "得分  %d\n最高连击  %d\n评级  %s\n正确率  %.1f%%" % [score, max_combo, grade, _accuracy() * 100.0]
+	if _active_slot == 4 and not _is_preview_event_run and _event_director != null:
+		_level4_ending_context = _event_director.resolve_level4_ending({
+			"score": score,
+			"grade": grade,
+			"crashed": false,
+			"reached_destination": true,
+			"used_trio_rescue": _used_trio_rescue_this_run,
+			"has_trio": _heliocentric_active,
+		})
+		var eid := str(_level4_ending_context.get("ending_id", ""))
+		if not eid.is_empty():
+			details_text += "\n结局  %s" % _ending_display_name(eid)
+		if _level4_loop_btn != null:
+			_level4_loop_btn.show()
+	elif _level4_loop_btn != null:
+		_level4_loop_btn.hide()
+	if not save_ok:
+		details_text += "\n进度保存失败"
+	result_details.text = details_text
+	return_btn.show()
+	retry.hide()
+	reset_btn.hide()
 	result_overlay.show()
 	UiAnimatorScript.play_overlay_show(self, _result_overlay_root, _result_panel, 0.28, feel_tuning.ui_animations_enabled)
 	audio_clock.play_sfx("result")
@@ -2272,20 +2681,25 @@ func _reset_shop_item_run_state() -> void:
 	_gardening_kit_active = Saves.has_item(Saves.ITEM_GARDENING_KIT)
 	_resolved_rose_ids.clear()
 	_runtime_roses.clear()
-	if _gardening_kit_active and audio_clock != null:
+	var chart_has_authored_roses := false
+	if chart != null:
+		for prop: Chart.TrackPropData in chart.track_props:
+			if prop != null and prop.prop_type == "rose":
+				chart_has_authored_roses = true
+				break
+	if _gardening_kit_active and not chart_has_authored_roses and not _is_monorail_mode() and audio_clock != null:
 		var dur := maxf(24.0, audio_clock.get_duration_sec())
 		var idx := 0
 		var t := 2.5
 		while t < dur - 2.0:
 			var lane := (idx % 3) - 1
-			var is_thorn := (idx % 3 == 2)
 			_runtime_roses.append({
 				"id": "rose_%03d" % idx,
 				"time_sec": t,
 				"lane": lane,
-				"kind": "thorn" if is_thorn else "bloom",
-				"hit_delta": -25 if is_thorn else 60,
-				"miss_delta": 15 if is_thorn else 0,
+				"kind": "rose",
+				"hit_delta": -75,
+				"miss_delta": 100,
 			})
 			idx += 1
 			t += 3.5
@@ -2311,17 +2725,15 @@ func _resolve_runtime_roses(song_time: float) -> void:
 			break
 		var hit: bool = current_lane == int(rose.get("lane", 0))
 		_resolved_rose_ids[rose_id] = "hit" if hit else "avoided"
-		var delta_val := int(rose.get("hit_delta", 0)) if hit else int(rose.get("miss_delta", 0))
-		if delta_val != 0:
-			var res := Rules.apply_prop_score(score, delta_val, chart.scoring.allow_negative_score if chart != null else false)
-			score = int(res["score"])
-			var actual_delta := int(res["delta"])
-			if str(rose.get("kind", "bloom")) == "thorn":
-				messages.append(("触碰玫瑰荆棘 %+d" if hit else "避开玫瑰荆棘 %+d") % actual_delta)
-			else:
-				messages.append("玫瑰盛放 %+d" % actual_delta)
-			if actual_delta < 0:
-				lost = true
+		var delta_val := -75 if hit else 100
+		if hit:
+			combo = 0
+			world_view.add_rose_stain()
+			lost = true
+		var res := Rules.apply_prop_score(score, delta_val, chart.scoring.allow_negative_score if chart != null else false)
+		score = int(res["score"])
+		var actual_delta := int(res["delta"])
+		messages.append(("撞到玫瑰 %+d" if hit else "避开玫瑰 %+d") % actual_delta)
 	if score != score_before:
 		_update_score_labels()
 	if not messages.is_empty():
@@ -2548,6 +2960,7 @@ func _update_revive_prompt_text() -> void:
 func _trigger_heliocentric_revive() -> void:
 	if not _heliocentric_window_active or not _heliocentric_revive_available or _heliocentric_cutscene_playing:
 		return
+	_used_trio_rescue_this_run = true
 	_heliocentric_window_active = false
 	_heliocentric_revive_available = false
 	_heliocentric_cutscene_playing = true
@@ -2620,4 +3033,858 @@ func _submit_f2_unlock_code() -> void:
 		set_chart_editor_open(true)
 	else:
 		_f2_status_label.text = "代码错误，请确认当前存档「天体接收器模型」提供的代码。"
+
+
+# ==============================================================================
+# V2.0 行车主控集成：字体、教学引导、事件导演、确认框、装备检定、镜子门、猫咪、单轨送客
+# ==============================================================================
+
+func _get_ui_font() -> Font:
+	if _ui_font != null:
+		return _ui_font
+	var primary: Font = load(UI_FONT_PATH) as Font if ResourceLoader.exists(UI_FONT_PATH) else null
+	if primary == null:
+		primary = load(UI_FONT_FALLBACK_2_PATH) as Font if ResourceLoader.exists(UI_FONT_FALLBACK_2_PATH) else null
+	if primary == null:
+		return null
+	var fallbacks: Array[Font] = []
+	for fb_path: String in [UI_FONT_FALLBACK_PATH, UI_FONT_FALLBACK_2_PATH]:
+		if ResourceLoader.exists(fb_path):
+			var fb := load(fb_path) as Font
+			if fb != null and fb != primary:
+				fallbacks.append(fb)
+	if primary is FontFile and not fallbacks.is_empty():
+		var copy := (primary as FontFile).duplicate() as FontFile
+		copy.fallbacks = fallbacks
+		_ui_font = copy
+	else:
+		_ui_font = primary
+	return _ui_font
+
+
+func _apply_ui_font_theme(control: Control, default_size: int = 20) -> void:
+	if control == null:
+		return
+	var face := _get_ui_font()
+	if face == null:
+		return
+	var t := Theme.new()
+	t.default_font = face
+	t.default_font_size = default_size
+	control.theme = t
+
+
+func _build_v2_overlays() -> void:
+	# 1. 猫咪音效播放器（独立节点，避免占用主音频时钟）
+	_cat_sfx_player = AudioStreamPlayer.new()
+	_cat_sfx_player.name = "CatSfxPlayer"
+	if AudioServer.get_bus_index("SFX") >= 0:
+		_cat_sfx_player.bus = "SFX"
+	add_child(_cat_sfx_player)
+
+	var v2_layer: CanvasLayer = _get_layer("V2ModalLayer", 38)
+	var v2_root := Control.new()
+	v2_root.name = "V2ModalRoot"
+	v2_root.position = Vector2.ZERO
+	v2_root.size = Vector2(1040, 720)
+	v2_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_apply_ui_font_theme(v2_root, 20)
+	v2_layer.add_child(v2_root)
+
+	# 2. 统一“要继续吗？”确认弹窗（暂停重开 & 失败重试共用，确认后直接重开不额外黑屏）
+	_continue_confirm_root = Control.new()
+	_continue_confirm_root.name = "ContinueConfirmModal"
+	_continue_confirm_root.size = Vector2(1040, 720)
+	_continue_confirm_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_continue_confirm_root.hide()
+	v2_root.add_child(_continue_confirm_root)
+
+	var c_dim := ColorRect.new()
+	c_dim.size = Vector2(1040, 720)
+	c_dim.color = Color(0.0, 0.0, 0.0, 0.56)
+	_continue_confirm_root.add_child(c_dim)
+
+	var c_panel := PanelContainer.new()
+	c_panel.position = Vector2(320, 250)
+	c_panel.size = Vector2(400, 190)
+	var c_sb := StyleBoxFlat.new()
+	c_sb.bg_color = Color(0.09, 0.13, 0.17, 0.96)
+	c_sb.border_color = Color("#7fdcf2")
+	c_sb.set_border_width_all(2)
+	c_sb.set_corner_radius_all(12)
+	c_sb.set_content_margin_all(22)
+	c_panel.add_theme_stylebox_override("panel", c_sb)
+	_continue_confirm_root.add_child(c_panel)
+
+	var c_vbox := VBoxContainer.new()
+	c_vbox.add_theme_constant_override("separation", 18)
+	c_panel.add_child(c_vbox)
+
+	var c_title := Label.new()
+	c_title.text = "要继续吗？"
+	c_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	c_title.add_theme_font_size_override("font_size", 26)
+	c_title.add_theme_color_override("font_color", Color("#f2f7fa"))
+	c_vbox.add_child(c_title)
+
+	var c_hint := Label.new()
+	c_hint.text = "将立即重置本关并刷新当局道具次数。"
+	c_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	c_hint.add_theme_font_size_override("font_size", 15)
+	c_hint.add_theme_color_override("font_color", Color("#b8ccd8"))
+	c_vbox.add_child(c_hint)
+
+	var c_btns := HBoxContainer.new()
+	c_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	c_btns.add_theme_constant_override("separation", 24)
+	c_vbox.add_child(c_btns)
+
+	var c_yes := Button.new()
+	c_yes.text = "继续"
+	c_yes.custom_minimum_size = Vector2(116, 40)
+	c_yes.pressed.connect(_confirm_continue_restart)
+	c_btns.add_child(c_yes)
+
+	var c_no := Button.new()
+	c_no.text = "取消"
+	c_no.custom_minimum_size = Vector2(116, 40)
+	c_no.pressed.connect(func() -> void: _continue_confirm_root.hide())
+	c_btns.add_child(c_no)
+
+	# 3. 行车前 2 秒黑屏装备检定（含集齐 CG 占位）
+	_equip_check_root = Control.new()
+	_equip_check_root.name = "EquipmentCheckOverlay"
+	_equip_check_root.size = Vector2(1040, 720)
+	_equip_check_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_equip_check_root.hide()
+	v2_root.add_child(_equip_check_root)
+
+	var eq_bg := ColorRect.new()
+	eq_bg.size = Vector2(1040, 720)
+	eq_bg.color = Color(0.02, 0.025, 0.035, 0.98)
+	_equip_check_root.add_child(eq_bg)
+
+	_equip_check_title = Label.new()
+	_equip_check_title.position = Vector2(120, 120)
+	_equip_check_title.size = Vector2(800, 56)
+	_equip_check_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_equip_check_title.add_theme_font_size_override("font_size", 30)
+	_equip_check_title.add_theme_color_override("font_color", Color("#f6e5b8"))
+	_equip_check_root.add_child(_equip_check_title)
+
+	_equip_check_cg_box = PanelContainer.new()
+	_equip_check_cg_box.position = Vector2(240, 195)
+	_equip_check_cg_box.size = Vector2(560, 220)
+	var cg_sb := StyleBoxFlat.new()
+	cg_sb.bg_color = Color(0.10, 0.13, 0.18, 0.94)
+	cg_sb.border_color = Color("#f3d79b")
+	cg_sb.set_border_width_all(2)
+	cg_sb.set_corner_radius_all(10)
+	_equip_check_cg_box.add_theme_stylebox_override("panel", cg_sb)
+	_equip_check_cg_box.hide()
+	_equip_check_root.add_child(_equip_check_cg_box)
+
+	var cg_placeholder := Label.new()
+	cg_placeholder.text = "【三件信物共鸣 CG 占位】\n群星指引着你。"
+	cg_placeholder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cg_placeholder.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cg_placeholder.add_theme_font_size_override("font_size", 24)
+	cg_placeholder.add_theme_color_override("font_color", Color("#ffe9b0"))
+	_equip_check_cg_box.add_child(cg_placeholder)
+
+	_equip_check_body = Label.new()
+	_equip_check_body.position = Vector2(160, 440)
+	_equip_check_body.size = Vector2(720, 180)
+	_equip_check_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_equip_check_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_equip_check_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_equip_check_body.add_theme_font_size_override("font_size", 22)
+	_equip_check_body.add_theme_color_override("font_color", Color("#d8eef7"))
+	_equip_check_root.add_child(_equip_check_body)
+
+	# 4. 第 4 关小窗口剧情面板
+	_mini_story_root = Control.new()
+	_mini_story_root.name = "MiniStoryOverlay"
+	_mini_story_root.size = Vector2(1040, 720)
+	_mini_story_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_mini_story_root.hide()
+	v2_root.add_child(_mini_story_root)
+
+	var ms_dim := ColorRect.new()
+	ms_dim.size = Vector2(1040, 720)
+	ms_dim.color = Color(0.0, 0.0, 0.0, 0.52)
+	_mini_story_root.add_child(ms_dim)
+
+	var ms_panel := PanelContainer.new()
+	ms_panel.position = Vector2(180, 170)
+	ms_panel.size = Vector2(680, 340)
+	var ms_sb := StyleBoxFlat.new()
+	ms_sb.bg_color = Color(0.08, 0.11, 0.14, 0.96)
+	ms_sb.border_color = Color("#e8d6a8")
+	ms_sb.set_border_width_all(2)
+	ms_sb.set_corner_radius_all(12)
+	ms_sb.set_content_margin_all(24)
+	ms_panel.add_theme_stylebox_override("panel", ms_sb)
+	_mini_story_root.add_child(ms_panel)
+
+	var ms_vbox := VBoxContainer.new()
+	ms_vbox.add_theme_constant_override("separation", 16)
+	ms_panel.add_child(ms_vbox)
+
+	_mini_story_title = Label.new()
+	_mini_story_title.text = "途中插曲"
+	_mini_story_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mini_story_title.add_theme_font_size_override("font_size", 24)
+	_mini_story_title.add_theme_color_override("font_color", Color("#f5dfb0"))
+	ms_vbox.add_child(_mini_story_title)
+
+	_mini_story_body = Label.new()
+	_mini_story_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_mini_story_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mini_story_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mini_story_body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_mini_story_body.add_theme_font_size_override("font_size", 20)
+	_mini_story_body.add_theme_color_override("font_color", Color("#edf4f7"))
+	ms_vbox.add_child(_mini_story_body)
+
+	_mini_story_btn = Button.new()
+	_mini_story_btn.text = "继续行车"
+	_mini_story_btn.custom_minimum_size = Vector2(160, 42)
+	_mini_story_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_mini_story_btn.pressed.connect(_on_mini_story_continue_pressed)
+	ms_vbox.add_child(_mini_story_btn)
+
+	# 5. 第二关“单轨送客”右侧 HUD（约占右侧 40%：主角立绘、跨栏异形对白框、右下角蓝色 Combo）
+	var hud_root: Control = _get_control(_get_layer("HudLayer", 10), "HudRoot")
+	_monorail_hud_root = Control.new()
+	_monorail_hud_root.name = "MonorailRightHud"
+	_monorail_hud_root.position = Vector2.ZERO
+	_monorail_hud_root.size = VIEWPORT_SIZE
+	_monorail_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_apply_ui_font_theme(_monorail_hud_root, 24)
+	_monorail_hud_root.hide()
+	hud_root.add_child(_monorail_hud_root)
+
+	var right_bg := PanelContainer.new()
+	right_bg.position = Vector2(794, 0)
+	right_bg.size = Vector2(529, 959)
+	right_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rbg_sb := StyleBoxFlat.new()
+	rbg_sb.bg_color = Color(0.08, 0.11, 0.14, 0.92)
+	rbg_sb.border_color = Color("#4d8ea8")
+	rbg_sb.border_width_left = 3
+	right_bg.add_theme_stylebox_override("panel", rbg_sb)
+	_monorail_hud_root.add_child(right_bg)
+
+	# 顶部操作提示（位于左侧 60% 上方，绝不被右侧对白遮挡）
+	_monorail_cue_label = Label.new()
+	_monorail_cue_label.position = Vector2(210, 118)
+	_monorail_cue_label.size = Vector2(540, 52)
+	_monorail_cue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_monorail_cue_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_monorail_cue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_monorail_cue_label.add_theme_font_size_override("font_size", 28)
+	_monorail_cue_label.add_theme_color_override("font_color", Color("#8af2ff"))
+	_monorail_cue_label.add_theme_color_override("font_outline_color", Color("#0d1a24"))
+	_monorail_cue_label.add_theme_constant_override("outline_size", 5)
+	_monorail_hud_root.add_child(_monorail_cue_label)
+
+	# 右侧主角立绘
+	_monorail_portrait_rect = TextureRect.new()
+	_monorail_portrait_rect.position = Vector2(820, 72)
+	_monorail_portrait_rect.size = Vector2(476, 540)
+	_monorail_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_monorail_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_monorail_portrait_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for portrait_candidate: String in ["res://assets/paint/B25.png", "res://assets/paint/B13.png", "res://assets/paint/B21.png"]:
+		if ResourceLoader.exists(portrait_candidate):
+			_monorail_portrait_rect.texture = load(portrait_candidate)
+			break
+	_monorail_hud_root.add_child(_monorail_portrait_rect)
+
+	_monorail_portrait_fallback = Label.new()
+	_monorail_portrait_fallback.position = Vector2(820, 260)
+	_monorail_portrait_fallback.size = Vector2(476, 80)
+	_monorail_portrait_fallback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_monorail_portrait_fallback.text = "【主角立绘】"
+	_monorail_portrait_fallback.visible = _monorail_portrait_rect.texture == null
+	_monorail_hud_root.add_child(_monorail_portrait_fallback)
+
+	# 跨栏异形对白框（轻跨左/右分界线，位于中下部，不遮挡顶部提示）
+	var bubble_box := PanelContainer.new()
+	bubble_box.position = Vector2(732, 608)
+	bubble_box.size = Vector2(560, 168)
+	bubble_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bb_sb := StyleBoxFlat.new()
+	bb_sb.bg_color = Color(0.96, 0.94, 0.89, 0.95)
+	bb_sb.border_color = Color("#34586e")
+	bb_sb.set_border_width_all(3)
+	bb_sb.corner_radius_top_left = 26
+	bb_sb.corner_radius_top_right = 8
+	bb_sb.corner_radius_bottom_left = 10
+	bb_sb.corner_radius_bottom_right = 26
+	bb_sb.set_content_margin_all(18)
+	bubble_box.add_theme_stylebox_override("panel", bb_sb)
+	_monorail_hud_root.add_child(bubble_box)
+
+	if ResourceLoader.exists("res://assets/paint_v2/mono_bubble_1.png"):
+		var bubble_art := TextureRect.new()
+		bubble_art.texture = load("res://assets/paint_v2/mono_bubble_1.png")
+		bubble_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bubble_art.stretch_mode = TextureRect.STRETCH_SCALE
+		bubble_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bubble_art.modulate.a = 0.25
+		bubble_box.add_child(bubble_art)
+
+	_monorail_dialogue_label = Label.new()
+	_monorail_dialogue_label.text = "准备就绪，按节拍左右停靠送客吧。"
+	_monorail_dialogue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_monorail_dialogue_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_monorail_dialogue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_monorail_dialogue_label.add_theme_font_size_override("font_size", 24)
+	_monorail_dialogue_label.add_theme_color_override("font_color", Color("#1e2d38"))
+	bubble_box.add_child(_monorail_dialogue_label)
+
+	# 右下角蓝色 Combo
+	_monorail_combo_label = Label.new()
+	_monorail_combo_label.position = Vector2(1010, 792)
+	_monorail_combo_label.size = Vector2(280, 128)
+	_monorail_combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_monorail_combo_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_monorail_combo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_monorail_combo_label.text = "COMBO\n0"
+	_monorail_combo_label.add_theme_font_size_override("font_size", 40)
+	_monorail_combo_label.add_theme_color_override("font_color", Color("#58d4ff"))
+	_monorail_combo_label.add_theme_color_override("font_outline_color", Color("#0c2436"))
+	_monorail_combo_label.add_theme_constant_override("outline_size", 6)
+	_monorail_hud_root.add_child(_monorail_combo_label)
+
+
+func _configure_event_director(is_preview: bool = false) -> void:
+	if _event_director == null:
+		return
+	_is_preview_event_run = is_preview
+	var progress := Saves.load_progress()
+	var first_intro_seen := bool(progress.get("first_intro_seen", false))
+	var is_multi_loop := Saves.is_multi_loop()
+	var bound_events: Array = chart.bound_events if chart != null else []
+	_event_director.configure_for_run(_active_slot, bound_events, {
+		"is_first_clear_done": first_intro_seen,
+		"is_preview": is_preview,
+		"is_multi_loop": is_multi_loop,
+	})
+
+
+func _on_intro_and_tutorial_requested() -> void:
+	if _tutorial_overlay == null:
+		return
+	# Headless 自动化回归测试不阻塞首次入场光圈演出
+	if DisplayServer.get_name() == "headless":
+		return
+	var operator_pos := Vector2(520.0, 440.0)
+	_tutorial_overlay.start_first_intro_sequence(operator_pos, _on_tutorial_intro_zoom_done)
+
+
+func _on_tutorial_intro_zoom_done() -> void:
+	pass
+
+
+func _on_tutorial_intro_aperture_finished() -> void:
+	pass
+
+
+func _on_tutorial_auto_action_triggered(_step_id: String, action_name: String) -> void:
+	_execute_tutorial_action(action_name)
+
+
+func _on_tutorial_sequence_finished() -> void:
+	pass
+
+
+func _map_event_to_tutorial_action(event: InputEvent) -> String:
+	if not (event is InputEventKey) or not event.pressed:
+		return ""
+	var kc: int = (event as InputEventKey).keycode
+	if kc in [KEY_LEFT, KEY_A]:
+		return "steer_left"
+	if kc in [KEY_RIGHT, KEY_D]:
+		return "steer_right"
+	if kc in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
+		if game_state == GameState.IDLE:
+			return "start_drive"
+		return "ui_accept"
+	return ""
+
+
+func _execute_tutorial_action(action_name: String) -> void:
+	var cleaned := action_name.strip_edges().to_lower()
+	if cleaned in ["start_drive", "start_train", "click_start"]:
+		if game_state == GameState.IDLE:
+			start_level()
+	elif cleaned in ["steer_left", "lever_left", "move_left"]:
+		if game_state == GameState.RUNNING:
+			submit_lever_input("left")
+	elif cleaned in ["steer_right", "lever_right", "move_right"]:
+		if game_state == GameState.RUNNING:
+			submit_lever_input("right")
+
+
+func _on_event_control_changed(controls: Dictionary) -> void:
+	var c_train := str(controls.get("control_train", "keep"))
+	var c_music := str(controls.get("control_music", "keep"))
+	var c_chart := str(controls.get("control_chart", "keep"))
+	var c_input := str(controls.get("control_input", "keep"))
+	if c_train == "pause" or c_train == "stop":
+		_event_paused_train = true
+	elif c_train == "resume":
+		_event_paused_train = false
+	if c_music == "pause" or c_music == "stop":
+		_event_paused_music = true
+		if audio_clock != null:
+			audio_clock.set_paused(true)
+	elif c_music == "resume":
+		_event_paused_music = false
+		if audio_clock != null and game_state == GameState.RUNNING:
+			audio_clock.set_paused(false)
+	if c_chart == "pause" or c_chart == "stop":
+		_event_paused_chart = true
+	elif c_chart == "resume":
+		_event_paused_chart = false
+	if c_input == "lock":
+		_event_locked_input = true
+		if blue_lever != null:
+			blue_lever.set_input_enabled(false)
+	elif c_input == "unlock":
+		_event_locked_input = false
+		if blue_lever != null and game_state == GameState.RUNNING:
+			blue_lever.set_input_enabled(true)
+
+
+func _on_mini_story_requested(event_data: Dictionary) -> void:
+	if _mini_story_root == null:
+		if _event_director != null:
+			_event_director.complete_active_event()
+		return
+	_mini_story_active = true
+	if audio_clock != null:
+		audio_clock.set_paused(true)
+	if blue_lever != null:
+		blue_lever.set_input_enabled(false)
+	_mini_story_title.text = str(event_data.get("title", "途中插曲"))
+	var body := str(event_data.get("dialogue", event_data.get("text", event_data.get("clear_condition", "")))).strip_edges()
+	if body.is_empty():
+		body = "列车暂歇片刻。点击继续，沿着未走完的铁轨前行。"
+	_mini_story_body.text = body
+	_mini_story_root.show()
+
+
+func _on_mini_story_continue_pressed() -> void:
+	if not _mini_story_active:
+		return
+	_mini_story_active = false
+	if _mini_story_root != null:
+		_mini_story_root.hide()
+	if DisplayServer.get_name() != "headless" and _restart_cover != null:
+		_restart_cover.color = Color(0.0, 0.0, 0.0, 0.0)
+		_restart_cover.show()
+		var tw := create_tween()
+		tw.tween_property(_restart_cover, "color:a", 1.0, 0.16)
+		tw.tween_interval(0.08)
+		tw.tween_property(_restart_cover, "color:a", 0.0, 0.16)
+		await tw.finished
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
+		_restart_cover.hide()
+	if _event_director != null:
+		_event_director.complete_active_event()
+
+
+func _on_director_event_finished(_event_id: String, continue_remaining: bool, end_return_mode: String) -> void:
+	if continue_remaining:
+		return
+	if _is_preview_event_run:
+		_show_feedback("事件预览结束（未推进主线）", Color("#7fdcf2"))
+		return
+	match end_return_mode:
+		"duty_room", "level4_pre_departure":
+			_home(false, false)
+		"result":
+			_on_track_finished()
+		"next_level", "loop_next":
+			_on_enter_multi_loop_pressed()
+
+
+func _on_director_ending_requested(ending_id: String, context: Dictionary) -> void:
+	_level4_ending_context = context.duplicate(true)
+	if not ending_id.is_empty():
+		_show_feedback("达成结局：%s" % _ending_display_name(ending_id), Color("#f6e5b8"))
+
+
+func _on_editor_event_preview_requested(event_data: Dictionary) -> void:
+	if _event_director == null or event_data.is_empty():
+		return
+	_is_preview_event_run = true
+	_event_director.configure_for_run(_active_slot, [event_data], {
+		"is_first_clear_done": true,
+		"is_preview": true,
+		"is_multi_loop": false,
+	})
+	var t := float(event_data.get("trigger_time_sec", 0.0))
+	_event_director.evaluate(t, true)
+
+
+func _on_enter_multi_loop_pressed() -> void:
+	if _is_preview_event_run:
+		return
+	Saves.start_next_loop()
+	get_tree().set_meta("shift_slot", 1)
+	_select_level(1)
+
+
+func _ending_display_name(ending_id: String) -> String:
+	match ending_id:
+		"escape":
+			return "出逃结局"
+		"control":
+			return "掌控结局"
+		"normal_stop":
+			return "常态停靠结局"
+		_:
+			return ending_id
+
+
+func _commit_chapter_progress_if_needed(grade: String = "") -> bool:
+	if _chapter_committed_this_run or _is_preview_event_run:
+		return true
+	_chapter_committed_this_run = true
+	var effective_score := maxi(0, score + (_monorail_hidden_score if _is_monorail_mode() else 0))
+	var opts := {
+		"level_id": "level%d" % _active_slot,
+		"award_currency": true,
+		"pending_return_home": true,
+	}
+	if not grade.is_empty():
+		opts["grade"] = grade
+	if _active_slot == 4 and not _level4_ending_context.is_empty():
+		opts["ending_id"] = str(_level4_ending_context.get("ending_id", ""))
+	var res := Saves.complete_chapter(_active_slot, effective_score, opts)
+	if _active_slot == 2:
+		get_tree().set_meta("enter_level3_directly", true)
+	return bool(res.get("ok", false))
+
+
+func _show_continue_confirm() -> void:
+	if _restarting or countdown or exit_confirm.visible:
+		return
+	if _continue_confirm_root == null:
+		restart_level()
+		return
+	_continue_confirm_root.show()
+
+
+func _confirm_continue_restart() -> void:
+	if _continue_confirm_root != null:
+		_continue_confirm_root.hide()
+	calibrating = false
+	audio_clock.stop_metronome_tick()
+	# 不插入额外黑屏，直接重置当局状态并刷新道具次数
+	restart_level()
+
+
+func _should_show_pre_run_equipment_check() -> bool:
+	if _equip_check_done_for_run or _equip_check_root == null:
+		return false
+	if DisplayServer.get_name() == "headless":
+		return false
+	return (
+		Saves.has_item(Saves.ITEM_AUTO_GIMBAL)
+		or Saves.has_item(Saves.ITEM_GARDENING_KIT)
+		or Saves.has_item(Saves.ITEM_INFINITE_MIRROR)
+		or Saves.has_all_trio_items()
+	)
+
+
+func _run_pre_run_equipment_check() -> void:
+	_equip_check_active = true
+	_equip_check_done_for_run = true
+	start_button.disabled = true
+	pause_button.disabled = true
+	var has_trio := Saves.has_all_trio_items()
+	var lines: PackedStringArray = []
+	if Saves.has_item(Saves.ITEM_AUTO_GIMBAL):
+		lines.append("✓ 一次性自动化云台：自动正确纠偏一次（手与摇杆分离）")
+	if Saves.has_item(Saves.ITEM_INFINITE_MIRROR):
+		lines.append("✓ 无暇化妆镜：穿越镜子门后散发青色光芒直至回归")
+	if Saves.has_item(Saves.ITEM_GARDENING_KIT):
+		lines.append("✓ 园艺套装：轨道盛放玫瑰（避开 +100 / 撞击 -75 清连击）")
+	if has_trio:
+		_equip_check_title.text = "群星指引着你。"
+		_equip_check_cg_box.show()
+	else:
+		_equip_check_title.text = "行车前装备检定"
+		_equip_check_cg_box.hide()
+	_equip_check_body.text = "\n".join(lines)
+	_equip_check_root.show()
+	await get_tree().create_timer(EQUIP_CHECK_DURATION_SEC).timeout
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	_equip_check_root.hide()
+	_equip_check_active = false
+	if game_state == GameState.IDLE:
+		_begin_start_gate_sequence()
+
+
+func _play_gimbal_auto_lever_fx(direction: String) -> void:
+	if not is_instance_valid(stick):
+		return
+	var dir_sign := -1.0 if direction == "left" else 1.0
+	if stick_motion:
+		stick_motion.kill()
+	stick_motion = create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	stick_motion.tween_property(stick, "rotation", dir_sign * 0.14, 0.08)
+	stick_motion.tween_property(stick, "rotation", 0.0, 0.22)
+
+
+func _reset_mirror_state() -> void:
+	_mirror_state = {
+		"active": false,
+		"center_lane": 0,
+		"entity_lane": 0,
+		"mirror_lane": 0,
+		"makeup_glow": false,
+		"merging": false,
+		"merge_progress": 0.0,
+		"surviving_is_mirror": false,
+		"colliding": false,
+		"collision_phase": 0.0,
+	}
+
+
+func _advance_mirror_merge(delta: float) -> void:
+	if not bool(_mirror_state.get("active", false)) or not bool(_mirror_state.get("merging", false)):
+		return
+	var next_prog := clampf(float(_mirror_state.get("merge_progress", 0.0)) + delta / MIRROR_MERGE_DURATION_SEC, 0.0, 1.0)
+	_mirror_state["merge_progress"] = next_prog
+	if next_prog >= 1.0:
+		_mirror_state["active"] = false
+		_mirror_state["merging"] = false
+		_mirror_state["merge_progress"] = 0.0
+	world_view.sync_mirror_state(_mirror_state)
+
+
+func _play_cat_sfx(variant_idx: int) -> void:
+	if _cat_sfx_player == null:
+		return
+	var idx := posmod(variant_idx, 5)
+	var candidate_path := "res://assets/audio/sfx/sfx_cat_%d.wav" % (idx + 1)
+	if ResourceLoader.exists(candidate_path):
+		var loaded_stream := load(candidate_path) as AudioStream
+		if loaded_stream != null:
+			_cat_sfx_player.stream = loaded_stream
+			_cat_sfx_player.play()
+			return
+	# 轻量程序化猫叫兜底（5 种不同音高，无资源文件也不报错）
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.22
+	_cat_sfx_player.stream = gen
+	_cat_sfx_player.volume_db = -10.0
+	_cat_sfx_player.play()
+	var pb := _cat_sfx_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if pb == null:
+		return
+	var base_freqs: Array[float] = [520.0, 610.0, 700.0, 560.0, 660.0]
+	var f0 := base_freqs[idx]
+	var sample_count := mini(pb.get_frames_available(), int(22050.0 * 0.16))
+	var phase := 0.0
+	for i: int in range(sample_count):
+		var t := float(i) / maxf(1.0, float(sample_count))
+		var freq := lerpf(f0, f0 * 1.28, sin(t * PI))
+		var env := sin(t * PI) * 0.35
+		phase += TAU * freq / 22050.0
+		var v := sin(phase) * env
+		pb.push_frame(Vector2(v, v))
+
+
+# ==============================================================================
+# 第二关“单轨送客”模式（chart.chart_mode == "monorail_dropoff"）
+# ==============================================================================
+
+func _is_monorail_mode() -> bool:
+	if chart == null:
+		return false
+	return chart.chart_mode == "monorail_dropoff" or (_active_slot == 2 and not chart.dropoff_nodes.is_empty())
+
+
+func _reset_monorail_state() -> void:
+	_monorail_resolved_ids.clear()
+	_monorail_train_step = 0
+	_monorail_miss_teleport_until = -1.0
+	_monorail_hidden_score = 0
+	_monorail_active_station_id = ""
+	_monorail_station_lights.clear()
+	_monorail_expression = "normal"
+	_monorail_last_cue_id = ""
+	if _monorail_dialogue_label != null:
+		_monorail_dialogue_label.text = "准备就绪，按节拍左右停靠送客吧。"
+	if _monorail_cue_label != null:
+		_monorail_cue_label.text = ""
+	if _monorail_combo_label != null:
+		_monorail_combo_label.text = "COMBO\n0"
+	_set_monorail_expression("normal")
+
+
+func _apply_monorail_hud_layout() -> void:
+	var monorail := _is_monorail_mode() and not editor_mode_active
+	if _monorail_hud_root != null:
+		_monorail_hud_root.visible = monorail
+	if is_instance_valid(strip):
+		strip.visible = not monorail
+	if monorail:
+		rhythm_chart.hide()
+		track_slots.hide()
+		combo_label.hide()
+		score_label.get_parent().hide()
+	else:
+		combo_label.show()
+		score_label.get_parent().show()
+
+
+func _handle_monorail_lever_input(song_time: float, direction: String) -> void:
+	if chart == null or chart.dropoff_nodes.is_empty():
+		return
+	var beat_sec := chart.get_beat_sec()
+	var judge_win := _effective_judge_window_sec()
+	var best_node: Dictionary = {}
+	var best_dt := INF
+	for item: Dictionary in chart.dropoff_nodes:
+		var nid := str(item.get("id", ""))
+		if nid.is_empty() or _monorail_resolved_ids.has(nid):
+			continue
+		var target_t := float(item.get("target_beat", 0.0)) * beat_sec
+		var dt := absf(song_time - target_t)
+		if dt <= judge_win and dt < best_dt:
+			best_dt = dt
+			best_node = item
+	if best_node.is_empty():
+		audio_clock.play_sfx("lever")
+		return
+	var nid := str(best_node.get("id", ""))
+	var expected_dir := str(best_node.get("direction", "left")).strip_edges().to_lower()
+	if direction == expected_dir:
+		_monorail_resolved_ids[nid] = "hit"
+		hit_count += 1
+		combo += 1
+		max_combo = maxi(max_combo, combo)
+		score += 100
+		_monorail_hidden_score += 100
+		var dir_sign := -1 if direction == "left" else 1
+		_monorail_train_step += dir_sign
+		current_lane = clampi(_monorail_train_step, -1, 1)
+		world_view.trigger_train_turn(direction, current_lane)
+		world_view.spawn_passenger_dropoff_fx(dir_sign)
+		_monorail_active_station_id = nid
+		if bool(best_node.get("station_light", true)):
+			_monorail_station_lights[nid] = true
+		var expr := str(best_node.get("expression", "happy"))
+		if not expr.is_empty():
+			_set_monorail_expression(expr)
+		var line := str(best_node.get("dialogue", "")).strip_edges()
+		if not line.is_empty() and _monorail_dialogue_label != null:
+			_monorail_dialogue_label.text = line
+		elif _monorail_dialogue_label != null:
+			var st_name := str(best_node.get("station", "前方站台"))
+			_monorail_dialogue_label.text = "已安全送达「%s」！" % st_name
+		_update_score_labels()
+		_show_feedback("送客成功 +100", Color("#68f5c8"))
+		audio_clock.play_sfx("hit")
+	else:
+		_fail_monorail_node(best_node, song_time, true)
+
+
+func _tick_monorail_dropoff(song_time: float) -> void:
+	if chart == null or chart.dropoff_nodes.is_empty():
+		return
+	var beat_sec := chart.get_beat_sec()
+	var judge_win := _effective_judge_window_sec()
+	if _monorail_miss_teleport_until > 0.0 and song_time >= _monorail_miss_teleport_until:
+		_monorail_miss_teleport_until = -1.0
+		current_lane = 0
+		world_view.set_train_lane_immediate(0)
+	var cue_text := ""
+	for item: Dictionary in chart.dropoff_nodes:
+		var nid := str(item.get("id", ""))
+		if nid.is_empty() or _monorail_resolved_ids.has(nid):
+			continue
+		var cue_t := float(item.get("cue_beat", 0.0)) * beat_sec
+		var target_t := float(item.get("target_beat", 0.0)) * beat_sec
+		if song_time > target_t + judge_win:
+			_fail_monorail_node(item, song_time, false)
+			continue
+		if song_time >= cue_t and song_time <= target_t + judge_win:
+			var dir_cn := "← 向左停靠" if str(item.get("direction", "left")) == "left" else "向右停靠 →"
+			var st_name := str(item.get("station", ""))
+			cue_text = "%s  %s" % [dir_cn, st_name] if not st_name.is_empty() else dir_cn
+			if _monorail_last_cue_id != nid:
+				_monorail_last_cue_id = nid
+				_monorail_active_station_id = nid
+			break
+	if _monorail_cue_label != null:
+		_monorail_cue_label.text = cue_text
+
+
+func _fail_monorail_node(node: Dictionary, song_time: float, is_wrong_input: bool) -> void:
+	var nid := str(node.get("id", ""))
+	_monorail_resolved_ids[nid] = "wrong" if is_wrong_input else "miss"
+	if is_wrong_input:
+		wrong_count += 1
+	else:
+		miss_count += 1
+	combo = 0
+	_monorail_hidden_score -= 50
+	# 送客失误：空一拍直接瞬移到下一个拍位置，断 Combo，不切表情，隐藏得分减少
+	_monorail_miss_teleport_until = song_time + chart.get_beat_sec()
+	_update_score_labels()
+	_show_feedback("送客失误（空一拍瞬移）", Color("#ff895a"))
+	audio_clock.play_sfx("miss")
+
+
+func _sync_monorail_stage(_song_time: float) -> void:
+	if chart == null:
+		return
+	var beat_sec := chart.get_beat_sec()
+	var stations: Array[Dictionary] = []
+	for item: Dictionary in chart.dropoff_nodes:
+		var nid := str(item.get("id", ""))
+		var target_t := float(item.get("target_beat", 0.0)) * beat_sec
+		var side := -1 if str(item.get("direction", "left")) == "left" else 1
+		stations.append({
+			"id": nid,
+			"time_sec": target_t,
+			"side": side,
+			"light_on": bool(_monorail_station_lights.get(nid, false)) or nid == _monorail_active_station_id,
+			"label": str(item.get("station", "")),
+		})
+	world_view.sync_monorail_state({
+		"enabled": true,
+		"stations": stations,
+		"active_station_id": _monorail_active_station_id,
+		"station_lights": _monorail_station_lights,
+	})
+
+
+func _set_monorail_expression(expr_name: String) -> void:
+	_monorail_expression = expr_name
+	if _monorail_portrait_rect == null:
+		return
+	match expr_name.strip_edges().to_lower():
+		"happy", "smile", "joy":
+			_monorail_portrait_rect.modulate = Color(1.04, 1.02, 0.96, 1.0)
+		"surprise", "alert":
+			_monorail_portrait_rect.modulate = Color(0.96, 1.04, 1.08, 1.0)
+		"sad", "tired":
+			_monorail_portrait_rect.modulate = Color(0.86, 0.90, 0.98, 1.0)
+		_:
+			_monorail_portrait_rect.modulate = Color.WHITE
+
 

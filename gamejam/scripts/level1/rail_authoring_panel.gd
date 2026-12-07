@@ -5,14 +5,35 @@ signal page_changed()
 signal drive_preview_requested()
 signal example_requested(use_example: bool)
 signal seek(time: float, lane: int)
+signal event_preview_requested(event_data: Dictionary)
 
+const Chart = preload("res://scripts/data/chart_data.gd")
 const Sequence = preload("res://scripts/data/rail_sequence.gd")
 const RouteMap = preload("res://scripts/level1/rail_route_map.gd")
 const CurveGraph = preload("res://scripts/level1/camera_curve_graph.gd")
+const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
+const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
+const SHOP_FONT_PATH := "res://assets/fonts/SumrSans.ttf"
 const CHANNELS := ["yaw", "pitch", "fov", "pan_x", "pan_y"]
 const MODES := ["linear", "smooth", "hold", "custom"]
 const SEGMENT_KINDS := ["free", "guided", "puzzle"]
 const SEGMENT_LABELS := ["自由段", "引导段", "拼图段"]
+const RETURN_MODE_IDS := ["continue", "duty_room", "result", "next_level"]
+const RETURN_MODE_LABELS := [
+	"继续行车 (continue)",
+	"返回值班室 (duty_room)",
+	"进入结算 (result)",
+	"进入下一关 (next_level)",
+]
+const PROP_TYPE_LABELS := {
+	"weed": "杂草",
+	"bat": "蝙蝠",
+	"cat": "猫咪",
+	"rose": "玫瑰",
+	"mirror_split": "镜子门·分裂",
+	"mirror_return": "镜子门·回归",
+	"station": "车站",
+}
 const DRIVER_POSE_OPTIONS := [
 	{"id": "", "label": "沿用上帧", "icon": ""},
 	{"id": "default", "label": "驾驶默认", "icon": "res://assets/paint/A28.png"},
@@ -84,9 +105,97 @@ var _sprite_transition: OptionButton
 var _sprite_off_x: SpinBox
 var _sprite_off_y: SpinBox
 var _refreshing := false
+var active_slot: int = 0
+var chart_mode: String = "drive"
+
+var _segment_mode_box: VBoxContainer
+var _fill_free_props_btn: Button
+var _bound_event_list: ItemList
+var _bound_event_index: int = -1
+var _bound_event_slot_hint: Label
+var _be_title: LineEdit
+var _be_time: SpinBox
+var _be_pos: LineEdit
+var _be_continue: CheckBox
+var _be_asset: LineEdit
+var _be_target: LineEdit
+var _be_action: LineEdit
+var _be_duration: SpinBox
+var _be_clear: LineEdit
+var _be_ctrl_train: CheckBox
+var _be_ctrl_music: CheckBox
+var _be_ctrl_chart: CheckBox
+var _be_ctrl_input: CheckBox
+var _be_wait_click: CheckBox
+var _be_return_mode: OptionButton
+var _be_up_btn: Button
+var _be_down_btn: Button
+var _be_del_btn: Button
+var _be_preview_btn: Button
+
+
+func _apply_ui_font() -> void:
+	if not ResourceLoader.exists(UI_FONT_PATH):
+		return
+	var primary := load(UI_FONT_PATH) as Font
+	if primary == null:
+		return
+	var fbs: Array[Font] = []
+	for fb_path: String in [UI_FONT_FALLBACK_PATH, SHOP_FONT_PATH]:
+		if ResourceLoader.exists(fb_path):
+			var fb := load(fb_path) as Font
+			if fb != null:
+				fbs.append(fb)
+	var font_to_use: Font = primary
+	if primary is FontFile and not fbs.is_empty():
+		var copy := (primary as FontFile).duplicate() as FontFile
+		copy.fallbacks = fbs
+		font_to_use = copy
+	var t := Theme.new()
+	t.default_font = font_to_use
+	t.default_font_size = 14
+	theme = t
+
+
+func set_active_slot(slot: int) -> void:
+	active_slot = maxi(0, slot)
+	if _bound_event_slot_hint != null:
+		_bound_event_slot_hint.text = "特殊事件列表（当前绑定：第 %d 槽）" % active_slot if active_slot > 0 else "特殊事件列表（当前未绑定槽位）"
+
+
+func set_chart_mode(mode: String) -> void:
+	chart_mode = mode if mode in Chart.VALID_CHART_MODES else "drive"
+	_apply_chart_mode_visibility()
+
+
+func _apply_chart_mode_visibility() -> void:
+	var is_dropoff := chart_mode == "monorail_dropoff"
+	if _keep_branch != null:
+		_keep_branch.visible = not is_dropoff
+		if is_dropoff:
+			_keep_branch.set_pressed_no_signal(false)
+	if _decorative_toggle != null:
+		_decorative_toggle.visible = not is_dropoff
+	if _from != null:
+		_from.disabled = is_dropoff
+		if is_dropoff:
+			_from.select(1)
+	if _to != null:
+		_to.disabled = is_dropoff
+		if is_dropoff:
+			_to.select(1)
+	if _shape != null:
+		_shape.disabled = is_dropoff
+		if is_dropoff:
+			_shape.select(0)
+	if _segment_mode_box != null:
+		_segment_mode_box.visible = not is_dropoff
+	if _fill_free_props_btn != null:
+		_fill_free_props_btn.visible = not is_dropoff
 
 
 func _ready() -> void:
+	_apply_ui_font()
 	position = Vector2(15, 61)
 	custom_minimum_size.x = 430
 	var card := StyleBoxFlat.new()
@@ -154,6 +263,7 @@ func bind(new_chart: RefCounted, new_duration: float) -> void:
 		_map.reset_zoom()
 		_mode_index = -1
 		_mode_dirty = false
+		_bound_event_index = -1
 		manual_pose = Vector3(INF, INF, INF)
 		manual_pan = Vector2(INF, INF)
 		_section = {}
@@ -162,6 +272,9 @@ func bind(new_chart: RefCounted, new_duration: float) -> void:
 		_key = {}
 	chart = new_chart
 	duration = new_duration
+	if chart != null and chart.get("chart_mode") != null:
+		chart_mode = str(chart.chart_mode)
+	_apply_chart_mode_visibility()
 	refresh()
 
 
@@ -270,6 +383,7 @@ func refresh() -> void:
 	_refresh_route(sequence)
 	_refresh_event_list(sequence)
 	_refresh_modes(sequence)
+	_refresh_bound_events()
 	_refresh_key_list(sequence)
 	var issues: PackedStringArray = chart.validate_rail_sequence(duration)
 	_status.text = issues[0] if not issues.is_empty() else ""
@@ -426,11 +540,11 @@ func _refresh_track_list(sequence: RefCounted) -> void:
 		_decorative_toggle.disabled = _section.is_empty()
 		_decorative_toggle.set_pressed_no_signal(Sequence.is_decorative(_section))
 	_bind_prop.clear()
-	_bind_prop.add_item("选择草或蝙蝠")
+	_bind_prop.add_item("选择轨道部件")
 	_bind_prop.set_item_metadata(0, "")
 	for prop: RefCounted in chart.track_props:
 		var item: int = _bind_prop.item_count
-		var kind := "杂草" if prop.prop_type == "weed" else "蝙蝠"
+		var kind := str(PROP_TYPE_LABELS.get(prop.prop_type, prop.prop_type))
 		_bind_prop.add_item("%s %.3f 秒%s" % [kind, prop.time_sec, "  已绑定" if not prop.rail_section.is_empty() else ""])
 		_bind_prop.set_item_metadata(item, prop.id)
 		if prop.id == _prop_id:
@@ -527,20 +641,23 @@ func _delete_section() -> void:
 
 
 func _build_modes(pane: Control) -> void:
-	_label(pane, "未标记的范围默认引导段。自由/引导/拼图段均可独立划分。")
-	_mode_picker = _options(pane, [])
+	_segment_mode_box = VBoxContainer.new()
+	_segment_mode_box.add_theme_constant_override("separation", 4)
+	pane.add_child(_segment_mode_box)
+	_label(_segment_mode_box, "未标记的范围默认引导段。自由/引导/拼图段均可独立划分。")
+	_mode_picker = _options(_segment_mode_box, [])
 	_mode_picker.item_selected.connect(select_mode)
-	var mode := _row(pane)
+	var mode := _row(_segment_mode_box)
 	_mode_kind = _options(mode, SEGMENT_LABELS)
 	_mode_kind.select(0)
 	_label(mode, "起点（秒）")
 	_mode_start = _spin(mode, 0.0, 7200.0, 0.1, 0.0)
 	_button(mode, "取播放位置", func() -> void: _mode_start.value = time)
-	var end := _row(pane)
+	var end := _row(_segment_mode_box)
 	_label(end, "终点（秒）")
 	_mode_end = _spin(end, 0.0, 7200.0, 0.1, 4.0)
 	_button(end, "取播放位置", func() -> void: _mode_end.value = time)
-	var actions := _row(pane)
+	var actions := _row(_segment_mode_box)
 	_mode_kind.item_selected.connect(func(_index: int) -> void: _mode_dirty = true)
 	_mode_start.value_changed.connect(func(_value: float) -> void: _mode_dirty = true)
 	_mode_end.value_changed.connect(func(_value: float) -> void: _mode_dirty = true)
@@ -551,7 +668,284 @@ func _build_modes(pane: Control) -> void:
 			_mode_index = -1
 			_mode_dirty = false
 			_edit())
-	_button(actions, "给自由段放置障碍", _fill_free_props)
+	_fill_free_props_btn = Button.new()
+	_fill_free_props_btn.text = "给自由段放置障碍"
+	_fill_free_props_btn.pressed.connect(_fill_free_props)
+	actions.add_child(_fill_free_props_btn)
+
+	# 特殊事件编辑区（原 F2 段落页内扩展，沿用 story_editor_overlay 文本列表风格）
+	var sep := HSeparator.new()
+	pane.add_child(sep)
+	_bound_event_slot_hint = _label(pane, "特殊事件列表（当前未绑定槽位）")
+	_bound_event_slot_hint.add_theme_color_override("font_color", Color("#9fd4e8"))
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(410, 320)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pane.add_child(scroll)
+
+	var ev_box := VBoxContainer.new()
+	ev_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ev_box.add_theme_constant_override("separation", 5)
+	scroll.add_child(ev_box)
+
+	_bound_event_list = ItemList.new()
+	_bound_event_list.custom_minimum_size = Vector2(396, 86)
+	_bound_event_list.item_selected.connect(select_bound_event)
+	ev_box.add_child(_bound_event_list)
+
+	var list_ops := _row(ev_box)
+	_button(list_ops, "新增", _add_bound_event)
+	_be_up_btn = _button_ref(list_ops, "上移", func() -> void: _move_bound_event(-1))
+	_be_down_btn = _button_ref(list_ops, "下移", func() -> void: _move_bound_event(1))
+	_be_del_btn = _button_ref(list_ops, "删除", _delete_bound_event)
+	_be_preview_btn = _button_ref(list_ops, "预览", _preview_bound_event)
+
+	var r_title := _row(ev_box)
+	_label(r_title, "标题")
+	_be_title = _line_edit(r_title, "事件标题", 160.0)
+	_be_title.text_changed.connect(func(_t: String) -> void: _commit_bound_event_form())
+	_label(r_title, "触发(s)")
+	_be_time = _spin(r_title, 0.0, 7200.0, 0.01, 0.0)
+	_be_time.custom_minimum_size.x = 78.0
+	_be_time.value_changed.connect(func(_v: float) -> void: _commit_bound_event_form())
+	_button(r_title, "取当前", func() -> void:
+		if _bound_event_index >= 0:
+			_be_time.value = snappedf(time, 0.01))
+
+	var r_pos := _row(ev_box)
+	_label(r_pos, "触发位置")
+	_be_pos = _line_edit(r_pos, "路段/坐标标识", 150.0)
+	_be_pos.text_changed.connect(func(_t: String) -> void: _commit_bound_event_form())
+	_be_continue = CheckBox.new()
+	_be_continue.text = "接续未走完路段"
+	_be_continue.toggled.connect(func(_v: bool) -> void: _commit_bound_event_form())
+	r_pos.add_child(_be_continue)
+
+	var r_asset := _row(ev_box)
+	_label(r_asset, "素材")
+	_be_asset = _line_edit(r_asset, "res://... 或资源ID", 145.0)
+	_be_asset.text_changed.connect(func(_t: String) -> void: _commit_bound_event_form())
+	_label(r_asset, "指向")
+	_be_target = _line_edit(r_asset, "目标对象", 120.0)
+	_be_target.text_changed.connect(func(_t: String) -> void: _commit_bound_event_form())
+
+	var r_act := _row(ev_box)
+	_label(r_act, "动作")
+	_be_action = _line_edit(r_act, "动作名", 140.0)
+	_be_action.text_changed.connect(func(_t: String) -> void: _commit_bound_event_form())
+	_label(r_act, "时长(s)")
+	_be_duration = _spin(r_act, 0.0, 600.0, 0.05, 0.0)
+	_be_duration.custom_minimum_size.x = 78.0
+	_be_duration.value_changed.connect(func(_v: float) -> void: _commit_bound_event_form())
+
+	var r_clear := _row(ev_box)
+	_label(r_clear, "通关条件")
+	_be_clear = _line_edit(r_clear, "留空则按时长/点击结束", 280.0)
+	_be_clear.text_changed.connect(func(_t: String) -> void: _commit_bound_event_form())
+
+	var r_ctrl := _row(ev_box)
+	_be_ctrl_train = _check(r_ctrl, "控车辆")
+	_be_ctrl_music = _check(r_ctrl, "控音乐")
+	_be_ctrl_chart = _check(r_ctrl, "控谱面")
+	_be_ctrl_input = _check(r_ctrl, "控输入")
+	_be_wait_click = _check(r_ctrl, "等待点击")
+
+	var r_ret := _row(ev_box)
+	_label(r_ret, "结束返回")
+	_be_return_mode = _options(r_ret, RETURN_MODE_LABELS)
+	_be_return_mode.item_selected.connect(func(_i: int) -> void: _commit_bound_event_form())
+
+
+func select_bound_event(index: int) -> void:
+	if chart == null:
+		return
+	var events: Array = chart.bound_events
+	if index < 0 or index >= events.size():
+		_bound_event_index = -1
+	else:
+		_bound_event_index = index
+	_refresh_bound_event_form()
+
+
+func _refresh_bound_events() -> void:
+	if _bound_event_list == null or chart == null:
+		return
+	var events: Array = chart.bound_events
+	if _bound_event_index >= events.size():
+		_bound_event_index = events.size() - 1
+	_bound_event_list.clear()
+	for i: int in range(events.size()):
+		var ev: Dictionary = events[i]
+		var title := str(ev.get("title", "")).strip_edges()
+		if title.is_empty():
+			title = str(ev.get("id", "ev_%02d" % (i + 1)))
+		var act := str(ev.get("action", "")).strip_edges()
+		var slot_num := int(ev.get("chart_slot", 0))
+		var suffix := ""
+		if not act.is_empty():
+			suffix += " [%s]" % act
+		if slot_num > 0:
+			suffix += " (槽%d)" % slot_num
+		_bound_event_list.add_item("#%d · %.2fs · %s%s" % [i + 1, float(ev.get("trigger_time_sec", 0.0)), title, suffix])
+	if _bound_event_index >= 0 and _bound_event_index < _bound_event_list.item_count:
+		_bound_event_list.select(_bound_event_index)
+	_refresh_bound_event_form()
+
+
+func _refresh_bound_event_form() -> void:
+	if _be_title == null or chart == null:
+		return
+	var events: Array = chart.bound_events
+	var valid := _bound_event_index >= 0 and _bound_event_index < events.size()
+	_be_up_btn.disabled = not valid or _bound_event_index <= 0
+	_be_down_btn.disabled = not valid or _bound_event_index >= events.size() - 1
+	_be_del_btn.disabled = not valid
+	_be_preview_btn.disabled = not valid
+	for edit: LineEdit in [_be_title, _be_pos, _be_asset, _be_target, _be_action, _be_clear]:
+		edit.editable = valid
+	_be_time.editable = valid
+	_be_duration.editable = valid
+	for cb: CheckBox in [_be_continue, _be_ctrl_train, _be_ctrl_music, _be_ctrl_chart, _be_ctrl_input, _be_wait_click]:
+		cb.disabled = not valid
+	_be_return_mode.disabled = not valid
+	var prev_refresh := _refreshing
+	_refreshing = true
+	if valid:
+		var ev: Dictionary = events[_bound_event_index]
+		_be_title.text = str(ev.get("title", ""))
+		_be_time.max_value = maxf(duration, 7200.0)
+		_be_time.set_value_no_signal(float(ev.get("trigger_time_sec", 0.0)))
+		_be_pos.text = str(ev.get("trigger_pos", ""))
+		_be_continue.set_pressed_no_signal(bool(ev.get("continue_remaining", true)))
+		_be_asset.text = str(ev.get("asset", ""))
+		_be_target.text = str(ev.get("target", ""))
+		_be_action.text = str(ev.get("action", ""))
+		_be_duration.set_value_no_signal(float(ev.get("duration_sec", 0.0)))
+		_be_clear.text = str(ev.get("clear_condition", ""))
+		_be_ctrl_train.set_pressed_no_signal(bool(ev.get("control_train", false)))
+		_be_ctrl_music.set_pressed_no_signal(bool(ev.get("control_music", false)))
+		_be_ctrl_chart.set_pressed_no_signal(bool(ev.get("control_chart", false)))
+		_be_ctrl_input.set_pressed_no_signal(bool(ev.get("control_input", false)))
+		_be_wait_click.set_pressed_no_signal(bool(ev.get("wait_click", false)))
+		var ret_idx := RETURN_MODE_IDS.find(str(ev.get("end_return_mode", "continue")))
+		_be_return_mode.select(maxi(0, ret_idx))
+	else:
+		_be_title.text = ""
+		_be_time.set_value_no_signal(0.0)
+		_be_pos.text = ""
+		_be_continue.set_pressed_no_signal(true)
+		_be_asset.text = ""
+		_be_target.text = ""
+		_be_action.text = ""
+		_be_duration.set_value_no_signal(0.0)
+		_be_clear.text = ""
+		_be_ctrl_train.set_pressed_no_signal(false)
+		_be_ctrl_music.set_pressed_no_signal(false)
+		_be_ctrl_chart.set_pressed_no_signal(false)
+		_be_ctrl_input.set_pressed_no_signal(false)
+		_be_wait_click.set_pressed_no_signal(false)
+		_be_return_mode.select(0)
+	_refreshing = prev_refresh
+
+
+func _commit_bound_event_form() -> void:
+	if _refreshing or chart == null:
+		return
+	var events: Array = chart.bound_events
+	if _bound_event_index < 0 or _bound_event_index >= events.size():
+		return
+	var ev: Dictionary = events[_bound_event_index]
+	ev["title"] = _be_title.text
+	ev["trigger_time_sec"] = _be_time.value
+	ev["trigger_pos"] = _be_pos.text
+	ev["continue_remaining"] = _be_continue.button_pressed
+	ev["asset"] = _be_asset.text
+	ev["target"] = _be_target.text
+	ev["action"] = _be_action.text
+	ev["duration_sec"] = _be_duration.value
+	ev["clear_condition"] = _be_clear.text
+	ev["control_train"] = _be_ctrl_train.button_pressed
+	ev["control_music"] = _be_ctrl_music.button_pressed
+	ev["control_chart"] = _be_ctrl_chart.button_pressed
+	ev["control_input"] = _be_ctrl_input.button_pressed
+	ev["wait_click"] = _be_wait_click.button_pressed
+	ev["end_return_mode"] = RETURN_MODE_IDS[clampi(_be_return_mode.selected, 0, RETURN_MODE_IDS.size() - 1)]
+	if active_slot > 0:
+		ev["chart_slot"] = active_slot
+	var title := str(ev.get("title", "")).strip_edges()
+	if title.is_empty():
+		title = str(ev.get("id", "ev_%02d" % (_bound_event_index + 1)))
+	var act := str(ev.get("action", "")).strip_edges()
+	var slot_num := int(ev.get("chart_slot", 0))
+	var suffix := ""
+	if not act.is_empty():
+		suffix += " [%s]" % act
+	if slot_num > 0:
+		suffix += " (槽%d)" % slot_num
+	if _bound_event_index < _bound_event_list.item_count:
+		_bound_event_list.set_item_text(_bound_event_index, "#%d · %.2fs · %s%s" % [
+			_bound_event_index + 1, float(ev.get("trigger_time_sec", 0.0)), title, suffix
+		])
+	changed.emit()
+
+
+func _add_bound_event() -> void:
+	if chart == null:
+		return
+	var used: Dictionary = {}
+	for existing: Dictionary in chart.bound_events:
+		used[str(existing.get("id", ""))] = true
+	var idx := 1
+	var next_id := "ev_01"
+	while used.has("ev_%02d" % idx):
+		idx += 1
+	next_id = "ev_%02d" % idx
+	var ev: Dictionary = Chart.normalize_bound_event({
+		"id": next_id,
+		"title": "特殊事件 %d" % idx,
+		"trigger_time_sec": snappedf(time, 0.01),
+		"chart_slot": active_slot,
+	}, next_id)
+	chart.bound_events.append(ev)
+	_bound_event_index = chart.bound_events.size() - 1
+	_edit()
+
+
+func _move_bound_event(delta: int) -> void:
+	if chart == null:
+		return
+	var events: Array = chart.bound_events
+	var target := _bound_event_index + delta
+	if _bound_event_index < 0 or target < 0 or target >= events.size():
+		return
+	var tmp: Dictionary = events[_bound_event_index]
+	events[_bound_event_index] = events[target]
+	events[target] = tmp
+	_bound_event_index = target
+	_edit()
+
+
+func _delete_bound_event() -> void:
+	if chart == null:
+		return
+	if _bound_event_index < 0 or _bound_event_index >= chart.bound_events.size():
+		return
+	chart.bound_events.remove_at(_bound_event_index)
+	_bound_event_index = mini(_bound_event_index, chart.bound_events.size() - 1)
+	_edit()
+
+
+func _preview_bound_event() -> void:
+	if chart == null or _bound_event_index < 0 or _bound_event_index >= chart.bound_events.size():
+		return
+	_be_time.apply()
+	_be_duration.apply()
+	_commit_bound_event_form()
+	var ev: Dictionary = chart.bound_events[_bound_event_index].duplicate(true)
+	seek.emit(float(ev.get("trigger_time_sec", time)), preview_lane)
+	_status.text = "正在预览特殊事件：%s @ %.2fs" % [str(ev.get("title", ev.get("id", ""))), float(ev.get("trigger_time_sec", 0.0))]
+	event_preview_requested.emit(ev)
 
 
 func _refresh_modes(sequence: RefCounted) -> void:
@@ -967,9 +1361,10 @@ func _commit_event_draft() -> String:
 
 
 func commit_pending_edits() -> String:
-	for field: SpinBox in [_mode_start, _mode_end, _slot_speed]:
-		if field.get_line_edit().has_focus():
+	for field: SpinBox in [_mode_start, _mode_end, _slot_speed, _be_time, _be_duration]:
+		if field != null and field.get_line_edit().has_focus():
 			field.apply()
+	_commit_bound_event_form()
 	var sequence: RefCounted = chart.rail_sequence
 	if not _event.is_empty() and (_event_index < 0 or _event_index >= sequence.events.size() or _event != sequence.events[_event_index]):
 		var event_error := _commit_event_draft()
@@ -1295,6 +1690,30 @@ func _button(parent: Control, title: String, handler: Callable) -> void:
 	button.text = title
 	button.pressed.connect(handler)
 	parent.add_child(button)
+
+
+func _button_ref(parent: Control, title: String, handler: Callable) -> Button:
+	var button := Button.new()
+	button.text = title
+	button.pressed.connect(handler)
+	parent.add_child(button)
+	return button
+
+
+func _line_edit(parent: Control, placeholder: String, min_w: float) -> LineEdit:
+	var edit := LineEdit.new()
+	edit.placeholder_text = placeholder
+	edit.custom_minimum_size.x = min_w
+	parent.add_child(edit)
+	return edit
+
+
+func _check(parent: Control, title: String) -> CheckBox:
+	var cb := CheckBox.new()
+	cb.text = title
+	cb.toggled.connect(func(_v: bool) -> void: _commit_bound_event_form())
+	parent.add_child(cb)
+	return cb
 
 
 func _label(parent: Control, title: String) -> Label:

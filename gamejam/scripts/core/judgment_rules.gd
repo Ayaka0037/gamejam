@@ -101,3 +101,11 @@ static func apply_prop_score(
 	if not allow_negative_score:
 		next_score = maxi(0, next_score)
 	return {"score": next_score, "delta": next_score - current_score}
+
+
+static func compute_grade(bad_count: int, miss_count: int) -> String:
+	if bad_count <= 0:
+		return "A"
+	if miss_count <= 0:
+		return "B"
+	return "D"

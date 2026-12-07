@@ -10,6 +10,7 @@ signal chart_changed(chart: Chart)
 signal save_requested(chart: Chart)
 signal bgm_imported(stream: AudioStream)
 signal perspective_changed(config: PerspectiveMathLib.PerspectiveConfig)
+signal event_preview_requested(event_data: Dictionary)
 
 const RailAuthoring = preload("res://scripts/level1/rail_authoring_panel.gd")
 var _rail_panel: Control
@@ -124,8 +125,49 @@ const LANE_VALUES: Array[int] = [-1, 0, 1]
 const LANE_LABELS: PackedStringArray = ["左轨", "中轨", "右轨"]
 const VISUAL_STYLE_IDS: PackedStringArray = ["straight", "cliff_gap", "repair_bridge"]
 const VISUAL_STYLE_LABELS: PackedStringArray = ["直轨单元", "断崖缺口", "补道桥"]
+const UI_FONT_PATH: String = "res://assets/fonts/KeinanMaruPopJP.ttf"
+const UI_FONT_FALLBACK_PATH: String = "res://assets/fonts/KeinanPop.ttf"
+const SHOP_FONT_PATH: String = "res://assets/fonts/SumrSans.ttf"
+const STATUS_NORMAL_COLOR: Color = Color(0.68, 0.85, 0.92, 0.92)
+const STATUS_ERROR_COLOR: Color = Color(1.0, 0.34, 0.34, 1.0)
+const CHART_MODE_IDS: PackedStringArray = Chart.VALID_CHART_MODES
+const CHART_MODE_LABELS: PackedStringArray = [
+	"行车 (drive)",
+	"单轨送客 (monorail_dropoff)",
+	"主页回合 (home_turns)",
+]
+const MIRROR_DIR_IDS: PackedStringArray = Chart.VALID_MIRROR_DIRS
+const MIRROR_DIR_LABELS: PackedStringArray = ["左分裂 (left)", "右分裂 (right)"]
+const MIRROR_ACCEPT_IDS: PackedStringArray = Chart.VALID_MIRROR_ACCEPTS
+const MIRROR_ACCEPT_LABELS: PackedStringArray = ["实体车 (entity)", "镜像车 (mirror)"]
 const TRACK_PROP_IDS: PackedStringArray = Chart.VALID_TRACK_PROP_TYPES
-const TRACK_PROP_LABELS: PackedStringArray = ["杂草 (+)", "蝙蝠 (-)"]
+const TRACK_PROP_LABELS: PackedStringArray = [
+	"杂草 (+)",
+	"蝙蝠 (-)",
+	"猫咪 (+)",
+	"玫瑰 (-)",
+	"镜子门·分裂",
+	"镜子门·回归",
+	"车站",
+]
+const TRACK_PROP_SHORT_LABELS: Dictionary = {
+	"weed": "杂草",
+	"bat": "蝙蝠",
+	"cat": "猫咪",
+	"rose": "玫瑰",
+	"mirror_split": "镜·分裂",
+	"mirror_return": "镜·回归",
+	"station": "车站",
+}
+const TRACK_PROP_COLORS: Dictionary = {
+	"weed": Color(0.36, 0.95, 0.48, 1.0),
+	"bat": Color(0.98, 0.34, 0.56, 1.0),
+	"cat": Color(1.0, 0.72, 0.30, 1.0),
+	"rose": Color(0.96, 0.24, 0.34, 1.0),
+	"mirror_split": Color(0.30, 0.90, 1.0, 1.0),
+	"mirror_return": Color(0.66, 0.52, 1.0, 1.0),
+	"station": Color(1.0, 0.88, 0.36, 1.0),
+}
 
 
 # T9: 交互式透视面积可视化拖拽框（实时控制 2D 舞台投影与元件缩放）
@@ -216,7 +258,9 @@ class PerspectiveAreaGuide extends Control:
 	func _draw_handle(pos: Vector2, col: Color, label: String, label_y: float = 24.0) -> void:
 		draw_circle(pos, 9.0, Color(0.04, 0.10, 0.16, 0.92))
 		draw_circle(pos, 6.5, col)
-		var font: Font = ThemeDB.fallback_font
+		var font: Font = get_theme_default_font()
+		if font == null:
+			font = ThemeDB.fallback_font
 		if font != null and not label.is_empty():
 			var label_width: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
 			draw_string(font, pos + Vector2(-label_width * 0.5, label_y), label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, col)
@@ -239,6 +283,8 @@ class TimelineTrackControl extends Control:
 	signal brush_painted(start_sec: float, end_sec: float)
 	signal visual_lane_picked(lane: int)
 	signal rail_marker_selected(kind: String, index: int, time: float)
+	signal home_turn_selected(turn_index: int, time_sec: float)
+	signal dropoff_selected(dropoff_index: int, time_sec: float)
 	var markers: Array[Dictionary] = []
 	var selected_marker := ""
 
@@ -249,6 +295,8 @@ class TimelineTrackControl extends Control:
 	var view_start_sec: float = 0.0
 	var selected_node_id: String = ""
 	var selected_prop_id: String = ""
+	var selected_home_turn_index: int = -1
+	var selected_dropoff_index: int = -1
 	var brush_mode: bool = false
 	var brush_target: String = "segment" # "segment" | "metronome" | "visual_track"
 	var brush_track_type: String = "straight"
@@ -275,6 +323,23 @@ class TimelineTrackControl extends Control:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
 					var clicked_time: float = _x_to_time(mb.position.x)
+					if chart_ref != null and chart_ref.chart_mode == "home_turns":
+						var hit_turn: int = _pick_home_turn_at(mb.position)
+						if hit_turn >= 0:
+							selected_home_turn_index = hit_turn
+							home_turn_selected.emit(hit_turn, float(chart_ref.home_turns[hit_turn].get("time_sec", 0.0)))
+							queue_redraw()
+							accept_event()
+							return
+					if chart_ref != null and chart_ref.chart_mode == "monorail_dropoff":
+						var hit_dropoff: int = _pick_dropoff_at(mb.position)
+						if hit_dropoff >= 0:
+							selected_dropoff_index = hit_dropoff
+							var beat_sec := chart_ref.get_beat_sec()
+							dropoff_selected.emit(hit_dropoff, float(chart_ref.dropoff_nodes[hit_dropoff].get("target_beat", 0.0)) * beat_sec)
+							queue_redraw()
+							accept_event()
+							return
 					if _select_marker(mb.position):
 						accept_event()
 						return
@@ -370,7 +435,9 @@ class TimelineTrackControl extends Control:
 		var rect := Rect2(Vector2.ZERO, size)
 		if rect.size.x <= 4.0 or rect.size.y <= 4.0:
 			return
-		var font: Font = ThemeDB.fallback_font
+		var font: Font = get_theme_default_font()
+		if font == null:
+			font = ThemeDB.fallback_font
 		var font_size: int = 10
 
 		draw_rect(rect, Color(0.03, 0.06, 0.11, 0.96), true)
@@ -466,7 +533,7 @@ class TimelineTrackControl extends Control:
 			for prop: Chart.TrackPropData in chart_ref.track_props:
 				var px_prop: float = _time_to_x(prop.time_sec)
 				var is_psel: bool = prop.id == selected_prop_id
-				var pcol: Color = Color(0.36, 0.95, 0.48, 1.0) if prop.prop_type == "weed" else Color(0.98, 0.34, 0.56, 1.0)
+				var pcol: Color = TRACK_PROP_COLORS.get(prop.prop_type, Color(0.98, 0.34, 0.56, 1.0))
 				var py: float = PROP_TOP + (prop.lane + 1.5) * PROP_LANE_HEIGHT
 				var r: float = 4.8 if is_psel else 3.8
 				var diamond := PackedVector2Array([
@@ -478,6 +545,47 @@ class TimelineTrackControl extends Control:
 				if is_psel:
 					draw_circle(Vector2(px_prop, py), r + 1.0, Color.WHITE)
 				draw_colored_polygon(diamond, pcol)
+
+			# 单轨送客模式：在转向行绘制送客节点区间（预告拍 -> 目标拍）
+			if chart_ref.chart_mode == "monorail_dropoff":
+				var beat_s: float = chart_ref.get_beat_sec()
+				for idx: int in range(chart_ref.dropoff_nodes.size()):
+					var dn: Dictionary = chart_ref.dropoff_nodes[idx]
+					var cue_x: float = _time_to_x(float(dn.get("cue_beat", 0.0)) * beat_s)
+					var tgt_x: float = _time_to_x(float(dn.get("target_beat", 0.0)) * beat_s)
+					var is_dsel: bool = idx == selected_dropoff_index
+					var dcol := Color(0.24, 0.88, 1.0, 0.85) if str(dn.get("direction", "left")) == "left" else Color(1.0, 0.78, 0.24, 0.85)
+					draw_rect(Rect2(minf(cue_x, tgt_x), node_top + 2.0, maxf(4.0, absf(tgt_x - cue_x)), 13.0), Color(dcol, 0.32), true)
+					draw_line(Vector2(tgt_x, node_top), Vector2(tgt_x, PROP_TOP - 1.0), Color.WHITE if is_dsel else dcol, 2.2 if is_dsel else 1.5)
+					draw_circle(Vector2(tgt_x, node_cy), 6.0 if is_dsel else 4.5, dcol)
+					if font != null:
+						var tag := "%s%s" % [str(dn.get("passenger", "")).left(4), "←" if str(dn.get("direction", "left")) == "left" else "→"]
+						draw_string(font, Vector2(tgt_x + 6.0, node_top + 13.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(1.0, 0.96, 0.84, 0.95))
+
+			# 主页回合模式：可视化绘制换手点与“主角/玩家”归属区间
+			if chart_ref.chart_mode == "home_turns":
+				var prev_t: float = 0.0
+				for idx: int in range(chart_ref.home_turns.size()):
+					var turn: Dictionary = chart_ref.home_turns[idx]
+					var t_sec: float = clampf(float(turn.get("time_sec", 0.0)), 0.0, safe_duration)
+					var actor: String = str(turn.get("actor", "protagonist"))
+					var locked: bool = bool(turn.get("locked_end", false))
+					var is_tsel: bool = idx == selected_home_turn_index
+					var sx: float = _time_to_x(prev_t)
+					var ex: float = _time_to_x(t_sec)
+					var span_w: float = maxf(2.0, ex - sx)
+					var band_col := Color(0.20, 0.76, 0.96, 0.34) if actor == "protagonist" else Color(0.98, 0.72, 0.24, 0.34)
+					var line_col := Color(0.32, 0.92, 1.0, 1.0) if actor == "protagonist" else Color(1.0, 0.80, 0.28, 1.0)
+					draw_rect(Rect2(sx, ruler_h + 1.0, span_w, rect.size.y - ruler_h - 3.0), band_col, true)
+					draw_line(Vector2(ex, ruler_h + 1.0), Vector2(ex, rect.size.y - 2.0), Color.WHITE if is_tsel else line_col, 2.4 if is_tsel else 1.8)
+					draw_circle(Vector2(ex, node_cy), 6.5 if is_tsel else 4.8, Color.WHITE if is_tsel else line_col)
+					if font != null:
+						var actor_txt := "主角" if actor == "protagonist" else "玩家"
+						if span_w >= 28.0:
+							draw_string(font, Vector2(sx + 5.0, seg_top + 13.0), actor_txt, HORIZONTAL_ALIGNMENT_LEFT, span_w - 6.0, 11, Color(0.98, 0.99, 1.0, 0.95))
+						var tag_txt := "%s%s" % [actor_txt, "[锁尾]" if locked else ""]
+						draw_string(font, Vector2(clampf(ex - 24.0, LABEL_GUTTER + 4.0, rect.size.x - 48.0), node_top + 13.0), tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, line_col)
+					prev_t = t_sec
 
 		# Live drag brush preview
 		if _dragging_brush:
@@ -586,6 +694,33 @@ class TimelineTrackControl extends Control:
 				best = prop
 		return best
 
+	func _pick_home_turn_at(pos: Vector2) -> int:
+		if chart_ref == null or chart_ref.home_turns.is_empty():
+			return -1
+		var best_idx: int = -1
+		var best_dist: float = 11.0
+		for i: int in range(chart_ref.home_turns.size()):
+			var t_sec: float = float(chart_ref.home_turns[i].get("time_sec", 0.0))
+			var dist: float = absf(_time_to_x(t_sec) - pos.x)
+			if dist <= best_dist:
+				best_dist = dist
+				best_idx = i
+		return best_idx
+
+	func _pick_dropoff_at(pos: Vector2) -> int:
+		if chart_ref == null or chart_ref.dropoff_nodes.is_empty() or pos.y < NODE_TOP or pos.y >= PROP_TOP:
+			return -1
+		var beat_s: float = chart_ref.get_beat_sec()
+		var best_idx: int = -1
+		var best_dist: float = 12.0
+		for i: int in range(chart_ref.dropoff_nodes.size()):
+			var t_sec: float = float(chart_ref.dropoff_nodes[i].get("target_beat", 0.0)) * beat_s
+			var dist: float = absf(_time_to_x(t_sec) - pos.x)
+			if dist <= best_dist:
+				best_dist = dist
+				best_idx = i
+		return best_idx
+
 
 var _chart: Chart = null
 var _perspective_config: PerspectiveMathLib.PerspectiveConfig = PerspectiveMathLib.PerspectiveConfig.new()
@@ -612,6 +747,15 @@ var _selected_prop_type: String = "weed"
 var _selected_prop_lane: int = 0
 var _selected_prop_hit_score: int = 50
 var _selected_prop_miss_score: int = 0
+var _selected_prop_shatterable: bool = true
+var _selected_prop_mirror_dir: String = "left"
+var _selected_prop_mirror_accept: String = "entity"
+var _selected_prop_pair_id: String = ""
+var _selected_prop_station_light: bool = false
+var _selected_dropoff_index: int = -1
+var _selected_home_turn_index: int = -1
+var _active_slot: int = 0
+var _status_is_error: bool = false
 var _perspective_tool_open: bool = false
 var _status_message: String = ""
 
@@ -622,6 +766,16 @@ var _time_label: Label
 var _bpm_spin: SpinBox
 var _play_button: Button
 var _status_label: Label
+var _chart_mode_option: OptionButton
+var _slot_badge_label: Label
+var _rail_btn: Button
+var _routes_btn: Button
+var _mode_btn: Button
+var _events_btn: Button
+var _camera_btn: Button
+var _bind_save_btn: Button
+var _bottom_panel: PanelContainer
+var _advanced_legacy_btn: Button
 var _timeline_track: TimelineTrackControl
 var _timeline_slider: HSlider
 var _bgm_dialog: FileDialog
@@ -661,8 +815,36 @@ var _prop_type_option: OptionButton
 var _prop_lane_option: OptionButton
 var _prop_hit_spin: SpinBox
 var _prop_miss_spin: SpinBox
+var _prop_shatterable_check: CheckBox
+var _prop_mirror_dir_label: Label
+var _prop_mirror_dir_option: OptionButton
+var _prop_mirror_accept_label: Label
+var _prop_mirror_accept_option: OptionButton
+var _prop_pair_id_label: Label
+var _prop_pair_id_edit: LineEdit
+var _prop_station_light_check: CheckBox
+var _prop_quick_station_btn: Button
 var _delete_prop_button: Button
 var _selected_prop_label: Label
+
+# 单轨送客节点编辑控件 (Tab 5)
+var _dropoff_picker: OptionButton
+var _dropoff_passenger_edit: LineEdit
+var _dropoff_station_edit: LineEdit
+var _dropoff_cue_spin: SpinBox
+var _dropoff_target_spin: SpinBox
+var _dropoff_dir_option: OptionButton
+var _dropoff_expr_edit: LineEdit
+var _dropoff_dialogue_edit: LineEdit
+var _dropoff_light_check: CheckBox
+var _dropoff_apply_btn: Button
+var _dropoff_delete_btn: Button
+
+# 主页回合编辑控件 (Tab 6)
+var _home_turn_picker: OptionButton
+var _home_turn_snap_check: CheckBox
+var _delete_home_turn_btn: Button
+var _home_turn_info_label: Label
 
 # T9: 自主透视面积控制工具
 var _perspective_guide: PerspectiveAreaGuide
@@ -697,14 +879,22 @@ func bind_chart(chart: Chart, total_duration_sec: float) -> void:
 			_selected_node_id = _chart.nodes[0].id if not _chart.nodes.is_empty() else ""
 		if _find_prop_by_id(_selected_prop_id) == null:
 			_selected_prop_id = ""
+		_selected_dropoff_index = 0 if not _chart.dropoff_nodes.is_empty() else -1
+		_selected_home_turn_index = 0 if not _chart.home_turns.is_empty() else -1
 		_sync_auto_slot()
 	else:
 		_selected_node_id = ""
 		_selected_prop_id = ""
+		_selected_dropoff_index = -1
+		_selected_home_turn_index = -1
 	_refresh_metronome_editor()
 	_refresh_prop_editor()
+	_refresh_dropoff_editor()
+	_refresh_home_turn_editor()
+	_apply_chart_mode_visibility()
 	_refresh_ui()
 	if _rail_panel != null:
+		_rail_panel.set_active_slot(_active_slot)
 		_rail_panel.bind(_chart, _duration_sec)
 
 
@@ -755,11 +945,26 @@ func set_playing_state(playing: bool) -> void:
 	_refresh_ui()
 
 
-func set_status_message(message: String) -> void:
+func set_active_slot(slot: int) -> void:
+	_active_slot = maxi(0, slot)
+	if _slot_badge_label != null:
+		_slot_badge_label.text = "第 %d 槽" % _active_slot if _active_slot > 0 else "未绑槽"
+		_slot_badge_label.tooltip_text = "当前谱面槽位：第 %d 槽" % _active_slot if _active_slot > 0 else "当前谱面槽位：未绑定"
+	if _rail_panel != null:
+		_rail_panel.set_active_slot(_active_slot)
+
+
+func get_active_slot() -> int:
+	return _active_slot
+
+
+func set_status_message(message: String, is_error: bool = false) -> void:
 	_status_message = message
+	_status_is_error = is_error
 	if _ui_built and _status_label != null:
 		_status_label.text = _status_message
 		_status_label.tooltip_text = _status_message
+		_status_label.add_theme_color_override("font_color", STATUS_ERROR_COLOR if _status_is_error else STATUS_NORMAL_COLOR)
 
 
 func set_perspective_tool_open(opened: bool) -> void:
@@ -1100,12 +1305,19 @@ func add_track_prop_at_current_time(
 	prop.prop_type = p_type
 	prop.hit_score_delta = hit_delta
 	prop.miss_score_delta = miss_delta
+	prop.shatterable = _selected_prop_shatterable if p_type == "weed" else true
+	prop.mirror_dir = _selected_prop_mirror_dir if _selected_prop_mirror_dir in MIRROR_DIR_IDS else "left"
+	prop.mirror_accept = _selected_prop_mirror_accept if _selected_prop_mirror_accept in MIRROR_ACCEPT_IDS else "entity"
+	prop.pair_id = _selected_prop_pair_id.strip_edges() if p_type in ["mirror_split", "mirror_return"] else ""
+	prop.station_light = _selected_prop_station_light if p_type == "station" else false
 	_chart.track_props.append(prop)
 	_chart.sort_track_props()
 	_selected_prop_id = prop.id
 	_refresh_prop_editor()
+	var prop_name := str(TRACK_PROP_SHORT_LABELS.get(p_type, p_type))
+	_status_is_error = false
 	_status_message = "已添加轨道部件 %s (%s @ %s %.2fs 撞:%+d)" % [
-		prop.id, p_type, LANE_LABELS[p_lane + 1], t_val, hit_delta
+		prop.id, prop_name, LANE_LABELS[p_lane + 1], t_val, hit_delta
 	]
 	_refresh_ui()
 	chart_changed.emit(_chart)
@@ -1273,10 +1485,34 @@ func _input(event: InputEvent) -> void:
 					remove_selected_node()
 
 
+func _apply_ui_font() -> void:
+	if not ResourceLoader.exists(UI_FONT_PATH):
+		return
+	var primary := load(UI_FONT_PATH) as Font
+	if primary == null:
+		return
+	var fbs: Array[Font] = []
+	for fb_path: String in [UI_FONT_FALLBACK_PATH, SHOP_FONT_PATH]:
+		if ResourceLoader.exists(fb_path):
+			var fb := load(fb_path) as Font
+			if fb != null:
+				fbs.append(fb)
+	var font_to_use: Font = primary
+	if primary is FontFile and not fbs.is_empty():
+		var copy := (primary as FontFile).duplicate() as FontFile
+		copy.fallbacks = fbs
+		font_to_use = copy
+	var t := Theme.new()
+	t.default_font = font_to_use
+	t.default_font_size = 14
+	theme = t
+
+
 func _build_ui() -> void:
 	if _ui_built:
 		return
 	_ui_built = true
+	_apply_ui_font()
 
 	# T9: 交互式透视面积可视化拖拽引导层（位于顶栏和底栏之间）
 	_perspective_guide = PerspectiveAreaGuide.new()
@@ -1318,11 +1554,15 @@ func _build_ui() -> void:
 		if not _is_playing:
 			_toggle_play())
 	_rail_panel.visibility_changed.connect(_sync_camera_input)
-	_rail_panel.changed.connect(func() -> void: chart_changed.emit(_chart))
+	_rail_panel.changed.connect(func() -> void:
+		_refresh_ui()
+		chart_changed.emit(_chart))
+	_rail_panel.event_preview_requested.connect(func(ev: Dictionary) -> void: event_preview_requested.emit(ev))
 	_rail_panel.example_requested.connect(func(use_example: bool) -> void: rail_example_requested.emit(use_example))
 	_rail_panel.seek.connect(func(time: float, lane: int) -> void:
 		rail_preview_lane = lane
 		set_current_time(time, true))
+	_rail_panel.set_active_slot(_active_slot)
 
 	_bgm_dialog = FileDialog.new()
 	_bgm_dialog.name = "BgmFileDialog"
@@ -1348,83 +1588,110 @@ func _build_top_toolbar() -> void:
 	add_child(top_panel)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 12)
-	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_left", 8)
+	margin.add_theme_constant_override("margin_right", 8)
 	margin.add_theme_constant_override("margin_top", 7)
 	margin.add_theme_constant_override("margin_bottom", 7)
 	top_panel.add_child(margin)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	row.add_theme_constant_override("separation", 3)
 	margin.add_child(row)
 
-	var title := _make_label("制谱器", 17, Color(0.42, 0.90, 1.0, 1.0))
-	title.custom_minimum_size = Vector2(58.0, 0.0)
+	var title := _make_label("F2", 14, Color(0.42, 0.90, 1.0, 1.0))
+	title.custom_minimum_size = Vector2(24.0, 0.0)
 	row.add_child(title)
 
-	_time_label = _make_label("00.00s / 24.00s", 14, Color(0.95, 0.98, 1.0, 1.0))
-	_time_label.custom_minimum_size = Vector2(132.0, 0.0)
+	_chart_mode_option = _make_option(CHART_MODE_LABELS, 96.0)
+	_chart_mode_option.name = "ChartModeOption"
+	_chart_mode_option.fit_to_longest_item = false
+	_chart_mode_option.clip_text = true
+	_chart_mode_option.tooltip_text = "切换谱面模式：行车 / 单轨送客 / 主页回合"
+	_chart_mode_option.item_selected.connect(_on_chart_mode_selected)
+	row.add_child(_chart_mode_option)
+
+	_slot_badge_label = _make_label("未绑槽", 12, Color(1.0, 0.88, 0.45, 1.0))
+	_slot_badge_label.name = "ActiveSlotLabel"
+	_slot_badge_label.custom_minimum_size = Vector2(54.0, 0.0)
+	_slot_badge_label.clip_text = true
+	row.add_child(_slot_badge_label)
+
+	_time_label = _make_label("00.00s / 24.00s", 12, Color(0.95, 0.98, 1.0, 1.0))
+	_time_label.custom_minimum_size = Vector2(104.0, 0.0)
+	_time_label.clip_text = true
 	row.add_child(_time_label)
 
-	row.add_child(_make_label("BPM", 13, Color(0.72, 0.86, 0.96, 1.0)))
+	row.add_child(_make_label("BPM", 12, Color(0.72, 0.86, 0.96, 1.0)))
 	_bpm_spin = SpinBox.new()
 	_bpm_spin.min_value = 40.0
 	_bpm_spin.max_value = 300.0
 	_bpm_spin.step = 1.0
 	_bpm_spin.value = 120.0
-	_bpm_spin.custom_minimum_size = Vector2(72.0, 30.0)
+	_bpm_spin.custom_minimum_size = Vector2(60.0, 30.0)
 	_bpm_spin.value_changed.connect(_on_bpm_changed)
 	row.add_child(_bpm_spin)
 
-	var step_back := _make_button("-0.05s", Color(0.14, 0.25, 0.38, 0.95), 60.0)
+	var step_back := _make_button("-0.05", Color(0.14, 0.25, 0.38, 0.95), 42.0)
 	step_back.pressed.connect(func() -> void: set_current_time(_current_time - STEP_DELTA_SEC, true))
 	row.add_child(step_back)
 
-	_play_button = _make_button("▶ 播放", Color(0.12, 0.44, 0.62, 0.98), 80.0)
+	_play_button = _make_button("▶ 播放", Color(0.12, 0.44, 0.62, 0.98), 62.0)
 	_play_button.pressed.connect(_toggle_play)
 	row.add_child(_play_button)
 
-	var step_fwd := _make_button("+0.05s", Color(0.14, 0.25, 0.38, 0.95), 60.0)
+	var step_fwd := _make_button("+0.05", Color(0.14, 0.25, 0.38, 0.95), 42.0)
 	step_fwd.pressed.connect(func() -> void: set_current_time(_current_time + STEP_DELTA_SEC, true))
 	row.add_child(step_fwd)
 
 	# T9: 导入 BGM 自动定长
-	var bgm_btn := _make_button("导入 BGM", Color(0.28, 0.36, 0.64, 0.98), 104.0)
+	var bgm_btn := _make_button("导入BGM", Color(0.28, 0.36, 0.64, 0.98), 68.0)
 	bgm_btn.pressed.connect(_pick_bgm_speed)
 	row.add_child(bgm_btn)
 
 	# T9: 透视面积控制工具
-	_perspective_toggle_btn = _make_button("透视", Color(0.20, 0.48, 0.56, 0.98), 56.0)
+	_perspective_toggle_btn = _make_button("透视", Color(0.20, 0.48, 0.56, 0.98), 40.0)
 	_perspective_toggle_btn.pressed.connect(func() -> void: set_perspective_tool_open(not _perspective_tool_open))
 	row.add_child(_perspective_toggle_btn)
 	_perspective_toggle_btn.tooltip_text = "高级透视参数。镜头关键帧及曲线请使用运镜。"
-	var rail_button := _make_button("制轨", Color("#235f70"), 55.0)
-	rail_button.pressed.connect(func() -> void:
+	_rail_btn = _make_button("制轨", Color("#235f70"), 40.0)
+	_rail_btn.pressed.connect(func() -> void:
 		_rail_panel.show_page(0))
-	row.add_child(rail_button)
-	var routes_button := _make_button("路线", Color("#315b58"), 54.0)
-	routes_button.pressed.connect(func() -> void: _rail_panel.show_page(3))
-	row.add_child(routes_button)
-	var mode_button := _make_button("段落", Color("#5a4834"), 52.0)
-	mode_button.pressed.connect(func() -> void: _rail_panel.show_page(4))
-	row.add_child(mode_button)
-	var events_button := _make_button("选轨事件", Color("#385a74"), 85.0)
-	events_button.pressed.connect(func() -> void: _rail_panel.show_page(1))
-	row.add_child(events_button)
-	var camera_button := _make_button("运镜", Color("#514875"), 56.0)
-	camera_button.pressed.connect(func() -> void: _rail_panel.show_page(2))
-	row.add_child(camera_button)
+	row.add_child(_rail_btn)
+	_routes_btn = _make_button("路线", Color("#315b58"), 40.0)
+	_routes_btn.pressed.connect(func() -> void: _rail_panel.show_page(3))
+	row.add_child(_routes_btn)
+	_mode_btn = _make_button("段落", Color("#5a4834"), 40.0)
+	_mode_btn.pressed.connect(func() -> void: _rail_panel.show_page(4))
+	row.add_child(_mode_btn)
+	_events_btn = _make_button("选轨", Color("#385a74"), 40.0)
+	_events_btn.tooltip_text = "选轨事件"
+	_events_btn.pressed.connect(func() -> void: _rail_panel.show_page(1))
+	row.add_child(_events_btn)
+	_camera_btn = _make_button("运镜", Color("#514875"), 40.0)
+	_camera_btn.pressed.connect(func() -> void: _rail_panel.show_page(2))
+	row.add_child(_camera_btn)
 
-	_status_label = _make_label("Space播放 | ←/→微调 | Q左/E右添加 | 1~4槽位", 12, Color(0.68, 0.85, 0.92, 0.92))
+	_status_label = _make_label("Space播放 | ←/→微调 | Q左/E右 | 1~4槽", 12, STATUS_NORMAL_COLOR)
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_label.clip_text = true
 	row.add_child(_status_label)
 
-	var save_btn := _make_button("谱面存读", Color(0.12, 0.52, 0.38, 0.98), 88.0)
-	save_btn.pressed.connect(func() -> void: save_requested.emit(_chart))
+	_bind_save_btn = _make_button("绑并二存", Color(0.26, 0.46, 0.24, 0.98), 68.0)
+	_bind_save_btn.name = "BindAndSaveButton"
+	_bind_save_btn.tooltip_text = "按当前谱面槽号绑定特殊事件并二次保存"
+	_bind_save_btn.pressed.connect(_on_bind_save_pressed)
+	row.add_child(_bind_save_btn)
+
+	var save_btn := _make_button("存读", Color(0.12, 0.52, 0.38, 0.98), 46.0)
+	save_btn.tooltip_text = "谱面存读"
+	save_btn.pressed.connect(func() -> void:
+		if _chart != null:
+			_validate_mirror_doors_and_report()
+		save_requested.emit(_chart))
 	row.add_child(save_btn)
 
-	var close_btn := _make_button("退出(F2)", Color(0.62, 0.20, 0.24, 0.98), 82.0)
+	var close_btn := _make_button("退出", Color(0.62, 0.20, 0.24, 0.98), 46.0)
+	close_btn.tooltip_text = "退出(F2)"
 	close_btn.pressed.connect(_request_close)
 	row.add_child(close_btn)
 
@@ -1507,20 +1774,20 @@ func _add_persp_slider(parent: VBoxContainer, label_txt: String, field: String, 
 
 
 func _build_bottom_dock() -> void:
-	var bottom_panel := PanelContainer.new()
-	bottom_panel.name = "BottomDock"
-	bottom_panel.position = Vector2(0.0, VIEWPORT_SIZE.y - BOTTOM_BAR_HEIGHT)
-	bottom_panel.size = Vector2(VIEWPORT_SIZE.x, BOTTOM_BAR_HEIGHT)
-	bottom_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	bottom_panel.add_theme_stylebox_override("panel", _make_bar_style(true))
-	add_child(bottom_panel)
+	_bottom_panel = PanelContainer.new()
+	_bottom_panel.name = "BottomDock"
+	_bottom_panel.position = Vector2(0.0, VIEWPORT_SIZE.y - BOTTOM_BAR_HEIGHT)
+	_bottom_panel.size = Vector2(VIEWPORT_SIZE.x, BOTTOM_BAR_HEIGHT)
+	_bottom_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_bottom_panel.add_theme_stylebox_override("panel", _make_bar_style(true))
+	add_child(_bottom_panel)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 12)
 	margin.add_theme_constant_override("margin_right", 12)
 	margin.add_theme_constant_override("margin_top", 6)
 	margin.add_theme_constant_override("margin_bottom", 6)
-	bottom_panel.add_child(margin)
+	_bottom_panel.add_child(margin)
 
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 5)
@@ -1535,6 +1802,8 @@ func _build_bottom_dock() -> void:
 	_timeline_track.node_selected.connect(_on_timeline_node_selected)
 	_timeline_track.prop_selected.connect(_on_timeline_prop_selected)
 	_timeline_track.rail_marker_selected.connect(_on_rail_marker_selected)
+	_timeline_track.home_turn_selected.connect(_on_timeline_home_turn_selected)
+	_timeline_track.dropoff_selected.connect(_on_timeline_dropoff_selected)
 	_timeline_track.brush_painted.connect(_on_timeline_brush_painted)
 	_timeline_track.visual_lane_picked.connect(func(lane: int) -> void:
 		_selected_visual_lane = lane
@@ -1590,10 +1859,13 @@ func _build_bottom_dock() -> void:
 		"旧谱 · 三轨笔刷",
 		"障碍与部件",
 		"旧谱 · 节拍区间",
+		"送客节点",
+		"主页回合",
 	]
 	for idx: int in range(tab_titles.size()):
-		var btn := _make_button(tab_titles[idx], Color(0.14, 0.28, 0.42, 0.95), 168.0)
-		if idx in [1,2]: btn.hide()
+		var btn := _make_button(tab_titles[idx], Color(0.14, 0.28, 0.42, 0.95), 148.0)
+		if idx in [1, 2, 5, 6]:
+			btn.hide()
 		if idx == 4:
 			btn.name = "MetronomeTab"
 			btn.hide()
@@ -1601,14 +1873,16 @@ func _build_bottom_dock() -> void:
 		tab_row.add_child(btn)
 		_tab_buttons.append(btn)
 
-	var advanced := _make_button("旧谱兼容 ▸",Color("#39495c"),130)
-	advanced.toggle_mode = true
-	advanced.tooltip_text = "仅用于旧谱。新谱请在选轨事件中设置四格循环。"
-	tab_row.add_child(advanced)
-	advanced.toggled.connect(func(open:bool):
-		advanced.text = "收起旧谱" if open else "旧谱兼容 ▸"
-		for i in [1,2,4]: _tab_buttons[i].visible = open
-		if not open and _active_tab_index in [1,2,4]: _switch_tab(0))
+	_advanced_legacy_btn = _make_button("旧谱兼容 ▸", Color("#39495c"), 130)
+	_advanced_legacy_btn.toggle_mode = true
+	_advanced_legacy_btn.tooltip_text = "仅用于旧谱。新谱请在选轨事件中设置四格循环。"
+	tab_row.add_child(_advanced_legacy_btn)
+	_advanced_legacy_btn.toggled.connect(func(open: bool) -> void:
+		_advanced_legacy_btn.text = "收起旧谱" if open else "旧谱兼容 ▸"
+		for i in [1, 2, 4]:
+			_tab_buttons[i].visible = open
+		if not open and _active_tab_index in [1, 2, 4]:
+			_switch_tab(0))
 	# Tab 0: 转向元件
 	var node_row := HBoxContainer.new()
 	node_row.add_theme_constant_override("separation", 8)
@@ -1740,13 +2014,17 @@ func _build_bottom_dock() -> void:
 	_visual_info_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	visual_row.add_child(_visual_info_label)
 
-	# Tab 3: 轨道部件轨 (T10)
-	var prop_row := HBoxContainer.new()
-	prop_row.add_theme_constant_override("separation", 8)
-	stack.add_child(prop_row)
-	_tab_panels.append(prop_row)
+	# Tab 3: 轨道部件轨 (T10 + 扩展：杂草碎裂/猫/玫瑰/镜子门/车站)
+	var prop_box := VBoxContainer.new()
+	prop_box.add_theme_constant_override("separation", 4)
+	stack.add_child(prop_box)
+	_tab_panels.append(prop_box)
 
-	_prop_picker = _make_option([], 168.0)
+	var prop_row := HBoxContainer.new()
+	prop_row.add_theme_constant_override("separation", 6)
+	prop_box.add_child(prop_row)
+
+	_prop_picker = _make_option([], 154.0)
 	_prop_picker.name = "TrackPropPicker"
 	_prop_picker.item_selected.connect(func(i: int) -> void:
 		var prop: Chart.TrackPropData = _find_prop_by_id(str(_prop_picker.get_item_metadata(i)))
@@ -1759,17 +2037,18 @@ func _build_bottom_dock() -> void:
 	)
 	prop_row.add_child(_prop_picker)
 
-	_prop_type_option = _make_option(TRACK_PROP_LABELS, 112.0)
+	_prop_type_option = _make_option(TRACK_PROP_LABELS, 126.0)
 	_prop_type_option.name = "TrackPropType"
 	_prop_type_option.item_selected.connect(func(i: int) -> void:
 		_selected_prop_type = TRACK_PROP_IDS[i]
 		if _selected_prop_id.is_empty():
 			_prop_hit_spin.value = Chart.default_prop_hit_score(_selected_prop_type)
 			_prop_miss_spin.value = 0
+		_update_prop_type_controls()
 	)
 	prop_row.add_child(_prop_type_option)
 
-	_prop_lane_option = _make_option(LANE_LABELS, 104.0)
+	_prop_lane_option = _make_option(LANE_LABELS, 90.0)
 	_prop_lane_option.name = "TrackPropLane"
 	_prop_lane_option.select(1)
 	_prop_lane_option.item_selected.connect(func(i: int) -> void: _selected_prop_lane = LANE_VALUES[i])
@@ -1786,7 +2065,7 @@ func _build_bottom_dock() -> void:
 	_prop_hit_spin.allow_greater = true
 	_prop_hit_spin.step = 1
 	_prop_hit_spin.value = _selected_prop_hit_score
-	_prop_hit_spin.custom_minimum_size = Vector2(74.0, 30.0)
+	_prop_hit_spin.custom_minimum_size = Vector2(70.0, 30.0)
 	_prop_hit_spin.value_changed.connect(func(v: float) -> void: _selected_prop_hit_score = int(v))
 	prop_row.add_child(_prop_hit_spin)
 
@@ -1797,11 +2076,11 @@ func _build_bottom_dock() -> void:
 	_prop_miss_spin.allow_greater = true
 	_prop_miss_spin.step = 1
 	_prop_miss_spin.value = _selected_prop_miss_score
-	_prop_miss_spin.custom_minimum_size = Vector2(74.0, 30.0)
+	_prop_miss_spin.custom_minimum_size = Vector2(70.0, 30.0)
 	_prop_miss_spin.value_changed.connect(func(v: float) -> void: _selected_prop_miss_score = int(v))
 	prop_row.add_child(_prop_miss_spin)
 
-	var add_prop_btn := _make_button("+ 在播放头放置", Color(0.18, 0.54, 0.34, 0.98), 108.0)
+	var add_prop_btn := _make_button("+ 在播放头放置", Color(0.18, 0.54, 0.34, 0.98), 112.0)
 	add_prop_btn.name = "AddTrackProp"
 	add_prop_btn.pressed.connect(func() -> void:
 		_prop_hit_spin.apply()
@@ -1810,22 +2089,72 @@ func _build_bottom_dock() -> void:
 	)
 	prop_row.add_child(add_prop_btn)
 
-	_apply_prop_button = _make_button("应用修改", Color(0.14, 0.52, 0.58, 0.98), 82.0)
+	_apply_prop_button = _make_button("应用修改", Color(0.14, 0.52, 0.58, 0.98), 78.0)
 	_apply_prop_button.name = "ApplyTrackProp"
 	_apply_prop_button.pressed.connect(_apply_track_prop_fields)
 	prop_row.add_child(_apply_prop_button)
 
-	_delete_prop_button = _make_button("删除部件", Color(0.56, 0.22, 0.24, 0.95), 86.0)
+	_delete_prop_button = _make_button("删除部件", Color(0.56, 0.22, 0.24, 0.95), 78.0)
 	_delete_prop_button.name = "DeleteTrackProp"
 	_delete_prop_button.pressed.connect(func() -> void: remove_selected_track_prop())
 	prop_row.add_child(_delete_prop_button)
 
+	# Row 2: 元件专属属性（杂草碎裂 / 镜子门分裂与回归 / 车站灯）
+	var prop_ext_row := HBoxContainer.new()
+	prop_ext_row.add_theme_constant_override("separation", 8)
+	prop_box.add_child(prop_ext_row)
+
+	_prop_shatterable_check = CheckBox.new()
+	_prop_shatterable_check.focus_mode = Control.FOCUS_NONE
+	_prop_shatterable_check.text = "有碎裂帧才碰撞（取消则作纯装饰）"
+	_prop_shatterable_check.button_pressed = _selected_prop_shatterable
+	_prop_shatterable_check.toggled.connect(func(v: bool) -> void: _selected_prop_shatterable = v)
+	prop_ext_row.add_child(_prop_shatterable_check)
+
+	_prop_mirror_dir_label = _make_label("分裂方向", 12, Color(0.56, 0.92, 1.0))
+	prop_ext_row.add_child(_prop_mirror_dir_label)
+	_prop_mirror_dir_option = _make_option(MIRROR_DIR_LABELS, 126.0)
+	_prop_mirror_dir_option.item_selected.connect(func(i: int) -> void: _selected_prop_mirror_dir = MIRROR_DIR_IDS[i])
+	prop_ext_row.add_child(_prop_mirror_dir_option)
+
+	_prop_mirror_accept_label = _make_label("回归接收", 12, Color(0.78, 0.68, 1.0))
+	prop_ext_row.add_child(_prop_mirror_accept_label)
+	_prop_mirror_accept_option = _make_option(MIRROR_ACCEPT_LABELS, 146.0)
+	_prop_mirror_accept_option.item_selected.connect(func(i: int) -> void: _selected_prop_mirror_accept = MIRROR_ACCEPT_IDS[i])
+	prop_ext_row.add_child(_prop_mirror_accept_option)
+
+	_prop_pair_id_label = _make_label("配对ID", 12, Color(0.76, 0.88, 1.0))
+	prop_ext_row.add_child(_prop_pair_id_label)
+	_prop_pair_id_edit = LineEdit.new()
+	_prop_pair_id_edit.placeholder_text = "pair_01"
+	_prop_pair_id_edit.custom_minimum_size = Vector2(96.0, 28.0)
+	_prop_pair_id_edit.text_changed.connect(func(t: String) -> void: _selected_prop_pair_id = t.strip_edges())
+	prop_ext_row.add_child(_prop_pair_id_edit)
+
+	_prop_station_light_check = CheckBox.new()
+	_prop_station_light_check.focus_mode = Control.FOCUS_NONE
+	_prop_station_light_check.text = "车站亮灯 (station_light)"
+	_prop_station_light_check.button_pressed = _selected_prop_station_light
+	_prop_station_light_check.toggled.connect(func(v: bool) -> void: _selected_prop_station_light = v)
+	prop_ext_row.add_child(_prop_station_light_check)
+
+	_prop_quick_station_btn = _make_button("+ 快速放置车站", Color(0.72, 0.54, 0.14, 0.98), 124.0)
+	_prop_quick_station_btn.visible = false
+	_prop_quick_station_btn.pressed.connect(func() -> void:
+		_selected_prop_type = "station"
+		_selected_prop_lane = 0
+		add_track_prop_at_current_time("station", 0, 0, 0))
+	prop_ext_row.add_child(_prop_quick_station_btn)
+
 	_selected_prop_label = _make_label("未选中部件", 12, Color(0.84, 0.95, 0.88))
 	_selected_prop_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_selected_prop_label.clip_text = true
-	prop_row.add_child(_selected_prop_label)
+	prop_ext_row.add_child(_selected_prop_label)
 
 	_build_metronome_editor(stack)
+	_build_dropoff_editor(stack)
+	_build_home_turns_editor(stack)
+	_update_prop_type_controls()
 	_switch_tab(0)
 
 
@@ -1881,6 +2210,164 @@ func _build_metronome_editor(parent: VBoxContainer) -> void:
 	_metro_delete_button.pressed.connect(func() -> void: _remove_metronome_segment(_selected_metronome_segment()))
 	metro_row.add_child(_metro_delete_button)
 	_refresh_metronome_editor()
+
+
+func _build_dropoff_editor(parent: VBoxContainer) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	parent.add_child(box)
+	_tab_panels.append(box)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 6)
+	box.add_child(row1)
+
+	_dropoff_picker = _make_option([], 160.0)
+	_dropoff_picker.name = "DropoffNodePicker"
+	_dropoff_picker.item_selected.connect(func(i: int) -> void:
+		_selected_dropoff_index = i - 1
+		_refresh_dropoff_fields()
+		if _chart != null and _selected_dropoff_index >= 0 and _selected_dropoff_index < _chart.dropoff_nodes.size():
+			var tgt_beat: float = float(_chart.dropoff_nodes[_selected_dropoff_index].get("target_beat", 0.0))
+			set_current_time(tgt_beat * _chart.get_beat_sec(), true)
+	)
+	row1.add_child(_dropoff_picker)
+
+	row1.add_child(_make_label("乘客", 12, Color(0.95, 0.90, 0.72)))
+	_dropoff_passenger_edit = LineEdit.new()
+	_dropoff_passenger_edit.placeholder_text = "乘客名"
+	_dropoff_passenger_edit.custom_minimum_size = Vector2(96.0, 28.0)
+	row1.add_child(_dropoff_passenger_edit)
+
+	row1.add_child(_make_label("站点", 12, Color(0.95, 0.90, 0.72)))
+	_dropoff_station_edit = LineEdit.new()
+	_dropoff_station_edit.placeholder_text = "站名"
+	_dropoff_station_edit.custom_minimum_size = Vector2(96.0, 28.0)
+	row1.add_child(_dropoff_station_edit)
+
+	row1.add_child(_make_label("预告拍", 12, Color(0.75, 0.92, 1.0)))
+	_dropoff_cue_spin = SpinBox.new()
+	_dropoff_cue_spin.min_value = 0.0
+	_dropoff_cue_spin.max_value = 9999.0
+	_dropoff_cue_spin.step = 0.25
+	_dropoff_cue_spin.custom_minimum_size = Vector2(74.0, 28.0)
+	row1.add_child(_dropoff_cue_spin)
+
+	row1.add_child(_make_label("目标拍", 12, Color(0.75, 0.92, 1.0)))
+	_dropoff_target_spin = SpinBox.new()
+	_dropoff_target_spin.min_value = 0.0
+	_dropoff_target_spin.max_value = 9999.0
+	_dropoff_target_spin.step = 0.25
+	_dropoff_target_spin.custom_minimum_size = Vector2(74.0, 28.0)
+	row1.add_child(_dropoff_target_spin)
+
+	var grab_beat_btn := _make_button("取当前拍", Color(0.24, 0.42, 0.56, 0.96), 74.0)
+	grab_beat_btn.pressed.connect(func() -> void:
+		if _chart == null:
+			return
+		var b := snappedf(_current_time / maxf(_chart.get_beat_sec(), 0.05), 0.25)
+		_dropoff_target_spin.value = b
+		if _dropoff_cue_spin.value > b:
+			_dropoff_cue_spin.value = maxf(0.0, b - 2.0)
+	)
+	row1.add_child(grab_beat_btn)
+
+	_dropoff_dir_option = _make_option(DIRECTION_LABELS, 76.0)
+	row1.add_child(_dropoff_dir_option)
+
+	_dropoff_light_check = CheckBox.new()
+	_dropoff_light_check.focus_mode = Control.FOCUS_NONE
+	_dropoff_light_check.text = "车站灯"
+	row1.add_child(_dropoff_light_check)
+
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 6)
+	box.add_child(row2)
+
+	row2.add_child(_make_label("表情", 12, Color(0.86, 0.92, 0.98)))
+	_dropoff_expr_edit = LineEdit.new()
+	_dropoff_expr_edit.placeholder_text = "表情ID"
+	_dropoff_expr_edit.custom_minimum_size = Vector2(104.0, 28.0)
+	row2.add_child(_dropoff_expr_edit)
+
+	row2.add_child(_make_label("对白", 12, Color(0.86, 0.92, 0.98)))
+	_dropoff_dialogue_edit = LineEdit.new()
+	_dropoff_dialogue_edit.placeholder_text = "乘客到站对白..."
+	_dropoff_dialogue_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dropoff_dialogue_edit.custom_minimum_size = Vector2(180.0, 28.0)
+	row2.add_child(_dropoff_dialogue_edit)
+
+	var add_dn_btn := _make_button("+ 新增送客节点", Color(0.18, 0.54, 0.36, 0.98), 116.0)
+	add_dn_btn.pressed.connect(_add_dropoff_node)
+	row2.add_child(add_dn_btn)
+
+	_dropoff_apply_btn = _make_button("应用修改", Color(0.16, 0.48, 0.62, 0.98), 80.0)
+	_dropoff_apply_btn.pressed.connect(_apply_dropoff_node)
+	row2.add_child(_dropoff_apply_btn)
+
+	_dropoff_delete_btn = _make_button("删除节点", Color(0.56, 0.22, 0.24, 0.95), 80.0)
+	_dropoff_delete_btn.pressed.connect(_delete_dropoff_node)
+	row2.add_child(_dropoff_delete_btn)
+
+	var add_st_btn := _make_button("+ 放置车站元件", Color(0.72, 0.54, 0.14, 0.98), 118.0)
+	add_st_btn.pressed.connect(func() -> void:
+		_selected_prop_type = "station"
+		_selected_prop_lane = 0
+		_selected_prop_station_light = _dropoff_light_check.button_pressed
+		add_track_prop_at_current_time("station", 0, 0, 0)
+	)
+	row2.add_child(add_st_btn)
+
+
+func _build_home_turns_editor(parent: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	parent.add_child(row)
+	_tab_panels.append(row)
+
+	_home_turn_picker = _make_option([], 210.0)
+	_home_turn_picker.name = "HomeTurnPicker"
+	_home_turn_picker.item_selected.connect(func(i: int) -> void:
+		_selected_home_turn_index = i - 1
+		if _chart != null and _selected_home_turn_index >= 0 and _selected_home_turn_index < _chart.home_turns.size():
+			var t_sec: float = float(_chart.home_turns[_selected_home_turn_index].get("time_sec", 0.0))
+			set_current_time(t_sec, true)
+		_refresh_home_turn_editor()
+	)
+	row.add_child(_home_turn_picker)
+
+	_home_turn_snap_check = CheckBox.new()
+	_home_turn_snap_check.focus_mode = Control.FOCUS_NONE
+	_home_turn_snap_check.text = "节拍吸附"
+	_home_turn_snap_check.button_pressed = true
+	row.add_child(_home_turn_snap_check)
+
+	var mark_btn := _make_button("+ 在当前时间标出换手点", Color(0.16, 0.52, 0.68, 0.98), 178.0)
+	mark_btn.name = "AddHomeTurnButton"
+	mark_btn.pressed.connect(_add_home_turn_at_current_time)
+	row.add_child(mark_btn)
+
+	_delete_home_turn_btn = _make_button("删除换手点", Color(0.56, 0.22, 0.24, 0.95), 102.0)
+	_delete_home_turn_btn.name = "DeleteHomeTurnButton"
+	_delete_home_turn_btn.pressed.connect(_delete_selected_home_turn)
+	row.add_child(_delete_home_turn_btn)
+
+	var rebuild_btn := _make_button("重算交替与锁尾", Color(0.34, 0.44, 0.26, 0.96), 124.0)
+	rebuild_btn.pressed.connect(func() -> void:
+		if _chart == null:
+			return
+		_chart.rebuild_home_turn_actors(_duration_sec)
+		_refresh_home_turn_editor()
+		_refresh_ui()
+		set_status_message("已重算主角/玩家交替归属并锁定曲尾")
+		chart_changed.emit(_chart)
+	)
+	row.add_child(rebuild_btn)
+
+	_home_turn_info_label = _make_label("点击时间轴或按钮标出换手点", 12, Color(0.86, 0.94, 1.0))
+	_home_turn_info_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_home_turn_info_label.clip_text = true
+	row.add_child(_home_turn_info_label)
 
 
 func _add_time_field(parent: Control, minimum: float, maximum: float, step_sec: float = TIME_STEP_SEC) -> SpinBox:
@@ -1971,7 +2458,343 @@ func _switch_tab(tab_idx: int) -> void:
 	for i: int in range(_tab_panels.size()):
 		_tab_panels[i].visible = (i == _active_tab_index)
 		_tab_buttons[i].modulate = Color(1.0, 1.0, 1.0, 1.0) if i == _active_tab_index else Color(0.68, 0.74, 0.82, 0.88)
+	if _bottom_panel != null:
+		var dock_h: float = BOTTOM_BAR_HEIGHT + 34.0 if _active_tab_index in [3, 5] else BOTTOM_BAR_HEIGHT
+		_bottom_panel.position = Vector2(0.0, VIEWPORT_SIZE.y - dock_h)
+		_bottom_panel.size = Vector2(VIEWPORT_SIZE.x, dock_h)
 	_refresh_ui()
+
+
+func _on_chart_mode_selected(index: int) -> void:
+	if _updating_ui or _chart == null:
+		return
+	var mode: String = CHART_MODE_IDS[clampi(index, 0, CHART_MODE_IDS.size() - 1)]
+	_chart.chart_mode = mode
+	if mode == "home_turns" and not _chart.home_turns.is_empty():
+		_chart.rebuild_home_turn_actors(_duration_sec)
+	_apply_chart_mode_visibility()
+	if _rail_panel != null:
+		_rail_panel.set_chart_mode(mode)
+	set_status_message("谱面模式已切换为：%s" % CHART_MODE_LABELS[clampi(index, 0, CHART_MODE_LABELS.size() - 1)])
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _apply_chart_mode_visibility() -> void:
+	if not _ui_built:
+		return
+	var mode: String = _chart.chart_mode if _chart != null and _chart.chart_mode in CHART_MODE_IDS else "drive"
+	var is_drive := mode == "drive"
+	var is_dropoff := mode == "monorail_dropoff"
+	var is_home := mode == "home_turns"
+
+	if _chart_mode_option != null:
+		var m_idx := CHART_MODE_IDS.find(mode)
+		if m_idx >= 0:
+			_chart_mode_option.select(m_idx)
+
+	# 顶栏按钮按模式显隐
+	if _rail_btn != null:
+		_rail_btn.visible = is_drive or is_dropoff
+	if _routes_btn != null:
+		_routes_btn.visible = is_drive
+	if _mode_btn != null:
+		_mode_btn.visible = is_drive or is_dropoff
+	if _events_btn != null:
+		_events_btn.visible = is_drive
+	if _camera_btn != null:
+		_camera_btn.visible = is_drive or is_dropoff
+	if _perspective_toggle_btn != null:
+		_perspective_toggle_btn.visible = is_drive or is_dropoff
+	if is_home:
+		if _rail_panel != null and _rail_panel.visible:
+			_rail_panel.hide()
+		set_perspective_tool_open(false)
+	elif _rail_panel != null:
+		_rail_panel.set_chart_mode(mode)
+
+	# 底部标签按模式显隐
+	if _tab_buttons.size() >= 7:
+		_tab_buttons[0].visible = is_drive
+		_tab_buttons[3].visible = is_drive or is_dropoff
+		_tab_buttons[5].visible = is_dropoff
+		_tab_buttons[6].visible = is_home
+		if _advanced_legacy_btn != null:
+			_advanced_legacy_btn.visible = is_drive
+			if not is_drive:
+				_advanced_legacy_btn.set_pressed_no_signal(false)
+				for i: int in [1, 2, 4]:
+					_tab_buttons[i].visible = false
+
+	# 单轨送客模式下禁选镜子门并突出显示车站
+	if _prop_type_option != null:
+		var split_idx := TRACK_PROP_IDS.find("mirror_split")
+		var ret_idx := TRACK_PROP_IDS.find("mirror_return")
+		if split_idx >= 0:
+			_prop_type_option.set_item_disabled(split_idx, is_dropoff)
+		if ret_idx >= 0:
+			_prop_type_option.set_item_disabled(ret_idx, is_dropoff)
+	if _prop_quick_station_btn != null:
+		_prop_quick_station_btn.visible = is_dropoff
+	if is_dropoff and _selected_prop_type in ["mirror_split", "mirror_return"]:
+		_selected_prop_type = "station"
+		_refresh_prop_editor()
+
+	# 自动切到对应模式的首选标签
+	if is_home and _active_tab_index != 6:
+		_switch_tab(6)
+	elif is_dropoff and _active_tab_index not in [3, 5]:
+		_switch_tab(5)
+	elif is_drive and _active_tab_index in [5, 6]:
+		_switch_tab(0)
+
+
+func _update_prop_type_controls() -> void:
+	if _prop_shatterable_check == null:
+		return
+	var is_weed := _selected_prop_type == "weed"
+	var is_split := _selected_prop_type == "mirror_split"
+	var is_ret := _selected_prop_type == "mirror_return"
+	var is_mirror := is_split or is_ret
+	var is_station := _selected_prop_type == "station"
+	_prop_shatterable_check.visible = is_weed
+	_prop_mirror_dir_label.visible = is_split
+	_prop_mirror_dir_option.visible = is_split
+	_prop_mirror_accept_label.visible = is_ret
+	_prop_mirror_accept_option.visible = is_ret
+	_prop_pair_id_label.visible = is_mirror
+	_prop_pair_id_edit.visible = is_mirror
+	_prop_station_light_check.visible = is_station
+
+
+func _refresh_dropoff_editor() -> void:
+	if _dropoff_picker == null:
+		return
+	_dropoff_picker.clear()
+	_dropoff_picker.add_item("新建送客节点")
+	if _chart != null:
+		for i: int in range(_chart.dropoff_nodes.size()):
+			var dn: Dictionary = _chart.dropoff_nodes[i]
+			var who := str(dn.get("passenger", "")).strip_edges()
+			if who.is_empty():
+				who = str(dn.get("id", "drop_%02d" % (i + 1)))
+			var st := str(dn.get("station", "")).strip_edges()
+			var dir_arrow := "←" if str(dn.get("direction", "left")) == "left" else "→"
+			_dropoff_picker.add_item("#%d · 拍%.2f %s@%s %s" % [
+				i + 1, float(dn.get("target_beat", 0.0)), who, st if not st.is_empty() else "未填站", dir_arrow
+			])
+		if _selected_dropoff_index >= _chart.dropoff_nodes.size():
+			_selected_dropoff_index = _chart.dropoff_nodes.size() - 1
+	else:
+		_selected_dropoff_index = -1
+	_dropoff_picker.select(_selected_dropoff_index + 1)
+	_refresh_dropoff_fields()
+
+
+func _refresh_dropoff_fields() -> void:
+	if _dropoff_passenger_edit == null:
+		return
+	var valid := _chart != null and _selected_dropoff_index >= 0 and _selected_dropoff_index < _chart.dropoff_nodes.size()
+	_dropoff_apply_btn.disabled = not valid
+	_dropoff_delete_btn.disabled = not valid
+	if valid:
+		var dn: Dictionary = _chart.dropoff_nodes[_selected_dropoff_index]
+		_dropoff_passenger_edit.text = str(dn.get("passenger", ""))
+		_dropoff_station_edit.text = str(dn.get("station", ""))
+		_dropoff_cue_spin.set_value_no_signal(float(dn.get("cue_beat", 0.0)))
+		_dropoff_target_spin.set_value_no_signal(float(dn.get("target_beat", 0.0)))
+		_dropoff_dir_option.select(0 if str(dn.get("direction", "left")) == "left" else 1)
+		_dropoff_expr_edit.text = str(dn.get("expression", ""))
+		_dropoff_dialogue_edit.text = str(dn.get("dialogue", ""))
+		_dropoff_light_check.set_pressed_no_signal(bool(dn.get("station_light", false)))
+	else:
+		var cur_beat := snappedf(_current_time / maxf(_chart.get_beat_sec(), 0.05), 0.25) if _chart != null else 0.0
+		_dropoff_cue_spin.set_value_no_signal(maxf(0.0, cur_beat - 2.0))
+		_dropoff_target_spin.set_value_no_signal(cur_beat)
+
+
+func _read_dropoff_form_dict(fallback_id: String) -> Dictionary:
+	_dropoff_cue_spin.apply()
+	_dropoff_target_spin.apply()
+	return Chart.normalize_dropoff_node({
+		"id": fallback_id,
+		"passenger": _dropoff_passenger_edit.text.strip_edges(),
+		"station": _dropoff_station_edit.text.strip_edges(),
+		"cue_beat": _dropoff_cue_spin.value,
+		"target_beat": _dropoff_target_spin.value,
+		"direction": DIRECTION_IDS[clampi(_dropoff_dir_option.selected, 0, 1)],
+		"expression": _dropoff_expr_edit.text.strip_edges(),
+		"dialogue": _dropoff_dialogue_edit.text,
+		"station_light": _dropoff_light_check.button_pressed,
+	}, fallback_id)
+
+
+func _add_dropoff_node() -> void:
+	if _chart == null:
+		return
+	var used: Dictionary[String, bool] = {}
+	for existing: Dictionary in _chart.dropoff_nodes:
+		used[str(existing.get("id", ""))] = true
+	var nid := _next_id("drop_", used)
+	var dn := _read_dropoff_form_dict(nid)
+	_chart.dropoff_nodes.append(dn)
+	_chart.sort_nodes_and_segments()
+	_selected_dropoff_index = _chart.dropoff_nodes.find(dn)
+	_refresh_dropoff_editor()
+	set_status_message("已添加送客节点 %s（目标拍 %.2f）" % [nid, float(dn.get("target_beat", 0.0))])
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _apply_dropoff_node() -> void:
+	if _chart == null or _selected_dropoff_index < 0 or _selected_dropoff_index >= _chart.dropoff_nodes.size():
+		return
+	var old_id := str(_chart.dropoff_nodes[_selected_dropoff_index].get("id", "drop_%02d" % (_selected_dropoff_index + 1)))
+	var dn := _read_dropoff_form_dict(old_id)
+	_chart.dropoff_nodes[_selected_dropoff_index] = dn
+	_chart.sort_nodes_and_segments()
+	_selected_dropoff_index = _chart.dropoff_nodes.find(dn)
+	_refresh_dropoff_editor()
+	set_status_message("已更新送客节点 %s" % old_id)
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _delete_dropoff_node() -> void:
+	if _chart == null or _selected_dropoff_index < 0 or _selected_dropoff_index >= _chart.dropoff_nodes.size():
+		return
+	var rid := str(_chart.dropoff_nodes[_selected_dropoff_index].get("id", ""))
+	_chart.dropoff_nodes.remove_at(_selected_dropoff_index)
+	_selected_dropoff_index = mini(_selected_dropoff_index, _chart.dropoff_nodes.size() - 1)
+	_refresh_dropoff_editor()
+	set_status_message("已删除送客节点 %s" % rid)
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _on_timeline_dropoff_selected(index: int, time_sec: float) -> void:
+	_selected_dropoff_index = index
+	_switch_tab(5)
+	_refresh_dropoff_editor()
+	set_current_time(time_sec, true)
+
+
+func _refresh_home_turn_editor() -> void:
+	if _home_turn_picker == null:
+		return
+	_home_turn_picker.clear()
+	_home_turn_picker.add_item("选择换手点")
+	if _chart != null:
+		for i: int in range(_chart.home_turns.size()):
+			var turn: Dictionary = _chart.home_turns[i]
+			var actor_lbl := "主角" if str(turn.get("actor", "protagonist")) == "protagonist" else "玩家"
+			var lock_tag := " [曲尾锁定]" if bool(turn.get("locked_end", false)) else ""
+			_home_turn_picker.add_item("#%d · %.2fs · %s%s" % [i + 1, float(turn.get("time_sec", 0.0)), actor_lbl, lock_tag])
+		if _selected_home_turn_index >= _chart.home_turns.size():
+			_selected_home_turn_index = _chart.home_turns.size() - 1
+	else:
+		_selected_home_turn_index = -1
+	_home_turn_picker.select(_selected_home_turn_index + 1)
+	if _delete_home_turn_btn != null:
+		_delete_home_turn_btn.disabled = _chart == null or _selected_home_turn_index < 0 or _selected_home_turn_index >= _chart.home_turns.size()
+	if _home_turn_info_label != null:
+		if _chart == null or _chart.home_turns.is_empty():
+			_home_turn_info_label.text = "共 0 个换手点（将在首尾自动交替标注主角/玩家）"
+		else:
+			var cur_actor := "主角"
+			for turn: Dictionary in _chart.home_turns:
+				cur_actor = "主角" if str(turn.get("actor", "protagonist")) == "protagonist" else "玩家"
+				if _current_time <= float(turn.get("time_sec", 0.0)) + 0.0001:
+					break
+			_home_turn_info_label.text = "共 %d 个换手点 · 当前归属：%s（末端已锁曲尾）" % [_chart.home_turns.size(), cur_actor]
+
+
+func _add_home_turn_at_current_time() -> void:
+	if _chart == null:
+		return
+	var target_t: float = _current_time
+	if _home_turn_snap_check != null and _home_turn_snap_check.button_pressed:
+		var beat_sec := maxf(_chart.get_beat_sec(), 0.05)
+		target_t = clampf(snappedf(_current_time, beat_sec * 0.5), 0.0, _duration_sec)
+	else:
+		target_t = clampf(snappedf(_current_time, TIME_STEP_SEC), 0.0, _duration_sec)
+	var used: Dictionary[String, bool] = {}
+	for existing: Dictionary in _chart.home_turns:
+		used[str(existing.get("id", ""))] = true
+	var tid := _next_id("turn_", used)
+	_chart.home_turns.append(Chart.normalize_home_turn({
+		"id": tid,
+		"time_sec": target_t,
+		"actor": "protagonist",
+		"locked_end": false,
+	}, tid))
+	_chart.rebuild_home_turn_actors(_duration_sec)
+	_selected_home_turn_index = -1
+	for i: int in range(_chart.home_turns.size()):
+		if str(_chart.home_turns[i].get("id", "")) == tid:
+			_selected_home_turn_index = i
+			break
+	_refresh_home_turn_editor()
+	set_status_message("已标出换手点 @ %.2fs，已自动交替标注主角/玩家并锁定曲尾" % target_t)
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _delete_selected_home_turn() -> void:
+	if _chart == null or _selected_home_turn_index < 0 or _selected_home_turn_index >= _chart.home_turns.size():
+		return
+	var rid := str(_chart.home_turns[_selected_home_turn_index].get("id", ""))
+	_chart.home_turns.remove_at(_selected_home_turn_index)
+	if not _chart.home_turns.is_empty():
+		_chart.rebuild_home_turn_actors(_duration_sec)
+	_selected_home_turn_index = mini(_selected_home_turn_index, _chart.home_turns.size() - 1)
+	_refresh_home_turn_editor()
+	set_status_message("已删除换手点 %s 并重新计算交替归属" % rid)
+	_refresh_ui()
+	chart_changed.emit(_chart)
+
+
+func _on_timeline_home_turn_selected(index: int, time_sec: float) -> void:
+	_selected_home_turn_index = index
+	_switch_tab(6)
+	_refresh_home_turn_editor()
+	set_current_time(time_sec, true)
+
+
+func _validate_mirror_doors_and_report() -> bool:
+	if _chart == null:
+		return true
+	var mirror_issues: PackedStringArray = _chart.validate_mirror_doors()
+	if not mirror_issues.is_empty():
+		set_status_message("镜子门校验错误：" + mirror_issues[0], true)
+		return false
+	return true
+
+
+func _on_bind_save_pressed() -> void:
+	if _chart == null:
+		return
+	var pending_err := commit_pending_chart_edits()
+	if not pending_err.is_empty():
+		set_status_message(pending_err, true)
+		return
+	if not _validate_mirror_doors_and_report():
+		return
+	var rail_issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
+	if not rail_issues.is_empty():
+		set_status_message(rail_issues[0], true)
+		return
+	if _active_slot > 0:
+		for ev: Dictionary in _chart.bound_events:
+			ev["chart_slot"] = _active_slot
+	_chart.perspective = _perspective_config.to_dict()
+	_chart.sort_nodes_and_segments()
+	if _active_slot > 0:
+		set_status_message("已按第 %d 槽绑定 %d 条特殊事件，正在二次保存..." % [_active_slot, _chart.bound_events.size()])
+	else:
+		set_status_message("当前未指定谱面槽位，请在存读面板选择谱面槽位完成二次保存")
+	_refresh_ui()
+	save_requested.emit(_chart)
 
 
 func _refresh_ui() -> void:
@@ -1979,7 +2802,7 @@ func _refresh_ui() -> void:
 		return
 	_updating_ui = true
 
-	_time_label.text = "%06.3fs / %06.3fs" % [_current_time, _duration_sec]
+	_time_label.text = "%05.2f/%05.2fs" % [_current_time, _duration_sec]
 	_play_button.text = "⏸ 暂停" if _is_playing else "▶ 播放"
 	if _chart != null:
 		_bpm_spin.value = _chart.bpm
@@ -1993,6 +2816,8 @@ func _refresh_ui() -> void:
 	_timeline_track.current_time_sec = _current_time
 	_timeline_track.selected_node_id = _selected_node_id
 	_timeline_track.selected_prop_id = _selected_prop_id
+	_timeline_track.selected_home_turn_index = _selected_home_turn_index
+	_timeline_track.selected_dropoff_index = _selected_dropoff_index
 	_timeline_track.brush_mode = _brush_mode
 	_timeline_track.brush_target = _brush_target if _active_tab_index in [1, 2, 4] else ""
 	_timeline_track.brush_track_type = _selected_track_type
@@ -2046,15 +2871,29 @@ func _refresh_ui() -> void:
 	if sel_prop == null:
 		_set_time_field(_prop_time_spin, _current_time)
 	if sel_prop != null:
-		_selected_prop_label.text = "选中: %s (%s %s 撞:%+d)" % [
-			sel_prop.id, sel_prop.prop_type, LANE_LABELS[clampi(sel_prop.lane + 1, 0, 2)], sel_prop.hit_score_delta
+		var pname := str(TRACK_PROP_SHORT_LABELS.get(sel_prop.prop_type, sel_prop.prop_type))
+		var extra := ""
+		if sel_prop.prop_type == "weed" and not sel_prop.shatterable:
+			extra = " [纯装饰]"
+		elif sel_prop.prop_type == "mirror_split":
+			extra = " [%s/%s]" % [sel_prop.mirror_dir, sel_prop.pair_id]
+		elif sel_prop.prop_type == "mirror_return":
+			extra = " [%s/%s]" % [sel_prop.mirror_accept, sel_prop.pair_id]
+		elif sel_prop.prop_type == "station":
+			extra = " [亮灯]" if sel_prop.station_light else " [暗灯]"
+		_selected_prop_label.text = "选中: %s (%s %s 撞:%+d)%s" % [
+			sel_prop.id, pname, LANE_LABELS[clampi(sel_prop.lane + 1, 0, 2)], sel_prop.hit_score_delta, extra
 		]
 	else:
 		_selected_prop_label.text = "共 %d 个轨道部件" % (_chart.track_props.size() if _chart != null else 0)
 
+	if _chart != null and _chart.chart_mode == "home_turns":
+		_refresh_home_turn_editor()
+
 	if not _status_message.is_empty():
 		_status_label.text = _status_message
 		_status_label.tooltip_text = _status_message
+		_status_label.add_theme_color_override("font_color", STATUS_ERROR_COLOR if _status_is_error else STATUS_NORMAL_COLOR)
 
 	_updating_ui = false
 
@@ -2115,10 +2954,13 @@ func _toggle_play() -> void:
 func _request_close() -> void:
 	if not _editor_active:
 		return
-	var issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
-	if not issues.is_empty():
-		set_status_message(issues[0])
-		return
+	if _chart != null:
+		if not _validate_mirror_doors_and_report():
+			return
+		var issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
+		if not issues.is_empty():
+			set_status_message(issues[0], true)
+			return
 	set_editor_active(false)
 	editor_closed.emit()
 
@@ -2235,6 +3077,10 @@ func _refresh_rail_markers() -> void:
 			for note: Chart.ChartNodeData in _chart.route_notes(sequence.planned_connections()):
 				markers.append({"kind":"turn","index":-1,"time":note.time_sec,
 					"y":TimelineTrackControl.NODE_TOP + 8.0,"color":Color("#56d7e7"),"key":note.id})
+		for index in _chart.bound_events.size():
+			var bev: Dictionary = _chart.bound_events[index]
+			markers.append({"kind":"bound_event","index":index,"time":float(bev.get("trigger_time_sec", 0.0)),
+				"y":24.0,"color":Color("#ff7de9"),"key":"bound_event:%s" % index})
 	_timeline_track.markers = markers
 
 
@@ -2243,6 +3089,10 @@ func _on_rail_marker_selected(kind: String, index: int, time: float) -> void:
 		"mode":
 			_rail_panel.show_page(4)
 			_rail_panel.select_mode(index + 1)
+			set_current_time(time, true)
+		"bound_event":
+			_rail_panel.show_page(4)
+			_rail_panel.select_bound_event(index)
 			set_current_time(time, true)
 		"camera":
 			_rail_panel.show_page(2)
@@ -2306,10 +3156,22 @@ func _refresh_prop_editor() -> void:
 	_selected_prop_lane = selected.lane if selected != null else 0
 	_selected_prop_hit_score = selected.hit_score_delta if selected != null else Chart.default_prop_hit_score(_selected_prop_type)
 	_selected_prop_miss_score = selected.miss_score_delta if selected != null else 0
-	_prop_type_option.select(TRACK_PROP_IDS.find(_selected_prop_type))
+	_selected_prop_shatterable = selected.shatterable if selected != null else true
+	_selected_prop_mirror_dir = selected.mirror_dir if selected != null and selected.mirror_dir in MIRROR_DIR_IDS else "left"
+	_selected_prop_mirror_accept = selected.mirror_accept if selected != null and selected.mirror_accept in MIRROR_ACCEPT_IDS else "entity"
+	_selected_prop_pair_id = selected.pair_id if selected != null else ""
+	_selected_prop_station_light = selected.station_light if selected != null else false
+	_prop_type_option.select(maxi(0, TRACK_PROP_IDS.find(_selected_prop_type)))
 	_prop_lane_option.select(_selected_prop_lane + 1)
 	_prop_hit_spin.set_value_no_signal(_selected_prop_hit_score)
 	_prop_miss_spin.set_value_no_signal(_selected_prop_miss_score)
+	if _prop_shatterable_check != null:
+		_prop_shatterable_check.set_pressed_no_signal(_selected_prop_shatterable)
+		_prop_mirror_dir_option.select(maxi(0, MIRROR_DIR_IDS.find(_selected_prop_mirror_dir)))
+		_prop_mirror_accept_option.select(maxi(0, MIRROR_ACCEPT_IDS.find(_selected_prop_mirror_accept)))
+		_prop_pair_id_edit.text = _selected_prop_pair_id
+		_prop_station_light_check.set_pressed_no_signal(_selected_prop_station_light)
+		_update_prop_type_controls()
 	_prop_time_spin.max_value = _duration_sec
 	_prop_time_spin.min_value = minf(0.001, _duration_sec)
 	_set_time_field(_prop_time_spin, selected.time_sec if selected != null else _current_time)
@@ -2345,6 +3207,11 @@ func _store_selected_prop_fields() -> Chart.TrackPropData:
 	prop.prop_type = _selected_prop_type
 	prop.hit_score_delta = _selected_prop_hit_score
 	prop.miss_score_delta = _selected_prop_miss_score
+	prop.shatterable = _selected_prop_shatterable if _selected_prop_type == "weed" else true
+	prop.mirror_dir = _selected_prop_mirror_dir if _selected_prop_mirror_dir in MIRROR_DIR_IDS else "left"
+	prop.mirror_accept = _selected_prop_mirror_accept if _selected_prop_mirror_accept in MIRROR_ACCEPT_IDS else "entity"
+	prop.pair_id = _selected_prop_pair_id.strip_edges() if _selected_prop_type in ["mirror_split", "mirror_return"] else ""
+	prop.station_light = _selected_prop_station_light if _selected_prop_type == "station" else false
 	_chart.sort_track_props()
 	return prop
 
@@ -2389,15 +3256,18 @@ func _pick_bgm_speed() -> void:
 func _on_save_pressed() -> void:
 	if _chart == null:
 		return
+	if not _validate_mirror_doors_and_report():
+		return
 	var rail_issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
 	if not rail_issues.is_empty():
-		set_status_message(rail_issues[0])
+		set_status_message(rail_issues[0], true)
 		return
 	if _chart.nodes.is_empty() and _chart.duration_sec <= 0.0 and _chart.rail_sequence.is_empty():
-		set_status_message("无法保存空谱面，请添加元件或先导入 BGM。")
+		set_status_message("无法保存空谱面，请添加元件或先导入 BGM。", true)
 		return
 	_chart.perspective = _perspective_config.to_dict()
 	_chart.sort_nodes_and_segments()
+	_status_is_error = false
 	_status_message = "正在保存谱面（%d 元件 / %d 逻辑段 / %d 三轨 / %d 节拍 / %d 部件）..." % [
 		_chart.nodes.size(),
 		_chart.segments.size(),

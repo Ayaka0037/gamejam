@@ -113,6 +113,51 @@ func sync_gardening_roses(enabled: bool, roses: Array[Dictionary], resolved_rose
 		_orbit_stage.sync_gardening_roses(enabled, roses, resolved_rose_ids)
 
 
+func sync_mirror_state(state: Dictionary) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.sync_mirror_state(state)
+
+
+func trigger_mirror_door_fx(prop_id: String) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.trigger_mirror_door_fx(prop_id)
+
+
+func trigger_cat_flee(prop_id: String, flee_dir: float = 1.0) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.trigger_cat_flee(prop_id, flee_dir)
+
+
+func trigger_weed_shatter(prop_id: String) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.trigger_weed_shatter(prop_id)
+
+
+func add_rose_stain(variant_index: int = -1) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.add_rose_stain(variant_index)
+
+
+func clear_rose_stains() -> void:
+	if _orbit_stage != null:
+		_orbit_stage.clear_rose_stains()
+
+
+func set_monorail_mode(enabled: bool) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.set_monorail_mode(enabled)
+
+
+func sync_monorail_state(state: Dictionary) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.sync_monorail_state(state)
+
+
+func spawn_passenger_dropoff_fx(side: int = 1) -> void:
+	if _orbit_stage != null:
+		_orbit_stage.spawn_passenger_dropoff_fx(side)
+
+
 func set_orbit_fall(depth: float, anchor: Vector3 = Vector3(INF, INF, INF)) -> void:
 	if _orbit_stage != null:
 		_orbit_stage.fall_depth = depth
@@ -463,6 +508,9 @@ func reset_visuals() -> void:
 	_clear_turn()
 	if _orbit_stage != null:
 		_orbit_stage.clear_turn_prediction()
+		_orbit_stage.sync_mirror_state({"active": false, "makeup_glow": false, "merging": false, "colliding": false, "collision_phase": 0.0})
+		_orbit_stage.clear_rose_stains()
+		_orbit_stage.set_monorail_mode(false)
 	_procedural_track_layer.reset_state()
 	_dynamics_fx.reset_state()
 	set_startup_gate_progress(0.0)

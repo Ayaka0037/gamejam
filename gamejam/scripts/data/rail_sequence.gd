@@ -618,3 +618,12 @@ func planned_connections() -> Dictionary:
 func event_id(event: Dictionary) -> String:
 	return "rail_event_%d" % int(event.break_tick)
 
+
+static func mirror_shifted_lane(base_lane: int, mirror_dir: String) -> int:
+	var step := -1 if mirror_dir == "left" else 1
+	return clampi(base_lane + step, -1, 1)
+
+
+static func mirror_opposite_lane(lane: int) -> int:
+	return clampi(-lane, -1, 1)
+

@@ -133,14 +133,14 @@ static func empty() -> int:
 
 
 
-static func load_progress(slot := 0) -> Dictionary:
-	var SAVE_PATH := path(slot if slot > 0 else maxi(1,recent()))
-	var progress: Dictionary = {
+static func default_progress() -> Dictionary:
+	return {
 		"played": false, "unlocked": 1, "stamp": "",
 		"last_level": "",
 		"best_score": 0,
 		"story_round": 1,
 		"opening_seen": false,
+		"first_intro_seen": false,
 		"pending_return_home": false,
 		"currency": 0,
 		"owned_items": [],
@@ -149,7 +149,16 @@ static func load_progress(slot := 0) -> Dictionary:
 		"espresso_used": false,
 		"editor_unlock_code": "",
 		"editor_unlocked": false,
+		"loop_count": 0,
+		"chapter_states": {},
+		"dialogue_records": {"first": {}, "replay": {}, "repeatable": {}},
+		"ending_flags": {},
 	}
+
+
+static func load_progress(slot := 0) -> Dictionary:
+	var SAVE_PATH := path(slot if slot > 0 else maxi(1,recent()))
+	var progress: Dictionary = default_progress()
 	if not FileAccess.file_exists(SAVE_PATH):
 		return progress
 
@@ -173,6 +182,7 @@ static func load_progress(slot := 0) -> Dictionary:
 		progress["best_score"] = maxi(0, int(best))
 	progress["story_round"] = _normalize_story_round(data.get("story_round"))
 	progress["opening_seen"] = is_same(data.get("opening_seen"), true)
+	progress["first_intro_seen"] = is_same(data.get("first_intro_seen"), true)
 	progress["pending_return_home"] = is_same(data.get("pending_return_home"), true)
 	var money: Variant = data.get("currency", 0)
 	if money is int or money is float:
@@ -183,11 +193,18 @@ static func load_progress(slot := 0) -> Dictionary:
 	progress["espresso_used"] = is_same(data.get("espresso_used"), true)
 	progress["editor_unlock_code"] = _normalize_unlock_code(data.get("editor_unlock_code", ""))
 	progress["editor_unlocked"] = is_same(data.get("editor_unlocked"), true)
+	var loops: Variant = data.get("loop_count", 0)
+	if loops is int or loops is float:
+		progress["loop_count"] = maxi(0, int(loops))
+	progress["chapter_states"] = data.get("chapter_states", {}).duplicate(true) if data.get("chapter_states") is Dictionary else {}
+	progress["dialogue_records"] = _normalize_dialogue_records(data.get("dialogue_records", {}))
+	progress["ending_flags"] = data.get("ending_flags", {}).duplicate(true) if data.get("ending_flags") is Dictionary else {}
 	return progress
 
 
-static func save_progress(progress: Dictionary) -> Error:
-	var SAVE_PATH := path(maxi(1,recent()))
+static func save_progress(progress: Dictionary, slot: int = 0) -> Error:
+	var target_slot := slot if slot > 0 else maxi(1, recent())
+	var SAVE_PATH := path(target_slot)
 	var unlock_code := _normalize_unlock_code(progress.get("editor_unlock_code", ""))
 	if unlock_code.is_empty():
 		unlock_code = _generate_unlock_code()
@@ -199,6 +216,7 @@ static func save_progress(progress: Dictionary) -> Error:
 		"best_score": maxi(0, int(progress.get("best_score", 0))),
 		"story_round": _normalize_story_round(progress.get("story_round")),
 		"opening_seen": is_same(progress.get("opening_seen"), true),
+		"first_intro_seen": is_same(progress.get("first_intro_seen"), true),
 		"pending_return_home": is_same(progress.get("pending_return_home"), true),
 		"currency": maxi(0, int(progress.get("currency", 0))),
 		"owned_items": _normalize_string_array(progress.get("owned_items", [])),
@@ -207,6 +225,10 @@ static func save_progress(progress: Dictionary) -> Error:
 		"espresso_used": is_same(progress.get("espresso_used"), true),
 		"editor_unlock_code": unlock_code,
 		"editor_unlocked": is_same(progress.get("editor_unlocked"), true),
+		"loop_count": maxi(0, int(progress.get("loop_count", 0))),
+		"chapter_states": progress.get("chapter_states", {}).duplicate(true) if progress.get("chapter_states") is Dictionary else {},
+		"dialogue_records": _normalize_dialogue_records(progress.get("dialogue_records", {})),
+		"ending_flags": progress.get("ending_flags", {}).duplicate(true) if progress.get("ending_flags") is Dictionary else {},
 	}
 	var temporary := SAVE_PATH + ".tmp"
 	var file: FileAccess = FileAccess.open(temporary, FileAccess.WRITE)
@@ -227,7 +249,7 @@ static func save_progress(progress: Dictionary) -> Error:
 		DirAccess.remove_absolute(abs_dst)
 		renamed = DirAccess.rename_absolute(abs_tmp, abs_dst)
 	if renamed == OK:
-		remember(maxi(1,current))
+		remember(target_slot if slot > 0 else maxi(1, current))
 		_notify_auto_save()
 	return renamed
 
@@ -444,3 +466,156 @@ static func record_ending(ending_id: String) -> Error:
 		progress["unlocked_endings"] = endings
 		return save_progress(progress)
 	return OK
+
+
+static func _normalize_dialogue_records(value: Variant) -> Dictionary:
+	var out: Dictionary = {"first": {}, "replay": {}, "repeatable": {}}
+	if not value is Dictionary:
+		return out
+	var raw: Dictionary = value as Dictionary
+	for key: Variant in raw:
+		var cat := str(key).strip_edges()
+		if cat.is_empty():
+			continue
+		var bucket: Variant = raw[key]
+		if bucket is Dictionary:
+			out[cat] = (bucket as Dictionary).duplicate(true)
+	for req_cat: String in ["first", "replay", "repeatable"]:
+		if not (out.get(req_cat) is Dictionary):
+			out[req_cat] = {}
+	return out
+
+
+static func complete_chapter(level_slot: int, score: int = 0, options: Dictionary = {}) -> Dictionary:
+	var slot := int(options.get("slot", -1))
+	var progress := load_progress(slot)
+	var chapter := clampi(level_slot, 1, 4)
+	var chapter_key := "chapter_%d" % chapter
+	var chapter_states: Dictionary = progress.get("chapter_states", {}).duplicate(true)
+	var state: Dictionary = chapter_states.get(chapter_key, {}).duplicate(true) if chapter_states.get(chapter_key) is Dictionary else {}
+	var was_cleared := is_same(state.get("cleared"), true)
+	var is_first_clear := not was_cleared
+	state["cleared"] = true
+	state["clear_count"] = int(state.get("clear_count", 0)) + 1
+	state["replayed"] = was_cleared
+	state["best_score"] = maxi(int(state.get("best_score", 0)), maxi(0, score))
+	if options.has("grade"):
+		state["last_grade"] = str(options.get("grade", ""))
+	if options.has("repeatable_state") and options["repeatable_state"] is Dictionary:
+		var rep: Dictionary = state.get("repeatable", {}).duplicate(true) if state.get("repeatable") is Dictionary else {}
+		for k: Variant in (options["repeatable_state"] as Dictionary):
+			rep[k] = options["repeatable_state"][k]
+		state["repeatable"] = rep
+	chapter_states[chapter_key] = state
+	progress["chapter_states"] = chapter_states
+	progress["played"] = true
+	if options.has("level_id"):
+		progress["last_level"] = _normalize_level_id(options.get("level_id", ""))
+	if score > 0:
+		progress["best_score"] = maxi(int(progress.get("best_score", 0)), score)
+	if options.has("currency_delta"):
+		progress["currency"] = maxi(0, int(progress.get("currency", 0)) + int(options.get("currency_delta", 0)))
+	elif bool(options.get("award_currency", false)):
+		progress["currency"] = int(progress.get("currency", 0)) + maxi(20, int(round(float(maxi(0, score)) * 0.25)))
+
+	var current_unlocked := clampi(int(progress.get("unlocked", 1)), 1, 4)
+	var current_round := _normalize_story_round(progress.get("story_round", 1))
+	match chapter:
+		1:
+			progress["unlocked"] = maxi(current_unlocked, 2)
+			progress["story_round"] = maxi(current_round, 2)
+			progress["first_intro_seen"] = true
+			if options.has("pending_return_home"):
+				progress["pending_return_home"] = bool(options.get("pending_return_home"))
+		2:
+			progress["unlocked"] = maxi(current_unlocked, 3)
+			progress["story_round"] = maxi(current_round, 3)
+			if options.has("pending_return_home"):
+				progress["pending_return_home"] = bool(options.get("pending_return_home"))
+		3:
+			progress["unlocked"] = maxi(current_unlocked, 4)
+			progress["story_round"] = maxi(current_round, 4)
+			if options.has("pending_return_home"):
+				progress["pending_return_home"] = bool(options.get("pending_return_home"))
+		4:
+			progress["unlocked"] = 4
+			progress["story_round"] = 4
+			if options.has("ending_id"):
+				var eid := str(options.get("ending_id", "")).strip_edges()
+				if not eid.is_empty():
+					var endings: Array[String] = _normalize_string_array(progress.get("unlocked_endings", []))
+					if not endings.has(eid):
+						endings.append(eid)
+					progress["unlocked_endings"] = endings
+			if bool(options.get("increment_loop", false)):
+				progress["loop_count"] = maxi(0, int(progress.get("loop_count", 0))) + 1
+			if options.has("pending_return_home"):
+				progress["pending_return_home"] = bool(options.get("pending_return_home"))
+
+	if options.has("ending_flags") and options["ending_flags"] is Dictionary:
+		var flags: Dictionary = progress.get("ending_flags", {}).duplicate(true)
+		for fk: Variant in (options["ending_flags"] as Dictionary):
+			flags[fk] = options["ending_flags"][fk]
+		progress["ending_flags"] = flags
+
+	var err := save_progress(progress, slot if slot > 0 else 0)
+	return {
+		"ok": err == OK,
+		"error": err,
+		"chapter": chapter,
+		"first_clear": is_first_clear,
+		"unlocked": progress["unlocked"],
+		"story_round": progress["story_round"],
+		"first_intro_seen": progress["first_intro_seen"],
+		"loop_count": progress["loop_count"],
+		"progress": progress,
+	}
+
+
+static func is_multi_loop(slot: int = -1) -> bool:
+	var progress := load_progress(slot)
+	return int(progress.get("loop_count", 0)) > 0
+
+
+static func start_next_loop(slot: int = -1) -> Dictionary:
+	var progress := load_progress(slot)
+	progress["loop_count"] = maxi(0, int(progress.get("loop_count", 0))) + 1
+	progress["story_round"] = 1
+	progress["pending_return_home"] = false
+	progress["first_intro_seen"] = true
+	var err := save_progress(progress, slot if slot > 0 else 0)
+	return {
+		"ok": err == OK,
+		"error": err,
+		"loop_count": progress["loop_count"],
+		"unlocked": progress["unlocked"],
+		"story_round": progress["story_round"],
+		"progress": progress,
+	}
+
+
+static func mark_dialogue_seen(category: String, key: String, slot: int = -1) -> Error:
+	var cat := category.strip_edges()
+	var cleaned_key := key.strip_edges()
+	if cat.is_empty() or cleaned_key.is_empty():
+		return ERR_INVALID_PARAMETER
+	var progress := load_progress(slot)
+	var records := _normalize_dialogue_records(progress.get("dialogue_records", {}))
+	var bucket: Dictionary = records.get(cat, {}).duplicate(true) if records.get(cat) is Dictionary else {}
+	bucket[cleaned_key] = true
+	records[cat] = bucket
+	progress["dialogue_records"] = records
+	return save_progress(progress, slot if slot > 0 else 0)
+
+
+static func has_dialogue_seen(category: String, key: String, slot: int = -1) -> bool:
+	var cat := category.strip_edges()
+	var cleaned_key := key.strip_edges()
+	if cat.is_empty() or cleaned_key.is_empty():
+		return false
+	var progress := load_progress(slot)
+	var records := _normalize_dialogue_records(progress.get("dialogue_records", {}))
+	var bucket: Variant = records.get(cat, {})
+	if not bucket is Dictionary:
+		return false
+	return is_same((bucket as Dictionary).get(cleaned_key), true)

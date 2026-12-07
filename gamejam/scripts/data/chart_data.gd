@@ -1,6 +1,12 @@
 class_name ChartData
 extends RefCounted
 
+const VALID_CHART_MODES: PackedStringArray = [
+	"drive",
+	"monorail_dropoff",
+	"home_turns",
+]
+
 const VALID_TRACK_TYPES: PackedStringArray = [
 	"straight",
 	"left_turn",
@@ -20,6 +26,33 @@ const VALID_VISUAL_TRACK_STYLES: PackedStringArray = [
 const VALID_TRACK_PROP_TYPES: PackedStringArray = [
 	"weed",
 	"bat",
+	"cat",
+	"rose",
+	"mirror_split",
+	"mirror_return",
+	"station",
+]
+
+const VALID_MIRROR_DIRS: PackedStringArray = [
+	"left",
+	"right",
+]
+
+const VALID_MIRROR_ACCEPTS: PackedStringArray = [
+	"entity",
+	"mirror",
+]
+
+const VALID_EVENT_RETURN_MODES: PackedStringArray = [
+	"continue",
+	"duty_room",
+	"result",
+	"next_level",
+]
+
+const VALID_HOME_TURN_ACTORS: PackedStringArray = [
+	"protagonist",
+	"player",
 ]
 
 
@@ -79,7 +112,7 @@ class MetronomeSegmentData extends RefCounted:
 	var bpm: float = 0.0 # <= 0 继承 chart.bpm
 
 
-# T10: 轨道部件轨（杂草/蝙蝠等固定在左/中/右某条轨道上并随统一 3D 速度退行缩小）
+# T10: 轨道部件轨（杂草/蝙蝠/猫/玫瑰/镜子门/车站等固定在左/中/右某条轨道上并随统一 3D 速度退行缩小）
 class TrackPropData extends RefCounted:
 	var id: String = ""
 	var time_sec: float = 0.0
@@ -88,11 +121,18 @@ class TrackPropData extends RefCounted:
 	var hit_score_delta: int = 50
 	var miss_score_delta: int = 0
 	var rail_section: String = ""
+	var shatterable: bool = true
+	var mirror_dir: String = "left"
+	var mirror_accept: String = "entity"
+	var pair_id: String = ""
+	var station_light: bool = false
+	var ext: Dictionary = {}
 
 
 var schema_version: int = 1
 var level_id: String = "level_1_huayuanlu_b1"
 var station_name: String = "花园路B1↑"
+var chart_mode: String = "drive"
 var bgm_path: String = "res://assets/audio/bgm/level1_bgm.ogg"
 var audio_offset_sec: float = 0.0
 var duration_sec: float = 0.0 # T9: >0 时显式指定与 BGM 等长的谱面时长
@@ -108,6 +148,9 @@ var visual_tracks_authored: bool = false
 var metronome_segments: Array[MetronomeSegmentData] = []
 var metronome_segments_authored: bool = false
 var track_props: Array[TrackPropData] = []
+var bound_events: Array[Dictionary] = []
+var dropoff_nodes: Array[Dictionary] = []
+var home_turns: Array[Dictionary] = []
 var rail_sequence := preload("res://scripts/data/rail_sequence.gd").new()
 
 
@@ -121,11 +164,55 @@ func get_prop_rail_section(prop: TrackPropData) -> Dictionary:
 	return {}
 
 
+func validate_mirror_doors() -> PackedStringArray:
+	var issues := PackedStringArray()
+	var doors: Array[TrackPropData] = []
+	for prop: TrackPropData in track_props:
+		if prop != null and prop.prop_type in ["mirror_split", "mirror_return"]:
+			doors.append(prop)
+	if doors.is_empty():
+		return issues
+	doors.sort_custom(func(a: TrackPropData, b: TrackPropData) -> bool:
+		if is_equal_approx(a.time_sec, b.time_sec):
+			if a.prop_type != b.prop_type:
+				return a.prop_type == "mirror_split"
+			return a.id < b.id
+		return a.time_sec < b.time_sec
+	)
+	if doors.size() % 2 != 0:
+		issues.append("镜子门总数必须为偶数（当前共 %d 个）" % doors.size())
+	var in_mirror := false
+	var last_split: TrackPropData = null
+	for door: TrackPropData in doors:
+		if door.mirror_dir not in VALID_MIRROR_DIRS:
+			issues.append("镜子门 %s（%.3f 秒）的 mirror_dir 必须为 left 或 right" % [door.id, door.time_sec])
+		if door.mirror_accept not in VALID_MIRROR_ACCEPTS:
+			issues.append("镜子门 %s（%.3f 秒）的 mirror_accept 必须为 entity 或 mirror" % [door.id, door.time_sec])
+		if door.prop_type == "mirror_split":
+			if in_mirror:
+				issues.append("镜子门顺序错误：%.3f 秒的分裂门前存在未回归的分裂门" % door.time_sec)
+			else:
+				in_mirror = true
+				last_split = door
+		elif door.prop_type == "mirror_return":
+			if not in_mirror:
+				issues.append("镜子门顺序错误：%.3f 秒的回归门前缺少分裂门" % door.time_sec)
+			else:
+				if last_split != null and door.time_sec <= last_split.time_sec:
+					issues.append("镜子门时间错误：回归门（%.3f 秒）必须晚于分裂门（%.3f 秒）" % [door.time_sec, last_split.time_sec])
+				in_mirror = false
+				last_split = null
+	if in_mirror and last_split != null:
+		issues.append("镜子门未闭合：%.3f 秒的分裂门缺少配对回归门" % last_split.time_sec)
+	return issues
+
+
 func validate_rail_sequence(duration: float) -> PackedStringArray:
 	var issues := rail_sequence.validation(duration)
 	for prop: TrackPropData in track_props:
 		if not prop.rail_section.is_empty() and get_prop_rail_section(prop).is_empty():
 			issues.append("部件 %.3f 秒 的绑定轨段失效，请重新绑定。" % prop.time_sec)
+	issues.append_array(validate_mirror_doors())
 	return issues
 
 
@@ -167,7 +254,153 @@ func rail_event_note(event: Dictionary) -> ChartNodeData:
 
 
 static func default_prop_hit_score(prop_type: String) -> int:
-	return -50 if prop_type == "bat" else 50
+	match prop_type:
+		"bat":
+			return -50
+		"rose":
+			return -75
+		"cat":
+			return 50
+		"weed":
+			return 50
+		"mirror_split", "mirror_return", "station":
+			return 0
+		_:
+			return 50
+
+
+static func normalize_bound_event(raw: Dictionary, fallback_id: String = "") -> Dictionary:
+	var return_mode := str(raw.get("end_return_mode", "continue")).strip_edges()
+	if return_mode not in VALID_EVENT_RETURN_MODES:
+		return_mode = "continue"
+	var trigger_time := float(raw.get("trigger_time_sec", 0.0))
+	if not is_finite(trigger_time) or trigger_time < 0.0:
+		trigger_time = 0.0
+	var dur := float(raw.get("duration_sec", 0.0))
+	if not is_finite(dur) or dur < 0.0:
+		dur = 0.0
+	var out := {
+		"id": str(raw.get("id", fallback_id)).strip_edges(),
+		"title": str(raw.get("title", "")),
+		"trigger_time_sec": trigger_time,
+		"trigger_pos": str(raw.get("trigger_pos", "")),
+		"continue_remaining": bool(raw.get("continue_remaining", true)),
+		"asset": str(raw.get("asset", "")),
+		"target": str(raw.get("target", "")),
+		"action": str(raw.get("action", "")),
+		"duration_sec": dur,
+		"clear_condition": str(raw.get("clear_condition", "")),
+		"control_train": bool(raw.get("control_train", false)),
+		"control_music": bool(raw.get("control_music", false)),
+		"control_chart": bool(raw.get("control_chart", false)),
+		"control_input": bool(raw.get("control_input", false)),
+		"wait_click": bool(raw.get("wait_click", false)),
+		"end_return_mode": return_mode,
+		"chart_slot": maxi(0, int(raw.get("chart_slot", 0))),
+	}
+	if out["id"].is_empty() and not fallback_id.is_empty():
+		out["id"] = fallback_id
+	return out
+
+
+static func normalize_dropoff_node(raw: Dictionary, fallback_id: String = "") -> Dictionary:
+	var direction := str(raw.get("direction", "left")).strip_edges().to_lower()
+	if direction not in ["left", "right"]:
+		direction = "left"
+	var cue_beat := float(raw.get("cue_beat", 0.0))
+	if not is_finite(cue_beat) or cue_beat < 0.0:
+		cue_beat = 0.0
+	var target_beat := float(raw.get("target_beat", cue_beat))
+	if not is_finite(target_beat) or target_beat < cue_beat:
+		target_beat = cue_beat
+	var out := {
+		"id": str(raw.get("id", fallback_id)).strip_edges(),
+		"passenger": str(raw.get("passenger", "")),
+		"station": str(raw.get("station", "")),
+		"cue_beat": cue_beat,
+		"target_beat": target_beat,
+		"direction": direction,
+		"expression": str(raw.get("expression", "")),
+		"dialogue": str(raw.get("dialogue", "")),
+		"station_light": bool(raw.get("station_light", false)),
+	}
+	if out["id"].is_empty() and not fallback_id.is_empty():
+		out["id"] = fallback_id
+	return out
+
+
+static func normalize_home_turn(raw: Dictionary, fallback_id: String = "") -> Dictionary:
+	var actor := str(raw.get("actor", "protagonist")).strip_edges().to_lower()
+	if actor not in VALID_HOME_TURN_ACTORS:
+		actor = "protagonist"
+	var t := float(raw.get("time_sec", 0.0))
+	if not is_finite(t) or t < 0.0:
+		t = 0.0
+	var out := {
+		"id": str(raw.get("id", fallback_id)).strip_edges(),
+		"time_sec": t,
+		"actor": actor,
+		"locked_end": bool(raw.get("locked_end", false)),
+	}
+	if out["id"].is_empty() and not fallback_id.is_empty():
+		out["id"] = fallback_id
+	return out
+
+
+static func rebuild_home_turn_actors_list(turns: Array[Dictionary], end_time_sec: float = -1.0) -> Array[Dictionary]:
+	if turns.is_empty():
+		return []
+	var regular: Array[Dictionary] = []
+	var locked_tail: Dictionary = {}
+	for i: int in range(turns.size()):
+		var item := normalize_home_turn(turns[i], "turn_%02d" % (i + 1))
+		if bool(item.get("locked_end", false)):
+			if locked_tail.is_empty() or float(item.get("time_sec", 0.0)) >= float(locked_tail.get("time_sec", 0.0)):
+				if not locked_tail.is_empty():
+					locked_tail["locked_end"] = false
+					regular.append(locked_tail)
+				locked_tail = item
+			else:
+				item["locked_end"] = false
+				regular.append(item)
+		else:
+			regular.append(item)
+	regular.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ta := float(a.get("time_sec", 0.0))
+		var tb := float(b.get("time_sec", 0.0))
+		if is_equal_approx(ta, tb):
+			return str(a.get("id", "")) < str(b.get("id", ""))
+		return ta < tb
+	)
+	var rebuilt: Array[Dictionary] = []
+	for item: Dictionary in regular:
+		item["locked_end"] = false
+		rebuilt.append(item)
+	var max_regular_time := float(rebuilt[rebuilt.size() - 1].get("time_sec", 0.0)) if not rebuilt.is_empty() else 0.0
+	if not locked_tail.is_empty():
+		var tail_time := float(locked_tail.get("time_sec", 0.0))
+		if is_finite(end_time_sec) and end_time_sec > 0.0:
+			tail_time = maxf(end_time_sec, max_regular_time)
+		else:
+			tail_time = maxf(tail_time, max_regular_time)
+		locked_tail["time_sec"] = tail_time
+		locked_tail["locked_end"] = true
+		rebuilt.append(locked_tail)
+	elif not rebuilt.is_empty():
+		var last_item: Dictionary = rebuilt[rebuilt.size() - 1]
+		if is_finite(end_time_sec) and end_time_sec > 0.0:
+			last_item["time_sec"] = maxf(end_time_sec, float(last_item.get("time_sec", 0.0)))
+		last_item["locked_end"] = true
+	for idx: int in range(rebuilt.size()):
+		rebuilt[idx]["actor"] = "protagonist" if idx % 2 == 0 else "player"
+	return rebuilt
+
+
+func rebuild_home_turn_actors(end_time_sec: float = -1.0) -> void:
+	var target_end := end_time_sec
+	if target_end <= 0.0 and is_finite(duration_sec) and duration_sec > 0.0:
+		target_end = duration_sec
+	home_turns = rebuild_home_turn_actors_list(home_turns, target_end)
 
 
 static func is_startup_gate_part(part_id: String) -> bool:
@@ -208,6 +441,19 @@ func get_effective_duration_sec(fallback_min: float = 22.0) -> float:
 	for prop: TrackPropData in track_props:
 		if prop != null and is_finite(prop.time_sec):
 			dur = maxf(dur, prop.time_sec + 2.0)
+	for ev: Dictionary in bound_events:
+		var ev_end := float(ev.get("trigger_time_sec", 0.0)) + maxf(0.0, float(ev.get("duration_sec", 0.0)))
+		if is_finite(ev_end):
+			dur = maxf(dur, ev_end + 1.0)
+	var beat_sec := get_beat_sec()
+	for dnode: Dictionary in dropoff_nodes:
+		var t_beat := float(dnode.get("target_beat", 0.0))
+		if is_finite(t_beat):
+			dur = maxf(dur, t_beat * beat_sec + 2.0)
+	for turn: Dictionary in home_turns:
+		var t_sec := float(turn.get("time_sec", 0.0))
+		if is_finite(t_sec):
+			dur = maxf(dur, t_sec)
 	for section: Dictionary in rail_sequence.sections:
 		dur = maxf(dur, int(section.get("end", 0)) * rail_sequence.STEP)
 	for key: Dictionary in rail_sequence.cameras:
@@ -288,6 +534,26 @@ func sort_nodes_and_segments() -> void:
 		return a.start_sec < b.start_sec
 	)
 	sort_track_props()
+	bound_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ta := float(a.get("trigger_time_sec", 0.0))
+		var tb := float(b.get("trigger_time_sec", 0.0))
+		if is_equal_approx(ta, tb):
+			return str(a.get("id", "")) < str(b.get("id", ""))
+		return ta < tb
+	)
+	dropoff_nodes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ba := float(a.get("target_beat", 0.0))
+		var bb := float(b.get("target_beat", 0.0))
+		if is_equal_approx(ba, bb):
+			var ca := float(a.get("cue_beat", 0.0))
+			var cb := float(b.get("cue_beat", 0.0))
+			if is_equal_approx(ca, cb):
+				return str(a.get("id", "")) < str(b.get("id", ""))
+			return ca < cb
+		return ba < bb
+	)
+	if not home_turns.is_empty():
+		rebuild_home_turn_actors()
 
 
 func sort_track_props() -> void:

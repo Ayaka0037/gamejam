@@ -5,6 +5,12 @@ const Story = preload("res://scripts/duty_room/story_dialogue_loader.gd")
 const ShopOverlayScript = preload("res://scripts/duty_room/shop_overlay.gd")
 const Backdrop = preload("res://scripts/duty_room/duty_room_backdrop.gd")
 const StoryEditorOverlay = preload("res://scripts/menu/story_editor_overlay.gd")
+const HomeTurnMinigameOverlayScript = preload("res://scripts/duty_room/home_turn_minigame_overlay.gd")
+const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
+const LEVEL2_USER_CHART_PATH := "user://level2_chart.json"
+const LEVEL2_RES_CHART_PATH := "res://data/level2_chart.json"
+const LEVEL3_USER_CHART_PATH := "user://level3_chart.json"
+const LEVEL3_RES_CHART_PATH := "res://data/level3_chart.json"
 const DIALOGUE_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const DIALOGUE_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
@@ -75,10 +81,13 @@ var settings: Control
 var exit_page: Control
 var shop_page: Control
 var story_editor: Control
+var home_minigame: Control
+var missing_level2_modal: Control
 var level_board: Control
 var tab_title_art: TextureRect
 var pull_cord: Control
 var slots: Control
+var slots_dynamic: Control
 var slots_open := false
 var slots_tween: Tween
 var tab: Button
@@ -115,6 +124,14 @@ var _autosave_coin_tween: Tween
 var _autosave_listener: Callable
 var _hanging_up_phone := false
 var departing := false
+var _pending_level3_result: Dictionary = {}
+var _dialogue_records: Dictionary = {
+	"first": {},
+	"replay": {},
+	"repeatable": {},
+}
+var _active_dialogue_kind: String = ""
+var _pending_ring_after_dialogue := false
 var _train_rng := RandomNumberGenerator.new()
 var _train_in_burst := false
 var _train_calm_timer := 1.6
@@ -146,7 +163,18 @@ func _ready() -> void:
 	monologues = story.monologues
 	interaction_pools = story.interaction_pools if "interaction_pools" in story else {}
 	progress = Progress.load_progress()
-	selected_slot = int(progress.story_round)
+	var enter_level3_now := false
+	if get_tree().has_meta("enter_level3_directly"):
+		get_tree().remove_meta("enter_level3_directly")
+		enter_level3_now = true
+		selected_slot = 3
+		progress["story_round"] = 3
+		progress["unlocked"] = maxi(int(progress.get("unlocked", 1)), 3)
+		progress["pending_return_home"] = false
+		if not _is_preview_mode():
+			Progress.save_progress(progress)
+	else:
+		selected_slot = clampi(int(progress.story_round), 1, 4)
 	# 1. carriage (wall, seat, desk, character, papers, receiver/handset)
 	add_child(carriage)
 	move_child(carriage,0)
@@ -197,6 +225,12 @@ func _ready() -> void:
 	level_board.add_child(slots)
 	_add_v2_tex(slots, "level_full_3", Rect2(33, 24, 267, 71))
 	art(slots, "B53", Rect2(78, 57, 192, 32))
+	slots_dynamic = Control.new()
+	slots_dynamic.name = "LevelSlotsDynamic"
+	slots_dynamic.position = Vector2.ZERO
+	slots_dynamic.size = level_board.size
+	slots_dynamic.mouse_filter = MOUSE_FILTER_IGNORE
+	slots.add_child(slots_dynamic)
 	_build_slots()
 	slots.hide()
 	# 拉绳位于选择关卡板的前一层级，遮挡板子并随板子同步下拉
@@ -332,6 +366,10 @@ func _ready() -> void:
 	hit(hint_page,"关闭",Rect2(930,35,90,105),hint_page.hide)
 	settings = settings_page()
 	exit_page = _message("退出", "", true)
+	missing_level2_modal = _build_missing_level2_modal()
+	home_minigame = HomeTurnMinigameOverlayScript.new()
+	add_child(home_minigame)
+	home_minigame.session_finished.connect(_on_home_minigame_finished)
 	move_child(dialogue, -1)
 	dialogue.action_requested.connect(_dialogue_done)
 	dialogue.node_changed.connect(_on_dialogue_node_changed)
@@ -386,15 +424,41 @@ func _ready() -> void:
 			_pose(26)
 			await get_tree().create_timer(0.9).timeout
 		_pose(22)
-	if progress["pending_return_home"]:
-		# 禁止在关卡结束后播放 21.png 出门背影图，仅播开门进屋与站立过渡
-		for frame in [20, 25]:
-			_pose(frame)
-			await get_tree().create_timer(0.78).timeout
+	if enter_level3_now:
 		_daily()
-		_open("return_home_round2", false)
+		blocker.queue_free()
+		if not _is_multi_loop() and episodes.has("level3_opening"):
+			_pending_ring_after_dialogue = true
+			_open("level3_opening", false, "replay" if _is_replay_slot(3) else "first")
+		else:
+			_ring()
+		return
+	if progress["pending_return_home"]:
+		if selected_slot == 4 and str(progress.get("last_level", "")).find("level_4") >= 0:
+			# 从第 4 关返回主页时保持在第四关出发前状态
+			_pose(22)
+			if not _is_preview_mode():
+				Progress.consume_return_home()
+				progress = Progress.load_progress()
+		else:
+			# 禁止在关卡结束后播放 21.png 出门背影图，仅播开门进屋与站立过渡
+			for frame in [20, 25]:
+				_pose(frame)
+				await get_tree().create_timer(0.78).timeout
+			_daily()
+			if _is_multi_loop():
+				if not _is_preview_mode():
+					Progress.consume_return_home()
+					progress = Progress.load_progress()
+			else:
+				_open("return_home_round2", false, "replay" if _is_replay_slot(selected_slot) else "first")
 	elif not progress["opening_seen"]:
-		_open("opening", false)
+		if _is_multi_loop():
+			if not _is_preview_mode():
+				Progress.mark_opening_seen()
+				progress = Progress.load_progress()
+		else:
+			_open("opening", false, "first")
 	blocker.queue_free()
 
 var silhouette: Image
@@ -504,6 +568,8 @@ func _load_dialogue_font() -> Font:
 func _over(pos:Vector2) -> bool:
 	if not silhouette or not SCREEN.has_point(pos) or departing: return false
 	if shop_page.visible or settings.visible or hint_page.visible or exit_page.visible: return false
+	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
+		return false
 	var local := background.to_local(pos)-FRAME
 	return SCREEN.has_point(local) and silhouette.get_pixelv(Vector2i(local)).a>0.4
 
@@ -530,6 +596,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _input(event:InputEvent):
 	if story_editor != null and story_editor.visible:
+		return
+	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
 		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		left_pressed = event.pressed
@@ -794,9 +862,13 @@ func _message(title: String, text: String, exits := false) -> Control:
 	return page
 
 func _build_slots() -> void:
+	var target_parent: Control = slots_dynamic if slots_dynamic != null else slots
+	for child: Node in target_parent.get_children():
+		target_parent.remove_child(child)
+		child.queue_free()
 	var full_unlocked := _load_v2_tex("level_full_2")
 	var slot_w := 267.0 / 4.0
-	for n in int(progress.unlocked):
+	for n in clampi(int(progress.unlocked), 1, 4):
 		if full_unlocked != null:
 			var atlas := AtlasTexture.new()
 			atlas.atlas = full_unlocked
@@ -808,8 +880,11 @@ func _build_slots() -> void:
 			badge.mouse_filter = MOUSE_FILTER_IGNORE
 			if n + 1 == selected_slot:
 				badge.modulate = Color(1.38, 1.32, 1.16)
-			slots.add_child(badge)
-		hit(slots, "第%d天" % (n + 1), Rect2(33.0 + n * slot_w, 22.0, slot_w, 74.0), _select_slot.bind(n + 1))
+			target_parent.add_child(badge)
+		hit(target_parent, "第%d天" % (n + 1), Rect2(33.0 + n * slot_w, 22.0, slot_w, 74.0), _select_slot.bind(n + 1))
+
+func _rebuild_slots() -> void:
+	_build_slots()
 
 func _select_slot(slot: int) -> void:
 	if slot > int(progress.unlocked): return
@@ -913,11 +988,166 @@ func _on_dialogue_node_changed(node: Dictionary) -> void:
 	elif node.has("cursor_target"):
 		set_arrow_target(str(node.get("cursor_target", "")), true)
 
+func _is_multi_loop() -> bool:
+	return int(progress.get("loop_count", 0)) > 0
+
+func _is_preview_mode() -> bool:
+	return get_tree().has_meta("preview_mode") or get_tree().has_meta("chart_preview")
+
+func _is_replay_slot(slot: int) -> bool:
+	if _is_multi_loop():
+		return true
+	return slot < int(progress.get("unlocked", 1))
+
+func _record_dialogue_event(kind: String, key: String) -> void:
+	if not _dialogue_records.has(kind):
+		_dialogue_records[kind] = {}
+	var bucket: Dictionary = _dialogue_records[kind]
+	bucket[key] = int(bucket.get(key, 0)) + 1
+
+func _has_level2_chart() -> bool:
+	return FileAccess.file_exists(LEVEL2_USER_CHART_PATH) or FileAccess.file_exists(LEVEL2_RES_CHART_PATH)
+
+func _build_missing_level2_modal() -> Control:
+	var page := overlay()
+	var dim := ColorRect.new()
+	dim.size = SCREEN.size
+	dim.color = Color(0.0, 0.0, 0.0, 0.56)
+	dim.mouse_filter = MOUSE_FILTER_STOP
+	page.add_child(dim)
+
+	var panel := Panel.new()
+	panel.position = Vector2(270, 224)
+	panel.size = Vector2(500, 272)
+	panel.mouse_filter = MOUSE_FILTER_STOP
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.11, 0.14, 0.15, 0.96)
+	sb.border_color = Color("#e6b667")
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(12)
+	panel.add_theme_stylebox_override("panel", sb)
+	page.add_child(panel)
+
+	var title := Label.new()
+	title.text = "第 2 关谱面尚未就绪"
+	title.position = Vector2(24, 22)
+	title.size = Vector2(452, 36)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 23)
+	title.add_theme_color_override("font_color", Color("#f3c76b"))
+	panel.add_child(title)
+
+	var body := Label.new()
+	body.text = "未找到第 2 关谱面（user://level2_chart.json 或 res://data/level2_chart.json）。\n为避免误播第 1 关，已拦截直接发车。\n开发/制谱模式下可按 F2 打开剧情编辑器，或点击下方进入第 2 槽空白制谱。"
+	body.position = Vector2(28, 68)
+	body.size = Vector2(444, 118)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	body.add_theme_font_size_override("font_size", 16)
+	body.add_theme_color_override("font_color", Color("#f5eddb"))
+	panel.add_child(body)
+
+	var back_btn := _make_modal_button(panel, "返回值班室", Rect2(44, 204, 186, 44), Color("#233235"), Color("#8ba4a2"))
+	back_btn.pressed.connect(func() -> void:
+		page.hide()
+		phone_state = Phone.IDLE
+	)
+
+	var edit_btn := _make_modal_button(panel, "进入第 2 槽空白 / 制谱", Rect2(246, 204, 210, 44), Color("#374f42"), Color("#8de2be"))
+	edit_btn.pressed.connect(func() -> void:
+		page.hide()
+		if departing:
+			return
+		departing = true
+		overlay().show()
+		get_tree().set_meta("shift_slot", 2)
+		get_tree().set_meta("allow_empty_slot_chart", true)
+		Input.set_custom_mouse_cursor(null)
+		fade_to(DRIVE)
+	)
+	return page
+
+func _make_modal_button(parent: Control, caption: String, bounds: Rect2, fill: Color, border: Color) -> Button:
+	var btn := Button.new()
+	btn.text = caption
+	btn.position = bounds.position
+	btn.size = bounds.size
+	btn.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	btn.add_theme_font_size_override("font_size", 16)
+	btn.add_theme_color_override("font_color", Color("#f5eddb"))
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	btn.add_theme_stylebox_override("normal", sb)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.bg_color = fill.lightened(0.14)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb)
+	btn.add_theme_stylebox_override("focus", sb_h)
+	parent.add_child(btn)
+	return btn
+
 func _ring() -> void:
-	if phone_state != Phone.IDLE or dialogue.visible:
+	if phone_state != Phone.IDLE or dialogue.visible or departing:
+		return
+	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
 		return
 	phone_state = Phone.RINGING
 	set_arrow_target("phone", false)
+	_record_dialogue_event("repeatable", "ring_slot_%d" % selected_slot)
+
+func _build_fallback_phone_episode(slot: int) -> Dictionary:
+	var call_text := "今天的第一辆车要发车了。"
+	var reply_text := "好的，我现在会到。"
+	match slot:
+		2:
+			call_text = "第二班车准备发车了，请前往驾驶室。"
+			reply_text = "好的，我这就过去。"
+		3:
+			call_text = "第三班次改在值班室同步调度，请留在原地配合节奏。"
+			reply_text = "明白，我在值班室待命。"
+		4:
+			call_text = "今天的最后一班车要发车了。"
+			reply_text = "……好的，我现在出发。"
+	return {
+		"start_node": "connection",
+		"default_end_action": "start_level",
+		"nodes": {
+			"connection": {
+				"speaker": "电话",
+				"text": call_text,
+				"mood": "alert",
+				"pose": "on_phone",
+				"next": "reply",
+			},
+			"reply": {
+				"speaker": "",
+				"text": reply_text,
+				"mood": "neutral",
+				"pose": "on_phone",
+				"action": "start_level",
+			},
+		},
+	}
+
+func _open_phone_dialogue_for_slot(slot: int) -> void:
+	var base_key := "level%d_intro" % clampi(slot, 1, 4)
+	var replay := _is_replay_slot(slot)
+	var kind := "replay" if replay else "first"
+	if replay and episodes.has(base_key + "_replay"):
+		_open(base_key + "_replay", true, kind)
+		return
+	if episodes.has(base_key):
+		_open(base_key, true, kind)
+		return
+	if slot == 1 and episodes.has("level1_intro"):
+		_open("level1_intro", true, kind)
+		return
+	_open_custom(base_key, _build_fallback_phone_episode(slot), true, kind)
 
 func _advance_phone() -> void:
 	if phone_state == Phone.RINGING:
@@ -927,9 +1157,14 @@ func _advance_phone() -> void:
 		# 先伸手拿电话（30），再切换接电话立绘（31）
 		_pose(30)
 		await get_tree().create_timer(0.32).timeout
+		if not is_inside_tree():
+			return
 		handset.visible = false
 		_pose(31)
-		_open("level1_intro", true)
+		if _is_multi_loop():
+			_finish_phone_call("start_level", true)
+		else:
+			_open_phone_dialogue_for_slot(selected_slot)
 	elif phone_state == Phone.DEPART and not departing:
 		departing = true
 		overlay().show()
@@ -938,10 +1173,12 @@ func _advance_phone() -> void:
 		await get_tree().create_timer(0.55).timeout
 		if not is_inside_tree():
 			return
-		_pose(20)
-		await get_tree().create_timer(0.75).timeout
-		if not is_inside_tree():
-			return
+		if selected_slot != 2:
+			# 第 2 关去开车时不播放开门回来的立绘（20.png），直接出门切场景
+			_pose(20)
+			await get_tree().create_timer(0.75).timeout
+			if not is_inside_tree():
+				return
 		_pose(21)
 		await get_tree().create_timer(0.75).timeout
 		if not is_inside_tree():
@@ -963,45 +1200,181 @@ func _missing(label:String):
 	card.add_child(words)
 	get_tree().create_timer(0.64).timeout.connect(card.queue_free)
 
-func _open(id: String, phone: bool) -> void:
+func _open(id: String, phone: bool, kind: String = "first") -> void:
+	if not episodes.has(id):
+		return
 	monologue.hide()
 	active_episode = id
+	_active_dialogue_kind = kind
+	_record_dialogue_event(kind, id)
 	dialogue.open_episode(episodes[id], true, phone)
+
+func _open_custom(id: String, episode_dict: Dictionary, phone: bool, kind: String = "first") -> void:
+	monologue.hide()
+	active_episode = id
+	_active_dialogue_kind = kind
+	_record_dialogue_event(kind, id)
+	dialogue.open_episode(episode_dict, true, phone)
+
+func _finish_phone_call(action: String, _completed: bool) -> void:
+	if _hanging_up_phone:
+		return
+	_hanging_up_phone = true
+	handset_dragging = false
+	# 播放伸手立绘（30）表示将听筒放回原位
+	_pose(30)
+	await get_tree().create_timer(0.32).timeout
+	if not is_inside_tree():
+		_hanging_up_phone = false
+		return
+	handset.position = handset_home
+	handset.visible = true
+	_pose(22)
+	_hanging_up_phone = false
+
+	if action != "start_level":
+		phone_state = Phone.IDLE
+		set_arrow_target("none", false)
+		return
+
+	match selected_slot:
+		2:
+			if not _has_level2_chart():
+				phone_state = Phone.IDLE
+				set_arrow_target("none", false)
+				if missing_level2_modal != null:
+					missing_level2_modal.show()
+				return
+			phone_state = Phone.DEPART
+			set_arrow_target("phone", false)
+			set_arrow_target("door", true)
+		3:
+			# 第 3 关留在主页，跳过起身/出门/行车切场，直接弹出主页回合小游戏
+			phone_state = Phone.IDLE
+			set_arrow_target("none", false)
+			_start_level3_home_minigame()
+		_:
+			# 第 1 关与第 4 关：进入出门发车状态
+			phone_state = Phone.DEPART
+			set_arrow_target("phone", false)
+			set_arrow_target("door", true)
+
+func _load_level3_chart_dict() -> Dictionary:
+	for path: String in [LEVEL3_USER_CHART_PATH, LEVEL3_RES_CHART_PATH]:
+		if FileAccess.file_exists(path):
+			var f := FileAccess.open(path, FileAccess.READ)
+			if f != null:
+				var parsed: Variant = JSON.parse_string(f.get_as_text())
+				f.close()
+				if parsed is Dictionary:
+					return parsed as Dictionary
+	return {}
+
+func _start_level3_home_minigame() -> void:
+	if home_minigame == null:
+		return
+	monologue.hide()
+	if slots_open:
+		_toggle_slots()
+	var chart_dict := _load_level3_chart_dict()
+	var stream: AudioStream = null
+	var bgm_path := str(chart_dict.get("bgm_path", ""))
+	if not bgm_path.is_empty():
+		stream = AudioClockScript.load_audio_from_any_path(bgm_path)
+	home_minigame.start_session(chart_dict, stream)
+
+func _on_home_minigame_finished(result: Dictionary) -> void:
+	_pending_level3_result = result.duplicate(true)
+	if _is_multi_loop():
+		_finalize_level3_completion(_pending_level3_result)
+	else:
+		_open_level3_ending_dialogue()
+
+func _open_level3_ending_dialogue() -> void:
+	var replay := _is_replay_slot(3)
+	var kind := "replay" if replay else "first"
+	if replay and episodes.has("level3_after_replay"):
+		_open("level3_after_replay", false, kind)
+		return
+	if episodes.has("level3_after"):
+		_open("level3_after", false, kind)
+		return
+	if episodes.has("level3_ending"):
+		_open("level3_ending", false, kind)
+		return
+	var fallback := {
+		"start_node": "echo",
+		"default_end_action": "close",
+		"nodes": {
+			"echo": {
+				"speaker": "",
+				"text": "刚才的节拍……好像和值班室里的钟声重合了。",
+				"mood": "neutral",
+				"next": "wrap",
+			},
+			"wrap": {
+				"speaker": "",
+				"text": "第三班次结束了，接下来只剩最后一班车。",
+				"mood": "neutral",
+				"action": "close",
+			},
+		},
+	}
+	_open_custom("level3_after", fallback, false, kind)
+
+static func _script_has_method(script_res: Script, method_name: String) -> bool:
+	if script_res == null:
+		return false
+	for m: Dictionary in script_res.get_script_method_list():
+		if str(m.get("name", "")) == method_name:
+			return true
+	return false
+
+func _finalize_level3_completion(result: Dictionary) -> void:
+	if not _is_preview_mode():
+		if _script_has_method(Progress, "complete_chapter"):
+			var progress_script: Object = Progress
+			progress_script.call("complete_chapter", 3, result)
+		else:
+			var p := Progress.load_progress()
+			p["played"] = true
+			p["last_level"] = "level_3_home_turn"
+			p["unlocked"] = maxi(int(p.get("unlocked", 1)), 4)
+			p["story_round"] = maxi(int(p.get("story_round", 1)), 4)
+			p["pending_return_home"] = false
+			Progress.save_progress(p)
+	progress = Progress.load_progress()
+	if not _is_preview_mode():
+		selected_slot = clampi(int(progress.get("story_round", 4)), 1, 4)
+	_rebuild_slots()
+	phone_state = Phone.IDLE
+	set_arrow_target("none", false)
+	_daily()
 
 func _dialogue_done(action: String, completed: bool) -> void:
 	var finished_episode := active_episode
 	active_episode = ""
+	_active_dialogue_kind = ""
 	if finished_episode == "opening":
 		set_arrow_target("none", false)
-		if completed:
+		if completed and not _is_preview_mode():
 			Progress.mark_opening_seen()
 			progress = Progress.load_progress()
 	elif finished_episode == "return_home_round2":
 		set_arrow_target("none", false)
-		Progress.consume_return_home()
-		progress = Progress.load_progress()
-	elif finished_episode == "level1_intro" or phone_state == Phone.TALKING or current_pose_frame == 31:
-		if _hanging_up_phone:
-			return
-		_hanging_up_phone = true
-		handset_dragging = false
-		var next_state := Phone.DEPART if (finished_episode == "level1_intro" and action == "start_level") else Phone.IDLE
-		# 播放伸手立绘（30）表示将听筒放回原位
-		_pose(30)
-		await get_tree().create_timer(0.32).timeout
-		if not is_inside_tree():
-			_hanging_up_phone = false
-			return
-		handset.position = handset_home
-		handset.visible = true
-		_pose(22)
-		phone_state = next_state
-		_hanging_up_phone = false
-		if phone_state == Phone.DEPART:
-			set_arrow_target("phone", false)
-			set_arrow_target("door", true)
-		else:
-			set_arrow_target("none", false)
+		if not _is_preview_mode():
+			Progress.consume_return_home()
+			progress = Progress.load_progress()
+	elif finished_episode == "level3_opening":
+		set_arrow_target("none", false)
+		if _pending_ring_after_dialogue:
+			_pending_ring_after_dialogue = false
+			_ring()
+	elif finished_episode in ["level3_after", "level3_after_replay", "level3_ending"]:
+		set_arrow_target("none", false)
+		_finalize_level3_completion(_pending_level3_result)
+	elif finished_episode.begins_with("level") and finished_episode.find("_intro") >= 0 or phone_state == Phone.TALKING or current_pose_frame == 31:
+		_finish_phone_call(action, completed)
 
 func _get_current_interaction_period() -> String:
 	var round_idx := clampi(int(progress.get("story_round", 1)), 1, 4)
@@ -1019,6 +1392,9 @@ func _get_current_interaction_period() -> String:
 func _think() -> void:
 	if dialogue.visible or phone_state != Phone.IDLE:
 		return
+	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
+		return
+	_record_dialogue_event("repeatable", "monologue_click")
 	# 若当前已经出现对话，再点击角色关闭对话并等待下一次点击
 	if monologue.visible:
 		monologue_timer.stop()

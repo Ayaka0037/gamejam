@@ -6,6 +6,7 @@ var event_points: Array[Dictionary] = []
 var puzzle_hint: Dictionary = {}
 const Rail = preload("res://scripts/data/rail_sequence.gd")
 const GROUND = preload("res://assets/sprites/bg/bg_ground_tile_3d.png")
+const MAP_FONT: Font = preload("res://assets/fonts/KeinanMaruPopJP.ttf")
 
 var sections: Array[Dictionary] = []
 var route: Array[Dictionary] = []
@@ -31,6 +32,7 @@ func _draw() -> void:
 	var ground_width := minf(size.x, 24.0 * scale)
 	var ground := Rect2((size.x - ground_width) * 0.5, 10.0, ground_width, size.y - 20.0)
 	if mouse_filter != MOUSE_FILTER_IGNORE: draw_texture_rect(GROUND, ground, true, Color("#a3b8c5"))
+	var drawn_gap_bands: Dictionary = {}
 	for section: Dictionary in sections:
 		var start := int(section.start) * Rail.STEP
 		var end := Rail.section_end(section)
@@ -39,21 +41,48 @@ func _draw() -> void:
 		if b <= a:
 			continue
 		var id := Rail.section_id(section)
+		var is_gap := gaps.has(id)
+		if is_gap:
+			var band_key := "%d:%d" % [int(section.start), int(section.end)]
+			if not drawn_gap_bands.has(band_key):
+				drawn_gap_bands[band_key] = true
+				var cut_start := _point(Vector3(0, 0, -a * speed_mps), depth, scale)
+				var cut_end := _point(Vector3(0, 0, -b * speed_mps), depth, scale)
+				var band_top := minf(cut_start.y, cut_end.y)
+				var band_h := absf(cut_end.y - cut_start.y)
+				draw_rect(Rect2(ground.position.x, band_top, ground.size.x, band_h), Color(0.03, 0.05, 0.08, 0.88))
+				# 绘制断崖双侧断口警戒线与断口斜纹标记
+				var edge_col := Color("#e86c58")
+				draw_dashed_line(Vector2(ground.position.x, cut_start.y), Vector2(ground.end.x, cut_start.y), edge_col, 2.0, 4.0)
+				draw_dashed_line(Vector2(ground.position.x, cut_end.y), Vector2(ground.end.x, cut_end.y), edge_col, 2.0, 4.0)
+				var x_step := maxf(10.0, ground.size.x / 6.0)
+				var hatch_x := ground.position.x + x_step * 0.5
+				while hatch_x < ground.end.x - 4.0:
+					draw_line(
+						Vector2(hatch_x - 3.0, band_top + 2.0),
+						Vector2(hatch_x + 3.0, band_top + minf(band_h - 2.0, 8.0)),
+						Color(0.91, 0.42, 0.35, 0.35), 1.2, true)
+					hatch_x += x_step
+			# 在断崖入口与出口画明显断口端帽，但轨道主体完全留空不绘制
+			var entry_pt := _point(Rail.rail_point(section, a, speed_mps), depth, scale)
+			var exit_pt := _point(Rail.rail_point(section, b, speed_mps), depth, scale)
+			var cap_w := maxf(4.5, minf(scale * 1.1, 10.0))
+			draw_line(entry_pt + Vector2(-cap_w, 0.0), entry_pt + Vector2(cap_w, 0.0), Color("#ff7e67"), 2.4, true)
+			draw_line(exit_pt + Vector2(-cap_w, 0.0), exit_pt + Vector2(cap_w, 0.0), Color("#ff7e67"), 2.4, true)
+			continue
 		var color := Color("#b2d0dd") if route.has(section) else Color("#718d9f")
-		if gaps.has(id):
-			var cut_start := _point(Vector3(0, 0, -a * speed_mps), depth, scale)
-			var cut_end := _point(Vector3(0, 0, -b * speed_mps), depth, scale)
-			draw_rect(Rect2(ground.position.x, cut_start.y, ground.size.x, cut_end.y - cut_start.y), Color("#080c13"))
 		if id == selected:
 			color = Color("#ffce72")
 		var count := maxi(2, ceili((b - a) / 0.16))
+		var t_prev := a
 		var previous := _point(Rail.rail_point(section, a, speed_mps), depth, scale)
 		for index in range(1, count + 1):
 			var t := lerpf(a, b, float(index) / count)
 			var point := _point(Rail.rail_point(section, t, speed_mps), depth, scale)
-			if not _is_cut(t):
-				draw_line(previous, point, Color("#c3795e") if gaps.has(id) else color,
+			if not _is_cut((t_prev + t) * 0.5):
+				draw_line(previous, point, color,
 					maxf(1.5, minf(scale * 0.69, 10.0)), true)
+			t_prev = t
 			previous = point
 	if editor:
 		for event_point: Dictionary in event_points:
@@ -62,7 +91,7 @@ func _draw() -> void:
 			if not Rect2(Vector2.ZERO, size).has_point(dot):
 				continue
 			draw_circle(dot, 7.0, event_point.color)
-			draw_string(ThemeDB.fallback_font, dot + Vector2(12, 5), event_point.label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color.WHITE)
+			draw_string(MAP_FONT, dot + Vector2(12, 5), event_point.label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color.WHITE)
 	if not puzzle_hint.is_empty():
 		var cut := _point(Vector3(0.0, 0.0, -float(puzzle_hint.time) * speed_mps), depth, scale)
 		var turn := _point(puzzle_hint.pick, depth, scale)
@@ -70,7 +99,7 @@ func _draw() -> void:
 		draw_circle(turn, 4.0, Color("#65e8d2"))
 		var arrow := "←" if puzzle_hint.direction == "left" else "→"
 		var label := "%s  %s" % [arrow, puzzle_hint.shape]
-		draw_string(ThemeDB.fallback_font, Vector2(8.0, size.y - 7.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#ffe095"))
+		draw_string(MAP_FONT, Vector2(8.0, size.y - 7.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#ffe095"))
 	var marker := _point(cursor, depth, scale)
 	if Rect2(Vector2.ZERO, size).has_point(marker):
 		if editor:
