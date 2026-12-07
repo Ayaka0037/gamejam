@@ -1005,12 +1005,16 @@ func _update_song_progress_ui(song_time: float) -> void:
 func _load_b3_tex(filename: String) -> Texture2D:
 	if _b3_tex_cache.has(filename):
 		return _b3_tex_cache[filename] as Texture2D
-	var abs_path := ProjectSettings.globalize_path(B3_ART_DIR + filename)
+	var res_path := B3_ART_DIR + filename
 	var tex: Texture2D = null
-	if FileAccess.file_exists(abs_path):
-		var img := Image.load_from_file(abs_path)
-		if img != null and not img.is_empty():
-			tex = ImageTexture.create_from_image(img)
+	if ResourceLoader.exists(res_path):
+		tex = ResourceLoader.load(res_path) as Texture2D
+	if tex == null:
+		var abs_path := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.load_from_file(abs_path)
+			if img != null and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
 	_b3_tex_cache[filename] = tex
 	return tex
 

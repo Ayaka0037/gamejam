@@ -2275,15 +2275,16 @@ func _update_fx_particles(delta: float) -> void:
 static func _load_b2_tex(id: String) -> Texture2D:
 	if _b2_tex_cache.has(id):
 		return _b2_tex_cache[id]
-	var abs_path := ProjectSettings.globalize_path("res://assets/b2/" + id + ".png")
-	if not FileAccess.file_exists(abs_path):
-		_b2_tex_cache[id] = null
-		return null
-	var im := Image.load_from_file(abs_path)
-	if im == null:
-		_b2_tex_cache[id] = null
-		return null
-	var tex := ImageTexture.create_from_image(im)
+	var res_path := "res://assets/b2/" + id + ".png"
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		tex = ResourceLoader.load(res_path) as Texture2D
+	if tex == null:
+		var abs_path := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var im := Image.load_from_file(abs_path)
+			if im != null and not im.is_empty():
+				tex = ImageTexture.create_from_image(im)
 	_b2_tex_cache[id] = tex
 	return tex
 
