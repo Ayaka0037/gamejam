@@ -2,9 +2,9 @@
   "schema_version": 1,
   "level_id": "level_1_huayuanlu_b1",
   "station_name": "花园路B1↑",
-  "bgm_path": "res://assets/audio/bgm/level1_bgm.ogg",
+  "bgm_path": "res://assets/audio/bgm/level1_bgm.mp3",
   "audio_offset_sec": 0.0,
-  "duration_sec": 24.0,
+  "duration_sec": 132.048981,
   "bpm": 120.0,
   "judgment_mode": "dual_match_direction_and_slot",
   "timing": {

@@ -8,6 +8,10 @@ const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
+const B3_ART_DIR := "res://assets/b3/"
+const B3_BG_FRAMES: Array[String] = ["bg_0.png", "bg_1.png", "bg_2.png"]
+const B3_DRAG_BORDER_FRAMES: Array[String] = ["drag_border.png", "drag_layer122_a.png", "drag_layer122_b.png"]
+const B3_MOBIUS_LOOP_FRAMES: Array[String] = ["click_8.png", "click_loop1.png", "click_loop2.png"]
 
 const SCREEN_SIZE := Vector2(1040.0, 720.0)
 const PANEL_RECT := Rect2(200.0, 118.0, 640.0, 484.0)
@@ -40,6 +44,8 @@ const COLOR_ACCENT_AUTO := Color("#d89c60")
 var _audio_clock: Node
 var _panel: Panel
 var _panel_style: StyleBoxFlat
+var _bg_art_rect: TextureRect
+var _bg_cyan_wash: ColorRect
 var _flash_overlay: ColorRect
 var _title_label: Label
 var _mode_buttons: Dictionary = {}
@@ -56,6 +62,11 @@ var _song_progress_bar: ProgressBar
 var _song_time_label: Label
 var _pause_mask: ColorRect
 var _pause_mask_label: Label
+
+var _b3_tex_cache: Dictionary = {}
+var _session_progress: float = 0.0
+var _mobius_frame_step: int = 0
+var _last_bg_frame_idx: int = -1
 
 var _initialized: bool = false
 var _session_active: bool = false
@@ -163,6 +174,26 @@ func _build_ui() -> void:
 	_panel.add_theme_stylebox_override("panel", _panel_style)
 	add_child(_panel)
 
+	# 第三大关手绘黑板背景（随进度逐渐变为青色）
+	_bg_art_rect = TextureRect.new()
+	_bg_art_rect.name = "B3BgArt"
+	_bg_art_rect.position = Vector2(4.0, 4.0)
+	_bg_art_rect.size = PANEL_RECT.size - Vector2(8.0, 8.0)
+	_bg_art_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bg_art_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_bg_art_rect.mouse_filter = MOUSE_FILTER_IGNORE
+	_bg_art_rect.texture = _load_b3_tex(B3_BG_FRAMES[0])
+	_bg_art_rect.visible = (_bg_art_rect.texture != null)
+	_panel.add_child(_bg_art_rect)
+
+	_bg_cyan_wash = ColorRect.new()
+	_bg_cyan_wash.name = "B3CyanWash"
+	_bg_cyan_wash.position = Vector2(4.0, 4.0)
+	_bg_cyan_wash.size = PANEL_RECT.size - Vector2(8.0, 8.0)
+	_bg_cyan_wash.color = Color(0.14, 0.76, 0.84, 0.0)
+	_bg_cyan_wash.mouse_filter = MOUSE_FILTER_IGNORE
+	_panel.add_child(_bg_cyan_wash)
+
 	_flash_overlay = ColorRect.new()
 	_flash_overlay.name = "HandoffFlash"
 	_flash_overlay.position = Vector2(4.0, 4.0)
@@ -214,8 +245,8 @@ func _build_ui() -> void:
 	board_frame.size = BOARD_RECT.size
 	board_frame.mouse_filter = MOUSE_FILTER_IGNORE
 	var board_style := StyleBoxFlat.new()
-	board_style.bg_color = Color(0.08, 0.10, 0.11, 0.88)
-	board_style.border_color = Color(0.32, 0.40, 0.40, 0.85)
+	board_style.bg_color = Color(0.06, 0.10, 0.11, 0.42)
+	board_style.border_color = Color(0.38, 0.50, 0.49, 0.85)
 	board_style.set_border_width_all(2)
 	board_style.set_corner_radius_all(10)
 	board_frame.add_theme_stylebox_override("panel", board_style)
@@ -280,6 +311,9 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	_anim_clock = 0.0
 	_shake_timer = 0.0
 	_shake_btn_index = -1
+	_session_progress = 0.0
+	_mobius_frame_step = 0
+	_last_bg_frame_idx = -1
 	_pause_button.text = "暂停"
 	_pause_mask.hide()
 
@@ -313,6 +347,7 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	_audio_clock.start()
 	_enter_turn(0, false)
 	_update_song_progress_ui(0.0)
+	_update_b3_background_visual()
 
 
 func stop_session() -> void:
@@ -342,6 +377,7 @@ func _process(delta: float) -> void:
 
 	var song_time: float = _audio_clock.get_song_time_sec()
 	_update_song_progress_ui(song_time)
+	_update_b3_background_visual()
 
 	if song_time >= _total_duration_sec:
 		_finish_session_now()
@@ -481,6 +517,8 @@ func _update_protagonist_demo(local_t: float, span: float) -> void:
 		_step_states[_protagonist_next_demo_step] = "done_protagonist"
 		_completed_in_turn = _protagonist_next_demo_step + 1
 		_protagonist_next_demo_step += 1
+		if _active_mode == "mobius":
+			_mobius_frame_step += 1
 		_audio_clock.play_sfx("lever")
 		_status_label.text = "主角完成演示 %d / %d" % [_completed_in_turn, _current_turn_steps]
 		_refresh_step_buttons()
@@ -508,6 +546,8 @@ func _on_step_button_pressed(step_idx: int) -> void:
 	_step_states[step_idx] = "done_player"
 	_completed_in_turn += 1
 	_player_completed_steps += 1
+	if _active_mode == "mobius":
+		_mobius_frame_step += 1
 	_audio_clock.play_sfx("hit")
 
 	if _completed_in_turn >= _current_turn_steps:
@@ -649,8 +689,49 @@ func _draw_board(canvas: Control) -> void:
 			_draw_mobius_board(canvas, w, h)
 
 
-func _draw_hopscotch_board(canvas: Control, w: float, _h: float) -> void:
-	# 跳房子格子排布
+func _draw_hopscotch_board(canvas: Control, w: float, h: float) -> void:
+	var hop_board_tex := _load_b3_tex("hop_turn.png")
+	if hop_board_tex != null:
+		var title_tex := _load_b3_tex("hop_layer117_b.png")
+		if title_tex != null:
+			_draw_tex_fit(canvas, title_tex, Rect2(w * 0.16, 4.0, w * 0.68, 34.0), Color(0.95, 0.99, 0.96, 0.92))
+		var accent_tex := _load_b3_tex("hop_grid.png")
+		if accent_tex != null:
+			_draw_tex_fit(canvas, accent_tex, Rect2(20.0, 44.0, w - 40.0, h - 52.0), Color(0.82, 0.96, 0.92, 0.55))
+
+		var board_tint := Color(0.84, 1.0, 0.94, 0.96) if _is_player_turn() else Color(1.0, 0.94, 0.80, 0.96)
+		var board_dst := _draw_tex_fit(canvas, hop_board_tex, Rect2(44.0, 46.0, w - 88.0, h - 58.0), board_tint)
+
+		# 步骤完成光晕反馈
+		var step_centers: Array[Vector2] = [
+			Vector2(board_dst.position.x + board_dst.size.x * 0.24, board_dst.position.y + board_dst.size.y * 0.56),
+			Vector2(board_dst.position.x + board_dst.size.x * 0.50, board_dst.position.y + board_dst.size.y * 0.44),
+			Vector2(board_dst.position.x + board_dst.size.x * 0.76, board_dst.position.y + board_dst.size.y * 0.54),
+		]
+		for step_i in range(mini(step_centers.size(), _step_states.size())):
+			var st: String = _step_states[step_i]
+			if st == "done_player":
+				canvas.draw_circle(step_centers[step_i], 30.0, Color(COLOR_ACCENT_MINT.r, COLOR_ACCENT_MINT.g, COLOR_ACCENT_MINT.b, 0.24))
+			elif st == "done_protagonist":
+				canvas.draw_circle(step_centers[step_i], 30.0, Color(COLOR_ACCENT_GOLD.r, COLOR_ACCENT_GOLD.g, COLOR_ACCENT_GOLD.b, 0.24))
+
+		# 跳房子小人沿格子前进
+		var pawn_tex := _load_b3_tex("hop_forward.png")
+		var pawn_anchors: Array[Vector2] = [
+			Vector2(board_dst.position.x + board_dst.size.x * 0.12, board_dst.position.y + board_dst.size.y * 0.54),
+			step_centers[0],
+			step_centers[1],
+			Vector2(board_dst.position.x + board_dst.size.x * 0.86, board_dst.position.y + board_dst.size.y * 0.50),
+		]
+		var pawn_pos: Vector2 = pawn_anchors[clampi(_completed_in_turn, 0, pawn_anchors.size() - 1)]
+		var bounce_y := -absf(sin(_anim_clock * 5.2)) * 6.0
+		if pawn_tex != null:
+			_draw_tex_fit(canvas, pawn_tex, Rect2(pawn_pos + Vector2(-24.0, -34.0 + bounce_y), Vector2(48.0, 68.0)), Color.WHITE)
+		else:
+			canvas.draw_circle(pawn_pos + Vector2(0.0, bounce_y), 10.0, COLOR_ACCENT_MINT if _is_player_turn() else COLOR_ACCENT_GOLD)
+		return
+
+	# 回退：矢量跳房子格子排布
 	var boxes := [
 		Rect2(34, 88, 66, 74),
 		Rect2(106, 72, 114, 102),
@@ -673,22 +754,68 @@ func _draw_hopscotch_board(canvas: Control, w: float, _h: float) -> void:
 					stroke = COLOR_ACCENT_GOLD
 		canvas.draw_rect(r, fill, true)
 		canvas.draw_rect(r, stroke, false, 2.5)
-	# 连接方向箭头线
 	var line_col := Color(0.82, 0.88, 0.84, 0.35)
 	canvas.draw_line(Vector2(66, 42), Vector2(w - 66, 42), line_col, 2.0)
 	var progress_x := lerpf(78.0, w - 78.0, float(_completed_in_turn) / float(maxi(1, _current_turn_steps)))
 	canvas.draw_circle(Vector2(progress_x, 42), 8.0, COLOR_ACCENT_MINT if _is_player_turn() else COLOR_ACCENT_GOLD)
 
 
-func _draw_sofa_corner_board(canvas: Control, _w: float, _h: float) -> void:
-	# L 形走廊墙体与转角路径
+func _draw_sofa_corner_board(canvas: Control, w: float, h: float) -> void:
+	var boil_idx := int(floor(_anim_clock * 3.5)) % B3_DRAG_BORDER_FRAMES.size()
+	var border_tex := _load_b3_tex(B3_DRAG_BORDER_FRAMES[boil_idx])
+	if border_tex == null:
+		border_tex = _load_b3_tex("drag_border.png")
+	if border_tex != null:
+		# L 形走廊内底浅色衬底，让黑色手绘边框更清晰
+		var frame_box := Rect2(w * 0.26, 8.0, w * 0.48, h - 16.0)
+		var fitted := _compute_fit_rect(border_tex.get_size(), frame_box)
+		var l_tint := Color(0.56, 0.84, 0.82, 0.20) if _is_player_turn() else Color(0.86, 0.78, 0.56, 0.18)
+		var l_poly := PackedVector2Array([
+			fitted.position + Vector2(fitted.size.x * 0.08, fitted.size.y * 0.04),
+			fitted.position + Vector2(fitted.size.x * 0.96, fitted.size.y * 0.16),
+			fitted.position + Vector2(fitted.size.x * 0.90, fitted.size.y * 0.96),
+			fitted.position + Vector2(fitted.size.x * 0.52, fitted.size.y * 0.90),
+			fitted.position + Vector2(fitted.size.x * 0.55, fitted.size.y * 0.52),
+			fitted.position + Vector2(fitted.size.x * 0.03, fitted.size.y * 0.43),
+		])
+		canvas.draw_colored_polygon(l_poly, l_tint)
+		canvas.draw_texture_rect(border_tex, fitted, false, Color.WHITE)
+
+		# 左下角手绘提示“拖过去试试？”
+		var hint_tex := _load_b3_tex("drag_layer125.png")
+		if hint_tex != null:
+			_draw_tex_fit(canvas, hint_tex, Rect2(20.0, 14.0, 152.0, 56.0), Color(0.86, 0.98, 0.93, 0.88))
+
+		# 沙发块随步骤沿 L 形转角滑动旋转
+		var piece_tex := _load_b3_tex("drag_piece.png")
+		var sofa_anchors: Array[Vector2] = [
+			fitted.position + Vector2(fitted.size.x * 0.30, fitted.size.y * 0.24),
+			fitted.position + Vector2(fitted.size.x * 0.62, fitted.size.y * 0.29),
+			fitted.position + Vector2(fitted.size.x * 0.74, fitted.size.y * 0.52),
+			fitted.position + Vector2(fitted.size.x * 0.72, fitted.size.y * 0.78),
+		]
+		var sofa_angles: Array[float] = [0.08, 0.36, 1.12, 1.54]
+		var step_idx := clampi(_completed_in_turn, 0, sofa_anchors.size() - 1)
+		var sofa_pos: Vector2 = sofa_anchors[step_idx]
+		var sofa_angle: float = sofa_angles[step_idx]
+		var accent := COLOR_ACCENT_MINT if _is_player_turn() else COLOR_ACCENT_GOLD
+		var piece_tint := Color.WHITE.lerp(accent, 0.28)
+		if piece_tex != null:
+			var piece_sz := Vector2(104.0, 48.0)
+			canvas.draw_set_transform(sofa_pos, sofa_angle, Vector2.ONE)
+			canvas.draw_texture_rect(piece_tex, Rect2(-piece_sz * 0.5, piece_sz), false, piece_tint)
+			canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			canvas.draw_rect(Rect2(sofa_pos - Vector2(22, 12), Vector2(44, 24)), accent, true)
+		return
+
+	# 回退：矢量 L 形走廊墙体与转角路径
 	var wall_fill := Color(0.14, 0.19, 0.21, 0.88)
 	var wall_edge := Color(0.62, 0.72, 0.70, 0.75)
 	var corridor_h := Rect2(44, 140, 396, 84)
 	var corridor_v := Rect2(336, 26, 188, 198)
 	canvas.draw_rect(corridor_h, wall_fill, true)
 	canvas.draw_rect(corridor_v, wall_fill, true)
-	# L 形外框折线
 	var pts := PackedVector2Array([
 		Vector2(44, 224),
 		Vector2(524, 224),
@@ -699,7 +826,6 @@ func _draw_sofa_corner_board(canvas: Control, _w: float, _h: float) -> void:
 		Vector2(44, 224),
 	])
 	canvas.draw_polyline(pts, wall_edge, 3.0)
-	# 路径虚线
 	var path_pts := PackedVector2Array([
 		Vector2(90, 182),
 		Vector2(296, 182),
@@ -707,21 +833,39 @@ func _draw_sofa_corner_board(canvas: Control, _w: float, _h: float) -> void:
 		Vector2(430, 68),
 	])
 	canvas.draw_polyline(path_pts, Color(0.88, 0.82, 0.62, 0.55), 3.0)
-	# 沙发当前示意块
 	var sofa_positions := [
 		Vector2(74, 182),
 		Vector2(210, 182),
 		Vector2(356, 166),
 		Vector2(430, 44),
 	]
-	var sofa_pos: Vector2 = sofa_positions[clampi(_completed_in_turn, 0, sofa_positions.size() - 1)]
+	var fallback_pos: Vector2 = sofa_positions[clampi(_completed_in_turn, 0, sofa_positions.size() - 1)]
 	var sofa_col := COLOR_ACCENT_MINT if _is_player_turn() else COLOR_ACCENT_GOLD
-	canvas.draw_rect(Rect2(sofa_pos - Vector2(22, 12), Vector2(44, 24)), sofa_col, true)
-	canvas.draw_rect(Rect2(sofa_pos - Vector2(22, 12), Vector2(44, 24)), Color.WHITE, false, 2.0)
+	canvas.draw_rect(Rect2(fallback_pos - Vector2(22, 12), Vector2(44, 24)), sofa_col, true)
+	canvas.draw_rect(Rect2(fallback_pos - Vector2(22, 12), Vector2(44, 24)), Color.WHITE, false, 2.0)
 
 
 func _draw_mobius_board(canvas: Control, w: float, h: float) -> void:
-	# ∞ 莫比乌斯闭环曲线
+	var frame_name: String
+	if _mobius_frame_step < 8:
+		frame_name = "click_%d.png" % clampi(_mobius_frame_step, 0, 7)
+	else:
+		var loop_idx := int(floor(_anim_clock * 4.5)) % B3_MOBIUS_LOOP_FRAMES.size()
+		frame_name = B3_MOBIUS_LOOP_FRAMES[loop_idx]
+
+	var mobius_tex := _load_b3_tex(frame_name)
+	if mobius_tex != null:
+		var center := Vector2(w * 0.5, h * 0.50)
+		var ring_col := COLOR_ACCENT_MINT if _is_player_turn() else COLOR_ACCENT_GOLD
+		var pulse := 1.0 + sin(_anim_clock * 3.2) * 0.03
+		canvas.draw_circle(center, 92.0 * pulse, Color(ring_col.r, ring_col.g, ring_col.b, 0.10))
+		var box_w := 232.0 * pulse
+		var box_h := (h - 20.0) * pulse
+		var tint := Color.WHITE.lerp(ring_col, 0.16)
+		_draw_tex_fit(canvas, mobius_tex, Rect2(center.x - box_w * 0.5, center.y - box_h * 0.5, box_w, box_h), tint)
+		return
+
+	# 回退：∞ 莫比乌斯闭环曲线
 	var center := Vector2(w * 0.5, h * 0.50)
 	var rx := 206.0
 	var ry := 72.0
@@ -734,7 +878,6 @@ func _draw_mobius_board(canvas: Control, w: float, h: float) -> void:
 		pts.append(Vector2(x, y))
 	canvas.draw_polyline(pts, Color(0.45, 0.62, 0.68, 0.45), 10.0)
 	canvas.draw_polyline(pts, Color(0.84, 0.92, 0.94, 0.78), 2.5)
-	# 沿环运行的光点
 	var frac := float(_completed_in_turn) / float(maxi(1, _current_turn_steps))
 	var phase := fmod(frac * TAU + _anim_clock * 0.55, TAU)
 	var dot := Vector2(center.x + rx * sin(phase), center.y + ry * sin(phase * 2.0))
@@ -852,9 +995,64 @@ func _build_turns(raw_turns: Variant, bpm: float, total_duration: float) -> Arra
 
 
 func _update_song_progress_ui(song_time: float) -> void:
-	var pct := clampf(song_time / maxf(0.01, _total_duration_sec) * 100.0, 0.0, 100.0)
-	_song_progress_bar.value = pct
+	_session_progress = clampf(song_time / maxf(0.01, _total_duration_sec), 0.0, 1.0)
+	_song_progress_bar.value = _session_progress * 100.0
 	_song_time_label.text = "%s / %s" % [_fmt_mmss(song_time), _fmt_mmss(_total_duration_sec)]
+	var bar_col := Color("#8db69f").lerp(Color("#4ee2dc"), _session_progress)
+	_set_bar_fill_color(_song_progress_bar, bar_col)
+
+
+func _load_b3_tex(filename: String) -> Texture2D:
+	if _b3_tex_cache.has(filename):
+		return _b3_tex_cache[filename] as Texture2D
+	var abs_path := ProjectSettings.globalize_path(B3_ART_DIR + filename)
+	var tex: Texture2D = null
+	if FileAccess.file_exists(abs_path):
+		var img := Image.load_from_file(abs_path)
+		if img != null and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	_b3_tex_cache[filename] = tex
+	return tex
+
+
+func _compute_fit_rect(src_size: Vector2, box: Rect2) -> Rect2:
+	if src_size.x <= 0.0 or src_size.y <= 0.0 or box.size.x <= 0.0 or box.size.y <= 0.0:
+		return box
+	var scale_f := minf(box.size.x / src_size.x, box.size.y / src_size.y)
+	var dst_size := src_size * scale_f
+	var dst_pos := box.position + (box.size - dst_size) * 0.5
+	return Rect2(dst_pos, dst_size)
+
+
+func _draw_tex_fit(canvas: Control, tex: Texture2D, box: Rect2, modulate: Color = Color.WHITE) -> Rect2:
+	if tex == null:
+		return box
+	var dst := _compute_fit_rect(tex.get_size(), box)
+	canvas.draw_texture_rect(tex, dst, false, modulate)
+	return dst
+
+
+func _update_b3_background_visual() -> void:
+	# 按美术备注：背景在游玩中逐渐变色，玩完变为青色，并循环 3 帧手绘沸腾线背景
+	var t := clampf(_session_progress, 0.0, 1.0)
+	if _turns.size() > 1 and _current_turn_index >= 0:
+		var turn_frac := float(_current_turn_index) / float(maxi(1, _turns.size() - 1))
+		t = maxf(t, turn_frac * 0.85)
+	if _bg_art_rect != null:
+		var frame_idx := int(floor(_anim_clock * 3.5)) % B3_BG_FRAMES.size()
+		if frame_idx != _last_bg_frame_idx:
+			_last_bg_frame_idx = frame_idx
+			var bg_tex := _load_b3_tex(B3_BG_FRAMES[frame_idx])
+			if bg_tex != null:
+				_bg_art_rect.texture = bg_tex
+				_bg_art_rect.visible = true
+		var start_tint := Color(0.96, 1.0, 0.96, 0.94)
+		var cyan_tint := Color(0.54, 1.18, 1.28, 0.98)
+		_bg_art_rect.modulate = start_tint.lerp(cyan_tint, t)
+	if _bg_cyan_wash != null:
+		_bg_cyan_wash.color = Color(0.14, 0.78, 0.86, lerpf(0.0, 0.34, t))
+	if _panel_style != null:
+		_panel_style.bg_color = COLOR_PANEL_BG.lerp(Color(0.07, 0.28, 0.32, 0.96), t)
 
 
 func _fmt_mmss(sec: float) -> String:

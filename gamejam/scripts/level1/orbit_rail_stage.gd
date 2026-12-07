@@ -1,5 +1,6 @@
 extends SubViewportContainer
 
+const ArtB1 = preload("res://scripts/level1/b1_art.gd")
 const Sequence = preload("res://scripts/data/rail_sequence.gd")
 const RenderQuality = preload("res://scripts/core/render_quality.gd")
 const SWITCH_FX_SHADER = preload("res://scripts/level1/rail_switch_fx.gdshader")
@@ -26,10 +27,10 @@ var _rose_stain_root: Node3D
 var _rose_nodes: Dictionary = {}
 var _roadside_roses: Array[Node3D] = []
 var _roses_signature: String = ""
-var _rose_bloom_tex: ImageTexture
-var _rose_thorn_tex: ImageTexture
-var _rose_garland_tex: ImageTexture
-var _rose_stain_textures: Array[ImageTexture] = []
+var _rose_bloom_tex: Texture2D
+var _rose_thorn_tex: Texture2D
+var _rose_garland_tex: Texture2D
+var _rose_stain_textures: Array[Texture2D] = []
 var _rose_stain_shader: Shader
 var _rose_stain_count := 0
 var _gap_meshes: Dictionary = {}
@@ -38,6 +39,7 @@ var _waiting_cliff_meshes: Dictionary = {}
 var _gap_lift_progress: Dictionary = {}
 var _gap_sections: Dictionary = {}
 var _free_lane := 0
+var _choices := {}
 var floors: Array[Node3D] = []
 var verge := ShaderMaterial.new()
 var gravel: ShaderMaterial
@@ -62,8 +64,8 @@ var _mirror_door_nodes: Dictionary = {}
 var _mirror_door_fx: Dictionary = {}
 var _cat_nodes: Dictionary = {}
 var _cat_states: Dictionary = {}
-var _cat_idle_frames: Array[ImageTexture] = []
-var _cat_flee_frames: Array[ImageTexture] = []
+var _cat_idle_frames: Array[Texture2D] = []
+var _cat_flee_frames: Array[Texture2D] = []
 var _fx_particles: Array[Dictionary] = []
 var _passenger_fx_list: Array[Dictionary] = []
 var _station_nodes: Dictionary = {}
@@ -114,6 +116,9 @@ var _monorail_state: Dictionary = {}
 var _monorail_beam: MeshInstance3D
 var _monorail_stations_container: Node3D
 var _passenger_tex: ImageTexture
+var _passenger_groups: Array = []
+var _passenger_assets_loaded := false
+static var _b2_tex_cache: Dictionary = {}
 var _switch_fx_root: Node3D
 var _switch_orig_mesh: MeshInstance3D
 var _switch_target_mesh: MeshInstance3D
@@ -341,10 +346,21 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 		var behind := _world_point(section, geometry_time - 0.012)
 		if not ahead.is_equal_approx(behind):
 			forward = (ahead - behind).normalized()
+	if _choices != decisions:
+		_choices = decisions.duplicate(true)
+		for group in chunks.values():
+			for item in group:
+				item.queue_free()
+		chunks.clear()
+		last_block = -99999
+	var corridor: Dictionary = {} if _monorail_enabled else _get_corridor(sequence, time, decisions)
 	var traversing_freely: bool = sequence.mode_at(time) == "free"
 	if traversing_freely:
-		var lane := int(section.from) if preview and not section.is_empty() else _free_lane
+		var lane := (int(corridor.center) if not corridor.is_empty() else (int(section.from) if not section.is_empty() else 0)) if preview else _free_lane
 		location.x = float(lane) * Sequence.LANE_WIDTH
+	if not traversing_freely and _last_time >= 0.0 and sequence.mode_at(_last_time) == "free":
+		_lateral = location.x
+		_switch_fx_free_transition = false
 	if sequence.sections.is_empty() or traversing_freely:
 		if preview or time <= 0.0 or time < _last_time:
 			_lateral = location.x
@@ -363,6 +379,11 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 			_lateral = move_toward(_lateral, location.x, maxf(0.0, time - _last_time) * 10.0)
 			forward = Vector3(clampf(change * 0.23, -0.4, 0.4), 0, -1).normalized()
 		location.x = _lateral
+		if traversing_freely and not _monorail_enabled and not corridor.is_empty():
+			location.x = _corridor_x(corridor, _lateral / Sequence.LANE_WIDTH, time)
+			var dx := _corridor_x(corridor, _lateral / Sequence.LANE_WIDTH, time + 0.01) - location.x
+			if time >= float(corridor.merge):
+				forward = Vector3(dx, 0.0, -0.01 * _speed).normalized()
 	var dt := 0.0
 	if _last_time >= 0.0 and time >= _last_time:
 		dt = clampf(time - _last_time, 0.0, 0.2)
@@ -409,6 +430,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 		_reset_mirror_visuals_inactive()
 		_camera_follow_x = location.x
 		_camera_follow_initialized = true
+	_follow_cars(Vector3(_train.position.x, location.y, location.z), forward)
 	var focus := Vector3(focus_x, location.y + 1.04, location.z)
 	var active_pose := pose
 	var active_radius := RADIUS
@@ -549,9 +571,15 @@ func _clear_roses() -> void:
 func _ensure_rose_textures() -> void:
 	if _rose_bloom_tex != null and _rose_thorn_tex != null and _rose_garland_tex != null:
 		return
-	_rose_bloom_tex = _make_rose_texture(Color("#d92b5a"), Color("#ff88a9"), Color("#2c7a47"), false)
-	_rose_thorn_tex = _make_rose_texture(Color("#781a3d"), Color("#c94b74"), Color("#1f452d"), true)
-	_rose_garland_tex = _make_rose_garland_texture()
+	var b1_rose: Texture2D = ArtB1.tex("rose")
+	if b1_rose != null:
+		_rose_bloom_tex = b1_rose
+		_rose_thorn_tex = b1_rose
+	else:
+		_rose_bloom_tex = _make_rose_texture(Color("#d92b5a"), Color("#ff88a9"), Color("#2c7a47"), false)
+		_rose_thorn_tex = _make_rose_texture(Color("#781a3d"), Color("#c94b74"), Color("#1f452d"), true)
+	if _rose_garland_tex == null:
+		_rose_garland_tex = b1_rose if b1_rose != null else _make_rose_garland_texture()
 
 
 func _make_rose_texture(petal_dark: Color, petal_light: Color, stem_col: Color, thorny: bool) -> ImageTexture:
@@ -638,7 +666,7 @@ func _rebuild_roses(roses: Array[Dictionary]) -> void:
 		var pos := Vector3(float(lane) * Sequence.LANE_WIDTH, 0.44, -t * _speed)
 		var sp := Sprite3D.new()
 		sp.texture = tex
-		sp.pixel_size = 0.0145
+		sp.pixel_size = 1.15 / maxf(1.0, float(sp.texture.get_width()))
 		sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 		sp.position = pos
 		_roses.add_child(sp)
@@ -647,14 +675,14 @@ func _rebuild_roses(roses: Array[Dictionary]) -> void:
 		for side: float in [-1.0, 1.0]:
 			var bush := Sprite3D.new()
 			bush.texture = _rose_garland_tex
-			bush.pixel_size = 0.022
+			bush.pixel_size = 1.15 / maxf(1.0, float(bush.texture.get_width()))
 			bush.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 			bush.position = Vector3(side * (Sequence.LANE_WIDTH * 1.85 + 1.05), 0.42, -t * _speed + side * 0.75)
 			_roses.add_child(bush)
 			_roadside_roses.append(bush)
 			var decor := Sprite3D.new()
 			decor.texture = _rose_bloom_tex
-			decor.pixel_size = 0.0155
+			decor.pixel_size = 1.2 / maxf(1.0, float(decor.texture.get_width()))
 			decor.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 			decor.position = Vector3(side * (Sequence.LANE_WIDTH * 2.15 + 1.45), 0.56, -t * _speed - side * 1.15)
 			_roses.add_child(decor)
@@ -718,7 +746,11 @@ func _ensure_rose_stain_textures() -> void:
 		Color("#5a1226"),
 	]
 	for variant in range(6):
-		_rose_stain_textures.append(_make_rose_stain_texture(variant, palettes[variant]))
+		var b1_mark: Texture2D = ArtB1.tex("mark%d" % variant)
+		if b1_mark != null:
+			_rose_stain_textures.append(b1_mark)
+		else:
+			_rose_stain_textures.append(_make_rose_stain_texture(variant, palettes[variant]))
 
 
 func _make_rose_stain_texture(variant: int, base_col: Color) -> ImageTexture:
@@ -847,18 +879,46 @@ func _rebuild(chart: RefCounted) -> void:
 			point.y = 0.44
 			var rose_sp := Sprite3D.new()
 			rose_sp.texture = _rose_bloom_tex
-			rose_sp.pixel_size = 0.0145
+			rose_sp.pixel_size = 1.15 / maxf(1.0, float(rose_sp.texture.get_width()))
 			rose_sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 			rose_sp.position = point
 			_props.add_child(rose_sp)
 			built_node = rose_sp
+		elif ptype == "weed":
+			var weed_tex: Texture2D = ArtB1.tex("grass")
+			if weed_tex != null:
+				point.y = 0.45
+				var weed_sp := Sprite3D.new()
+				weed_sp.texture = weed_tex
+				weed_sp.pixel_size = 1.15 / maxf(1.0, float(weed_tex.get_width()))
+				weed_sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+				weed_sp.position = point
+				_props.add_child(weed_sp)
+				built_node = weed_sp
+			else:
+				point.y = 0.32
+				built_node = _sprite("res://assets/paint/raw77.png", point, 0.67)
+		elif ptype == "decor":
+			var decor_tex: Texture2D = ArtB1.tex("20")
+			if decor_tex != null:
+				point.y = 0.55
+				var decor_sp := Sprite3D.new()
+				decor_sp.texture = decor_tex
+				decor_sp.pixel_size = 1.15 / maxf(1.0, float(decor_tex.get_width()))
+				decor_sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+				decor_sp.position = point
+				_props.add_child(decor_sp)
+				built_node = decor_sp
+			else:
+				point.y = 0.32
+				built_node = _sprite("missing:decor", point, 0.67)
 		elif ptype == "station" or ptype == "station_light":
 			point.y = 0.0
 			var st_side := -1 if prop.lane < 0 else 1
 			built_node = _build_station_prop(prop.id, point, st_side, ptype == "station_light")
 		else:
 			point.y = 1.08 if ptype == "bat" else 0.32
-			built_node = _sprite("res://assets/paint/raw77.png" if ptype == "weed" else "missing:" + ptype, point, 0.67)
+			built_node = _sprite("missing:" + ptype, point, 0.67)
 		_prop_nodes[prop.id] = built_node
 		_prop_base_y[prop.id] = point.y
 	for cue: RefCounted in chart.nodes:
@@ -897,7 +957,14 @@ func _build_failed_gap(section: Dictionary, sections: Array[Dictionary]) -> Node
 	var broken := Node3D.new()
 	broken.name = "FailedGap"
 	_rails.add_child(broken)
-	var end_cap := ink("A14")
+	var end_cap: StandardMaterial3D
+	var b1_end_tex: Texture2D = ArtB1.tex("12")
+	if b1_end_tex != null:
+		end_cap = _paint("#ffffff", 0.0)
+		end_cap.albedo_texture = b1_end_tex
+		end_cap.uv1_scale = Vector3(13, 1, 1)
+	else:
+		end_cap = ink("A14")
 	var start_t := int(section.start) * Sequence.STEP
 	var end_t := Sequence.section_end(section)
 	var span_z := maxf(0.2, (end_t - start_t) * _speed)
@@ -950,7 +1017,21 @@ func _build_waiting_cliff(section: Dictionary, _sections: Array[Dictionary]) -> 
 	return cliff
 
 
+func _get_corridor(seq: RefCounted, t: float, choices: Dictionary) -> Dictionary:
+	if seq != null and seq.has_method("corridor"):
+		return seq.call("corridor", t, choices)
+	return {}
+
+
+static func _corridor_x(c: Dictionary, lane: float, t: float) -> float:
+	if c.is_empty():
+		return lane * Sequence.LANE_WIDTH
+	return lerpf(lane * Sequence.LANE_WIDTH, float(c.get("target", lane * Sequence.LANE_WIDTH)), smoothstep(float(c.get("merge", t)), float(c.get("end", t)), t))
+
+
 func _world_point(section: Dictionary, time: float) -> Vector3:
+	if section.has("corridor"):
+		return Vector3(_corridor_x(section.corridor, float(section.lane), time), 0.0, -time * _speed)
 	return Sequence.rail_point(section, time, _speed)
 
 
@@ -1044,7 +1125,31 @@ func _stream(distance:float):
 		var begin := block*BLOCK/_speed
 		var end := (block+1)*BLOCK/_speed
 		for band:Dictionary in _section_bands:
-			if band.end<=begin or band.start>=end or band.free: continue
+			if band.end<=begin or band.start>=end: continue
+			if band.free:
+				if _monorail_enabled: continue
+				var lo := maxf(begin, band.start)
+				var hi := minf(end, band.end)
+				var c: Dictionary = _get_corridor(_source, (lo + hi) * 0.5, _choices)
+				if c.is_empty(): continue
+				var free_chunk := Node3D.new()
+				band.parent.add_child(free_chunk)
+				chunks[block].append(free_chunk)
+				for offset in [-1, 0, 1]:
+					_build_rail(free_chunk, {"corridor": c, "lane": int(c.center) + offset}, lo, hi, false)
+				var grass_tex: Texture2D = ArtB1.tex("grass")
+				if grass_tex != null:
+					var g_px := 2.6 / maxf(1.0, float(grass_tex.get_width()))
+					for i in range(ceili(lo * _speed / 2.0), ceili(hi * _speed / 2.0)):
+						for side in [-1, 1]:
+							var grass := Sprite3D.new()
+							grass.texture = grass_tex
+							grass.flip_h = side > 0
+							grass.pixel_size = g_px
+							grass.position = Vector3(_corridor_x(c, float(c.center), i * 2.0 / _speed) + side * 1.5 * Sequence.LANE_WIDTH, 0.5, -i * 2.0)
+							grass.rotation.y = side * 1.15
+							free_chunk.add_child(grass)
+				continue
 			var chunk := Node3D.new()
 			band.parent.add_child(chunk)
 			chunks[block].append(chunk)
@@ -1054,11 +1159,14 @@ func _stream(distance:float):
 				if b>a: _build_rail(chunk,section,a,b,false)
 
 func _rail_right_vector(section: Dictionary, t: float, half_width: float) -> Vector3:
-	var sec_start := int(section.start) * Sequence.STEP
-	var sec_end := Sequence.section_end(section)
 	var eps := 0.008
-	var t0 := maxf(sec_start, t - eps)
-	var t1 := minf(sec_end, t + eps)
+	var t0 := t - eps
+	var t1 := t + eps
+	if not section.has("corridor"):
+		var sec_start := int(section.start) * Sequence.STEP
+		var sec_end := Sequence.section_end(section)
+		t0 = maxf(sec_start, t0)
+		t1 = minf(sec_end, t1)
 	var dir := Vector3.FORWARD
 	if t1 - t0 > 0.0005:
 		var delta := _world_point(section, t1) - _world_point(section, t0)
@@ -1130,6 +1238,7 @@ func _build_train() -> void:
 	_rose_stain_root = Node3D.new()
 	_rose_stain_root.name = "RoseStains"
 	suspension.add_child(_rose_stain_root)
+	_build_consist.call_deferred()
 
 
 func _build_mirror_train() -> void:
@@ -1574,6 +1683,7 @@ func trigger_mirror_door_fx(prop_id: String) -> void:
 		"base_scale": node.scale,
 		"materials": entry.get("materials", []),
 		"base_colors": entry.get("base_colors", []),
+		"door_mat": entry.get("door_mat", null),
 	}
 
 
@@ -1582,6 +1692,39 @@ func _build_mirror_door(prop_id: String, point: Vector3, kind: String, is_transl
 	root.name = "MirrorDoor_" + prop_id.validate_node_name()
 	root.position = point
 	_props.add_child(root)
+
+	var b1_door_tex: Texture2D = ArtB1.tex("8")
+	if b1_door_tex != null:
+		var door_mat := StandardMaterial3D.new()
+		door_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		door_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		door_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		door_mat.albedo_texture = b1_door_tex
+		door_mat.albedo_color = Color(0.92, 0.98, 1.0, 0.96) if kind == "split" else (
+			Color(0.75, 0.94, 1.0, 0.56) if is_translucent else Color(1.0, 0.97, 0.92, 1.0)
+		)
+		var aspect := float(b1_door_tex.get_width()) / maxf(1.0, float(b1_door_tex.get_height()))
+		var door_h := 2.75
+		var quad := QuadMesh.new()
+		quad.size = Vector2(door_h * aspect, door_h)
+		var panel := MeshInstance3D.new()
+		panel.name = "MirrorDoorArt"
+		panel.mesh = quad
+		panel.position = Vector3(0.0, door_h * 0.5, 0.0)
+		panel.material_override = door_mat
+		panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(panel)
+		var b1_mats: Array[StandardMaterial3D] = [door_mat]
+		var b1_colors: Array[Color] = [door_mat.albedo_color]
+		_mirror_door_nodes[prop_id] = {
+			"node": root,
+			"kind": kind,
+			"translucent": is_translucent,
+			"materials": b1_mats,
+			"base_colors": b1_colors,
+			"door_mat": door_mat,
+		}
+		return root
 
 	var frame_col := Color("#88d9ef") if kind == "split" else (Color("#8fd8ff") if is_translucent else Color("#d9b47a"))
 	var pane_col := Color(0.50, 0.94, 1.0, 0.62) if kind == "split" else (
@@ -1662,8 +1805,13 @@ func _update_mirror_door_fx(delta: float) -> void:
 		var base_scale: Vector3 = fx.base_scale
 		var mats: Array = fx.materials
 		var base_colors: Array = fx.base_colors
+		var door_mat: StandardMaterial3D = fx.get("door_mat", null)
 		if p < 0.42:
 			# 消失 1：明灭闪烁 + 轻微蓄力膨胀
+			if door_mat != null:
+				var tex3: Texture2D = ArtB1.tex("3")
+				if tex3 != null:
+					door_mat.albedo_texture = tex3
 			var u := p / 0.42
 			var flicker := 0.45 + 0.55 * absf(sin(u * PI * 5.0))
 			var s := lerpf(1.0, 1.18, smoothstep(0.0, 1.0, u))
@@ -1676,6 +1824,10 @@ func _update_mirror_door_fx(delta: float) -> void:
 				mat.albedo_color = bright
 		else:
 			# 消失 2：快速扩大 + 渐隐消散（总时长 0.85s <= 1.0s）
+			if door_mat != null:
+				var tex2: Texture2D = ArtB1.tex("2")
+				if tex2 != null:
+					door_mat.albedo_texture = tex2
 			var u := (p - 0.42) / 0.58
 			var eased := smoothstep(0.0, 1.0, u)
 			var s := lerpf(1.18, 1.88, eased)
@@ -1688,6 +1840,10 @@ func _update_mirror_door_fx(delta: float) -> void:
 				col.a = clampf(bc.a * alpha_mul, 0.0, 1.0)
 				mat.albedo_color = col
 		if p >= 1.0:
+			if door_mat != null:
+				var tex8: Texture2D = ArtB1.tex("8")
+				if tex8 != null:
+					door_mat.albedo_texture = tex8
 			node.visible = false
 			node.scale = base_scale
 			finished.append(prop_id)
@@ -1885,18 +2041,29 @@ func _ensure_cat_frames() -> void:
 		return
 	_cat_idle_frames.clear()
 	_cat_flee_frames.clear()
-	for i in range(2):
-		var path := "res://assets/paint/cat_idle_%d.png" % i
-		if ResourceLoader.exists(path):
-			_cat_idle_frames.append(load(path))
-		else:
-			_cat_idle_frames.append(_make_cat_frame("idle", i))
-	for i in range(3):
-		var path := "res://assets/paint/cat_flee_%d.png" % i
-		if ResourceLoader.exists(path):
-			_cat_flee_frames.append(load(path))
-		else:
-			_cat_flee_frames.append(_make_cat_frame("flee", i))
+	var b1_idle: Texture2D = ArtB1.tex("cat0")
+	if b1_idle != null:
+		_cat_idle_frames.append(b1_idle)
+	else:
+		for i in range(2):
+			var path := "res://assets/paint/cat_idle_%d.png" % i
+			if ResourceLoader.exists(path):
+				_cat_idle_frames.append(load(path))
+			else:
+				_cat_idle_frames.append(_make_cat_frame("idle", i))
+	var b1_flee_loaded := false
+	for id: String in ["cat1", "cat2", "cat3"]:
+		var t: Texture2D = ArtB1.tex(id)
+		if t != null:
+			_cat_flee_frames.append(t)
+			b1_flee_loaded = true
+	if not b1_flee_loaded:
+		for i in range(3):
+			var path := "res://assets/paint/cat_flee_%d.png" % i
+			if ResourceLoader.exists(path):
+				_cat_flee_frames.append(load(path))
+			else:
+				_cat_flee_frames.append(_make_cat_frame("flee", i))
 
 
 func _make_cat_frame(pose: String, frame_idx: int) -> ImageTexture:
@@ -1960,7 +2127,7 @@ func _build_cat_prop(prop_id: String, point: Vector3) -> Node3D:
 	var sp := Sprite3D.new()
 	sp.name = "CatProp_" + prop_id.validate_node_name()
 	sp.texture = _cat_idle_frames[0]
-	sp.pixel_size = 0.018
+	sp.pixel_size = 0.95 / maxf(1.0, float(sp.texture.get_width()))
 	sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	sp.position = point
 	_props.add_child(sp)
@@ -2018,6 +2185,7 @@ func _update_cats(delta: float) -> void:
 			if not _cat_flee_frames.is_empty():
 				var frame_idx := mini(_cat_flee_frames.size() - 1, int(floor(p * float(_cat_flee_frames.size()) * 1.6)) % _cat_flee_frames.size())
 				sp.texture = _cat_flee_frames[frame_idx]
+				sp.pixel_size = 0.95 / maxf(1.0, float(sp.texture.get_width()))
 			sp.modulate.a = 1.0 - smoothstep(0.62, 1.0, p)
 			if p >= 1.0:
 				st.fleeing = false
@@ -2028,6 +2196,7 @@ func _update_cats(delta: float) -> void:
 			if not _cat_idle_frames.is_empty():
 				var idx := int(floor(float(st.idle_phase))) % _cat_idle_frames.size()
 				sp.texture = _cat_idle_frames[idx]
+				sp.pixel_size = 0.95 / maxf(1.0, float(sp.texture.get_width()))
 
 
 func trigger_weed_shatter(prop_id: String) -> void:
@@ -2039,7 +2208,9 @@ func trigger_weed_shatter(prop_id: String) -> void:
 			prop.visible = false
 	if _fx_layer == null:
 		return
-	var leaf_tex: Texture2D = load("res://assets/paint/raw77.png") if ResourceLoader.exists("res://assets/paint/raw77.png") else null
+	var leaf_tex: Texture2D = ArtB1.tex("grass")
+	if leaf_tex == null and ResourceLoader.exists("res://assets/paint/raw77.png"):
+		leaf_tex = load("res://assets/paint/raw77.png")
 	for i in range(9):
 		var shard := MeshInstance3D.new()
 		var quad := QuadMesh.new()
@@ -2100,6 +2271,22 @@ func _update_fx_particles(delta: float) -> void:
 # ==============================================================================
 # 第二关单轨送客 3D 模式、车站元件与蓝色乘客下车淡出特效
 # ==============================================================================
+
+static func _load_b2_tex(id: String) -> Texture2D:
+	if _b2_tex_cache.has(id):
+		return _b2_tex_cache[id]
+	var abs_path := ProjectSettings.globalize_path("res://assets/b2/" + id + ".png")
+	if not FileAccess.file_exists(abs_path):
+		_b2_tex_cache[id] = null
+		return null
+	var im := Image.load_from_file(abs_path)
+	if im == null:
+		_b2_tex_cache[id] = null
+		return null
+	var tex := ImageTexture.create_from_image(im)
+	_b2_tex_cache[id] = tex
+	return tex
+
 
 func _build_monorail_stage() -> void:
 	if _monorail_root == null:
@@ -2194,6 +2381,30 @@ func _build_station_prop(
 	st.add_child(lamp)
 	# 站台边缘灯带
 	_box(st, Vector3(0.12, 0.08, 4.5), Vector3(plat_x - s * 1.12, 0.38, 0.0), light_mat)
+	# 站台手绘车门贴图（第二大关 PSD 车门内部 + 车门贴图，缺失时自动回退）
+	var door_interior_tex := _load_b2_tex("train_door_interior")
+	var door_panel_tex := _load_b2_tex("train_door_tex")
+	var door_rot_y := (PI * 0.5) if s < 0.0 else (-PI * 0.5)
+	if door_interior_tex != null:
+		var interior_sp := Sprite3D.new()
+		interior_sp.name = "StationDoorInterior"
+		interior_sp.texture = door_interior_tex
+		interior_sp.pixel_size = 1.95 / maxf(1.0, float(door_interior_tex.get_height()))
+		interior_sp.double_sided = true
+		interior_sp.shaded = false
+		interior_sp.position = Vector3(plat_x - s * 0.86, 1.34, 0.0)
+		interior_sp.rotation.y = door_rot_y
+		st.add_child(interior_sp)
+	if door_panel_tex != null:
+		var panel_sp := Sprite3D.new()
+		panel_sp.name = "StationDoorPanel"
+		panel_sp.texture = door_panel_tex
+		panel_sp.pixel_size = 1.98 / maxf(1.0, float(door_panel_tex.get_height()))
+		panel_sp.double_sided = true
+		panel_sp.shaded = false
+		panel_sp.position = Vector3(plat_x - s * 0.94, 1.35, 0.52)
+		panel_sp.rotation.y = door_rot_y
+		st.add_child(panel_sp)
 	if not label_text.is_empty():
 		var sign_label := Label3D.new()
 		sign_label.text = label_text
@@ -2260,6 +2471,21 @@ func _update_monorail_visuals(location: Vector3) -> void:
 
 
 func _ensure_passenger_texture() -> void:
+	if not _passenger_assets_loaded:
+		_passenger_assets_loaded = true
+		_passenger_groups.clear()
+		var group_ranges := [
+			[0, 1, 2, 3],
+			[4, 5, 6, 7],
+			[8, 9, 10, 11],
+		]
+		for indices: Array in group_ranges:
+			var group_texs: Array[Texture2D] = []
+			for idx: int in indices:
+				var tex := _load_b2_tex("passenger_%d" % idx)
+				if tex != null:
+					group_texs.append(tex)
+			_passenger_groups.append(group_texs)
 	if _passenger_tex != null:
 		return
 	var img := Image.create(32, 48, false, Image.FORMAT_RGBA8)
@@ -2289,22 +2515,39 @@ func spawn_passenger_dropoff_fx(side: int = 1) -> void:
 		return
 	_ensure_passenger_texture()
 	var s := -1.0 if side < 0 else 1.0
-	var sp := Sprite3D.new()
-	sp.name = "PassengerDropoffFx"
-	sp.texture = _passenger_tex
-	sp.pixel_size = 0.022
-	sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	sp.modulate = Color(0.75, 0.94, 1.0, 1.0)
-	var door_pos := _train.position + Vector3(s * 0.72, 0.72, 1.35)
-	sp.position = door_pos
-	_fx_layer.add_child(sp)
-	_passenger_fx_list.append({
-		"node": sp,
-		"origin": door_pos,
-		"side": s,
-		"elapsed": 0.0,
-		"duration": 0.85,
-	})
+	var base_door_pos := _train.position + Vector3(s * 0.72, 0.78, 1.35)
+	# 依美术说明：从左上/右上/下侧三组中各随机抽取 1 个，连续下车 3 次并轻微向下向远位移
+	for step_idx in range(3):
+		var chosen_tex: Texture2D = null
+		var using_real_art := false
+		if step_idx < _passenger_groups.size():
+			var grp: Array = _passenger_groups[step_idx]
+			if not grp.is_empty():
+				chosen_tex = grp[randi() % grp.size()]
+				using_real_art = true
+		if chosen_tex == null:
+			chosen_tex = _passenger_tex
+		var sp := Sprite3D.new()
+		sp.name = "PassengerDropoffFx_%d" % step_idx
+		sp.texture = chosen_tex
+		sp.pixel_size = (1.08 / maxf(1.0, float(chosen_tex.get_height()))) if using_real_art else 0.022
+		sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+		sp.shaded = false
+		sp.modulate = Color(1.0, 1.0, 1.0, 1.0) if using_real_art else Color(0.75, 0.94, 1.0, 1.0)
+		var door_pos := base_door_pos + Vector3(0.0, -float(step_idx) * 0.04, float(step_idx) * 0.16)
+		sp.position = door_pos
+		sp.visible = (step_idx == 0)
+		_fx_layer.add_child(sp)
+		_passenger_fx_list.append({
+			"node": sp,
+			"origin": door_pos,
+			"side": s,
+			"elapsed": 0.0,
+			"delay": float(step_idx) * 0.15,
+			"duration": 0.92,
+			"spread_x": float(step_idx) * 0.18,
+			"spread_z": float(step_idx) * 0.24,
+		})
 
 
 func _update_passenger_fx(delta: float) -> void:
@@ -2319,20 +2562,86 @@ func _update_passenger_fx(delta: float) -> void:
 			i -= 1
 			continue
 		fx.elapsed = float(fx.elapsed) + delta
-		var p := clampf(float(fx.elapsed) / maxf(0.05, float(fx.duration)), 0.0, 1.0)
+		var delay := float(fx.get("delay", 0.0))
+		if float(fx.elapsed) < delay:
+			sp.visible = false
+			i -= 1
+			continue
+		sp.visible = true
+		var active_t := float(fx.elapsed) - delay
+		var p := clampf(active_t / maxf(0.05, float(fx.duration)), 0.0, 1.0)
 		var origin: Vector3 = fx.origin
 		var s: float = float(fx.side)
-		var step_bob := absf(sin(p * PI * 3.0)) * 0.14
+		var spread_x := float(fx.get("spread_x", 0.0))
+		var spread_z := float(fx.get("spread_z", 0.0))
+		var step_bob := absf(sin(p * PI * 3.0)) * 0.11
 		sp.position = Vector3(
-			origin.x + s * smoothstep(0.0, 1.0, p) * 1.95,
-			origin.y + step_bob - p * 0.12,
-			origin.z
+			origin.x + s * smoothstep(0.0, 1.0, p) * (1.85 + spread_x),
+			origin.y + step_bob - p * 0.34,
+			origin.z + p * (0.72 + spread_z)
 		)
-		sp.modulate.a = 1.0 - smoothstep(0.35, 1.0, p)
+		var recede_scale := lerpf(1.0, 0.78, p)
+		sp.scale = Vector3.ONE * recede_scale
+		sp.modulate.a = 1.0 - smoothstep(0.45, 1.0, p)
 		if p >= 1.0:
 			sp.queue_free()
 			_passenger_fx_list.remove_at(i)
 		i -= 1
+
+
+# ==============================================================================
+# 多节编组车厢跟随（无灰色连接件，车厢素材盒紧贴合拢）
+# ==============================================================================
+
+const CAR_SPACING := 3.50
+var cars: Array[Node3D] = []
+var trail: Array[Vector3] = []
+
+
+func _build_consist() -> void:
+	if _train == null or _world == null or not cars.is_empty():
+		return
+	for i in 2:
+		var car := _train.duplicate() as Node3D
+		car.name = "ConsistCar_%d" % (i + 1)
+		_world.add_child(car)
+		car.hide()
+		cars.append(car)
+
+
+func _follow_cars(head: Vector3, heading: Vector3) -> void:
+	if cars.is_empty():
+		return
+	if trail.is_empty() or head.z > trail[0].z + 0.001 or head.distance_to(trail[0]) > 4.0:
+		trail.assign([head])
+	elif head.distance_to(trail[0]) > 0.035:
+		trail.push_front(head)
+	while trail.size() > 2 and trail.back().z > head.z + 15.0:
+		trail.pop_back()
+	for i in cars.size():
+		var car := cars[i]
+		var p := _history(CAR_SPACING * (i + 1), heading)
+		var tail := _history(CAR_SPACING * (i + 1) + 3.48, heading)
+		car.visible = _train.visible
+		car.position = p - Vector3.UP * fall_depth
+		var car_dir := p - tail
+		if car_dir.length_squared() > 0.000001:
+			car.look_at(car.position + car_dir.normalized(), Vector3.UP)
+		if car.get_child_count() > 0:
+			car.get_child(0).transform = suspension.transform
+
+
+func _history(distance: float, heading: Vector3) -> Vector3:
+	for k in range(1, trail.size()):
+		var length := trail[k - 1].distance_to(trail[k])
+		if length >= distance:
+			return trail[k - 1].lerp(trail[k], distance / maxf(length, 0.00001))
+		distance -= length
+	if trail.size() > 1:
+		var seg := trail[-2] - trail[-1]
+		if seg.length_squared() > 0.000001:
+			heading = seg.normalized()
+	return trail[-1] - heading * distance
 
 
 

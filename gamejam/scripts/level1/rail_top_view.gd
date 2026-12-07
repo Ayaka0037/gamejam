@@ -7,7 +7,10 @@ var puzzle_hint: Dictionary = {}
 const Rail = preload("res://scripts/data/rail_sequence.gd")
 const GROUND = preload("res://assets/sprites/bg/bg_ground_tile_3d.png")
 const MAP_FONT: Font = preload("res://assets/fonts/KeinanMaruPopJP.ttf")
+const B1Art = preload("res://scripts/level1/b1_art.gd")
 
+var corridor_source: RefCounted
+var choices := {}
 var sections: Array[Dictionary] = []
 var route: Array[Dictionary] = []
 var gaps: Dictionary = {}
@@ -23,8 +26,20 @@ var selected := ""
 
 func _draw() -> void:
 	if mouse_filter == MOUSE_FILTER_IGNORE:
-		draw_texture_rect(preload("res://assets/paint/A35.png"),Rect2(Vector2.ZERO,size),false)
-		draw_texture_rect(preload("res://assets/paint/A38.png"),Rect2(Vector2.ZERO,size),false)
+		var unit := size / Vector2(142.0, 122.0)
+		var t71 := B1Art.tex("orig71")
+		var t69 := B1Art.tex("orig69")
+		var t68 := B1Art.tex("orig68")
+		if t71 != null or t69 != null or t68 != null:
+			if t71 != null:
+				draw_texture_rect(t71, Rect2(Vector2(5, 11) * unit, Vector2(130, 105) * unit), false)
+			if t69 != null:
+				draw_texture_rect(t69, Rect2(Vector2(-24, -26) * unit, Vector2(199, 181) * unit), false, Color(1, 1, 1, 0.42))
+			if t68 != null:
+				draw_texture_rect(t68, Rect2(Vector2(5, 4) * unit, Vector2(132, 113) * unit), false)
+		else:
+			draw_texture_rect(preload("res://assets/paint/A35.png"), Rect2(Vector2.ZERO, size), false)
+			draw_texture_rect(preload("res://assets/paint/A38.png"), Rect2(Vector2.ZERO, size), false)
 	else:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#111d29"))
 	var depth := _depth()
@@ -43,6 +58,8 @@ func _draw() -> void:
 		var id := Rail.section_id(section)
 		var is_gap := gaps.has(id)
 		if is_gap:
+			if corridor_source != null and not editor:
+				continue
 			var band_key := "%d:%d" % [int(section.start), int(section.end)]
 			if not drawn_gap_bands.has(band_key):
 				drawn_gap_bands[band_key] = true
@@ -79,11 +96,37 @@ func _draw() -> void:
 		for index in range(1, count + 1):
 			var t := lerpf(a, b, float(index) / count)
 			var point := _point(Rail.rail_point(section, t, speed_mps), depth, scale)
-			if not _is_cut((t_prev + t) * 0.5):
+			if not _crosses_cut(t_prev, t) and (corridor_source == null or corridor_source.mode_at(t) != "free"):
 				draw_line(previous, point, color,
 					maxf(1.5, minf(scale * 0.69, 10.0)), true)
 			t_prev = t
 			previous = point
+	if corridor_source != null:
+		for mode: Dictionary in corridor_source.modes:
+			if mode.kind != "free":
+				continue
+			var lo := maxf(depth.x, float(mode.start))
+			var hi := minf(depth.y, float(mode.end))
+			if hi <= lo:
+				continue
+			var c: Dictionary = corridor_source.corridor(lo, choices)
+			if c.is_empty():
+				continue
+			var steps := maxi(2, ceili((hi - lo) / 0.06))
+			for offset in [-1, 0, 1]:
+				var points := PackedVector2Array()
+				for i in range(steps + 1):
+					var t := lerpf(lo, hi, float(i) / steps)
+					var x := Rail.corridor_x(c, int(c.center) + offset, t)
+					var p := _point(Vector3(x, 0.0, -t * speed_mps), depth, scale)
+					if _is_cut(t):
+						if points.size() > 1:
+							draw_polyline(points, Color("#b2d0dd"), 1.8, true)
+						points.clear()
+					else:
+						points.append(p)
+				if points.size() > 1:
+					draw_polyline(points, Color("#b2d0dd"), 1.8, true)
 	if editor:
 		for event_point: Dictionary in event_points:
 			var world: Vector3 = event_point.position
@@ -104,7 +147,22 @@ func _draw() -> void:
 	if Rect2(Vector2.ZERO, size).has_point(marker):
 		if editor:
 			draw_line(Vector2(12.0, marker.y), Vector2(size.x - 12.0, marker.y), Color("#e5bc6a88"), 1.0, true)
-		draw_circle(marker, 5.0 if editor else 3.5, Color("#f7cb79"), true, -1, true)
+			draw_circle(marker, 5.0, Color("#f7cb79"), true, -1, true)
+		else:
+			var t66 := B1Art.tex("orig66")
+			if t66 != null:
+				draw_texture_rect(t66, Rect2(marker - Vector2(10, 11), Vector2(20, 22)), false)
+			else:
+				draw_circle(marker, 3.5, Color("#f7cb79"), true, -1, true)
+
+
+func _crosses_cut(a: float, b: float) -> bool:
+	if gaps.is_empty():
+		return false
+	for section: Dictionary in sections:
+		if gaps.has(Rail.section_id(section)) and b > int(section.start) * Rail.STEP and a < Rail.section_end(section):
+			return true
+	return false
 
 
 func _is_cut(time: float) -> bool:
@@ -160,6 +218,9 @@ func _zoom(y: float, factor: float) -> void:
 
 
 func _depth() -> Vector2:
+	if corridor_source != null and not editor:
+		var now := -cursor.z / speed_mps
+		return Vector2(now - 3.0, now + 3.0)
 	var span := maxf(0.1, duration) if not editor or full_map else minf(duration, 8.0)
 	if editor and _zoom_span > 0:
 		span = minf(duration, _zoom_span)
@@ -173,5 +234,7 @@ func _world_scale(span: float) -> float:
 
 
 func _point(world: Vector3, depth: Vector2, scale: float) -> Vector2:
+	if corridor_source != null and not editor:
+		return size * 0.5 + Vector2(world.x - cursor.x, world.z - cursor.z).rotated(0.28) * scale
 	return Vector2(size.x * 0.5 + world.x * scale, 10.0 + (-world.z - depth.x * speed_mps) * scale)
 

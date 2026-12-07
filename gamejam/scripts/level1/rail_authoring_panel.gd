@@ -1420,6 +1420,7 @@ func _build_camera(pane: Control) -> void:
 	_label(pane, "左键绕车头 · 双指捏合变焦 · Shift + 双指滑动平移")
 	_frame_status = _label(pane, "")
 	var nav := _row(pane)
+	_button(nav, "行车原画预设", _b1_pose)
 	_button(nav, "上一帧", _step_key.bind(-1))
 	_button(nav, "下一帧", _step_key.bind(1))
 	_button(nav, "−", _zoom_camera.bind(3.0))
@@ -1731,4 +1732,13 @@ func _spin(parent: Control, low: float, high: float, step: float, value: float) 
 	box.value = value
 	parent.add_child(box)
 	return box
+
+
+func _b1_pose() -> void:
+	if chart == null:
+		return
+	manual_pose = Vector3(-160.0, 34.0, 55.0)
+	manual_pan = Vector2(-0.35, -1.64)
+	_apply_key()
+	page_changed.emit()
 

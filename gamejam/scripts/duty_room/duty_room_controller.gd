@@ -144,7 +144,10 @@ var _prev_mouse_pos := Vector2.ZERO
 var _has_prev_mouse := false
 var _pet_squash := 0.0
 var _pet_squash_target := 0.0
+var _pet_head_sfx_cooldown := 0.0
 var _pose_base_y := 645.0
+var _sfx_players: Dictionary = {}
+var _sfx_streams: Dictionary = {}
 @onready var dialogue = $GalgameDialogueOverlay
 
 func _phone(id:int) -> TextureRect:
@@ -300,8 +303,11 @@ func _ready() -> void:
 	move_child(right_bar_controls, dialogue.get_index())
 	var frame_border := paint(right_bar_controls,"B85")
 	frame_border.mouse_filter = MOUSE_FILTER_IGNORE
-	icon(right_bar_controls,"bulb","提示",Rect2(942,45,65,83),func():hint_page.show())
+	icon(right_bar_controls,"bulb","提示",Rect2(942,45,65,83),func():
+		_play_room_sfx("book_page")
+		hint_page.show())
 	icon(right_bar_controls,"shop","商店",Rect2(940,159,83,40),func():
+		_play_room_sfx("book_page")
 		if shop_page.visible:
 			if shop_page.has_method("close_animated"):
 				shop_page.close_animated()
@@ -363,7 +369,9 @@ func _ready() -> void:
 	hint_page = overlay()
 	blend(paint(hint_page,"B87"),"hard")
 	paint(hint_page,"B88")
-	hit(hint_page,"关闭",Rect2(930,35,90,105),hint_page.hide)
+	hit(hint_page,"关闭",Rect2(930,35,90,105),func():
+		_play_room_sfx("book_page")
+		hint_page.hide())
 	settings = settings_page()
 	exit_page = _message("退出", "", true)
 	missing_level2_modal = _build_missing_level2_modal()
@@ -677,11 +685,16 @@ func _process(delta:float):
 		left_pressed = pressed_now
 		_refresh_cursor()
 	# 摸头变形：仅在头上半部分区域向下移动/压动时，整体贴图以底部为轴轻微下压
+	if _pet_head_sfx_cooldown > 0.0:
+		_pet_head_sfx_cooldown = maxf(0.0, _pet_head_sfx_cooldown - delta)
 	var head_top := Rect2(head.position, Vector2(head.size.x, head.size.y * 0.55))
 	var in_head_top := hovered and head_top.has_point(pos)
 	if in_head_top:
 		if dy > 0.25:
 			_pet_squash_target = clampf(_pet_squash_target + dy * 0.018, 0.0, 1.0)
+			if _pet_head_sfx_cooldown <= 0.0:
+				_play_room_sfx("pet_head", -5.0)
+				_pet_head_sfx_cooldown = 0.48
 		elif pressed_now:
 			_pet_squash_target = maxf(_pet_squash_target, 0.48)
 		else:
@@ -1097,6 +1110,7 @@ func _ring() -> void:
 	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
 		return
 	phone_state = Phone.RINGING
+	_play_room_sfx("phone_ring", -4.0)
 	set_arrow_target("phone", false)
 	_record_dialogue_event("repeatable", "ring_slot_%d" % selected_slot)
 
@@ -1152,6 +1166,8 @@ func _open_phone_dialogue_for_slot(slot: int) -> void:
 func _advance_phone() -> void:
 	if phone_state == Phone.RINGING:
 		phone_state = Phone.TALKING
+		_stop_room_sfx("phone_ring")
+		_play_room_sfx("phone_hint", -4.0)
 		handset_dragging = false
 		set_arrow_target("none", false)
 		# 先伸手拿电话（30），再切换接电话立绘（31）
@@ -1184,6 +1200,7 @@ func _advance_phone() -> void:
 		if not is_inside_tree():
 			return
 		get_tree().set_meta("shift_slot", selected_slot)
+		get_tree().set_meta("first_departure", int(progress.get("story_round", 1)) == 1)
 		Input.set_custom_mouse_cursor(null)
 		fade_to(DRIVE)
 
@@ -1394,6 +1411,9 @@ func _think() -> void:
 		return
 	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
 		return
+	if _pet_head_sfx_cooldown <= 0.0:
+		_play_room_sfx("pet_head", -5.0)
+		_pet_head_sfx_cooldown = 0.25
 	_record_dialogue_event("repeatable", "monologue_click")
 	# 若当前已经出现对话，再点击角色关闭对话并等待下一次点击
 	if monologue.visible:
@@ -1430,7 +1450,44 @@ func _drag_handset(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and handset_dragging:
 		handset.position = (handset.position+event.relative).clamp(handset_home-Vector2(4,32),handset_home+Vector2(33,30))
 
+func _play_room_sfx(sfx_id: String, volume_db: float = -4.0) -> void:
+	if not is_inside_tree():
+		return
+	var stream: AudioStream = null
+	if _sfx_streams.has(sfx_id):
+		stream = _sfx_streams[sfx_id]
+	else:
+		var path := "res://assets/audio/sfx/%s.wav" % sfx_id
+		stream = AudioClockScript.load_audio_from_any_path(path)
+		if stream == null and ResourceLoader.exists(path, "AudioStream"):
+			stream = ResourceLoader.load(path, "AudioStream") as AudioStream
+		_sfx_streams[sfx_id] = stream
+	if stream == null:
+		return
+	var player: AudioStreamPlayer = _sfx_players.get(sfx_id)
+	if player == null or not is_instance_valid(player):
+		player = AudioStreamPlayer.new()
+		player.name = "RoomSfx_%s" % sfx_id
+		add_child(player)
+		_sfx_players[sfx_id] = player
+	if AudioServer.get_bus_index("SFX") >= 0:
+		player.bus = "SFX"
+	player.stream = stream
+	player.volume_db = volume_db
+	player.play()
+
+func _stop_room_sfx(sfx_id: String) -> void:
+	var player: AudioStreamPlayer = _sfx_players.get(sfx_id)
+	if player != null and is_instance_valid(player):
+		player.stop()
+
 func _exit_tree() -> void:
+	for player in _sfx_players.values():
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
+	_sfx_players.clear()
+	_sfx_streams.clear()
 	if _autosave_listener.is_valid():
 		Progress.remove_auto_save_listener(_autosave_listener)
 	Input.set_custom_mouse_cursor(null)

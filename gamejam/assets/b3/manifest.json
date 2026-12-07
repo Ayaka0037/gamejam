@@ -1,0 +1,478 @@
+{
+  "source_psd": "C:\\Users\\乔凡\\Downloads\\主要看第三大关相对位置.psd",
+  "canvas_size": [
+    4501,
+    2285
+  ],
+  "group": "第三大关",
+  "layers": [
+    {
+      "filename": "bg_0.png",
+      "group": "背景。注意背景在玩之中逐渐变颜色，玩完就变成青色了。",
+      "layer_name": "图层 108",
+      "bbox": [
+        688,
+        457,
+        2542,
+        1787
+      ],
+      "size": [
+        1854,
+        1330
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "bg_1.png",
+      "group": "背景。注意背景在玩之中逐渐变颜色，玩完就变成青色了。",
+      "layer_name": "图层 112",
+      "bbox": [
+        695,
+        470,
+        2544,
+        1777
+      ],
+      "size": [
+        1849,
+        1307
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "bg_2.png",
+      "group": "背景。注意背景在玩之中逐渐变颜色，玩完就变成青色了。",
+      "layer_name": "图层 113",
+      "bbox": [
+        695,
+        475,
+        2555,
+        1780
+      ],
+      "size": [
+        1860,
+        1305
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "hop_turn.png",
+      "group": "1，跳房子",
+      "layer_name": "会转弯",
+      "bbox": [
+        974,
+        990,
+        2063,
+        1485
+      ],
+      "size": [
+        1089,
+        495
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "hop_forward.png",
+      "group": "1，跳房子",
+      "layer_name": "向前",
+      "bbox": [
+        1921,
+        1056,
+        2063,
+        1268
+      ],
+      "size": [
+        142,
+        212
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "hop_layer117_a.png",
+      "group": "1，跳房子",
+      "layer_name": "图层 117",
+      "bbox": [
+        891,
+        653,
+        2333,
+        881
+      ],
+      "size": [
+        1442,
+        228
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.LINEAR_BURN",
+      "opacity": 255
+    },
+    {
+      "filename": "hop_layer117_b.png",
+      "group": "1，跳房子",
+      "layer_name": "图层 117",
+      "bbox": [
+        895,
+        653,
+        2330,
+        879
+      ],
+      "size": [
+        1435,
+        226
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 209
+    },
+    {
+      "filename": "hop_grid.png",
+      "group": "1，跳房子",
+      "layer_name": "每向前一次，转个弯。最后三步走回初始的位置",
+      "bbox": [
+        842,
+        1060,
+        2395,
+        1555
+      ],
+      "size": [
+        1553,
+        495
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "hop_guide.png",
+      "group": "1，跳房子",
+      "layer_name": "指路",
+      "bbox": [
+        1734,
+        941,
+        2283,
+        1172
+      ],
+      "size": [
+        549,
+        231
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "drag_layer122_a.png",
+      "group": "2，拖动",
+      "layer_name": "图层 122",
+      "bbox": [
+        1497,
+        716,
+        2367,
+        1496
+      ],
+      "size": [
+        870,
+        780
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "drag_layer122_b.png",
+      "group": "2，拖动",
+      "layer_name": "图层 122",
+      "bbox": [
+        1500,
+        710,
+        2365,
+        1495
+      ],
+      "size": [
+        865,
+        785
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "drag_border.png",
+      "group": "2，拖动",
+      "layer_name": "边框，有碰撞箱",
+      "bbox": [
+        1492,
+        708,
+        2385,
+        1497
+      ],
+      "size": [
+        893,
+        789
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "drag_piece.png",
+      "group": "2，拖动",
+      "layer_name": "可以拖动，双击之后拉大",
+      "bbox": [
+        1678,
+        810,
+        2192,
+        1044
+      ],
+      "size": [
+        514,
+        234
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "drag_layer125.png",
+      "group": "2，拖动",
+      "layer_name": "图层 125",
+      "bbox": [
+        1158,
+        1331,
+        1861,
+        1590
+      ],
+      "size": [
+        703,
+        259
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_0.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "0",
+      "bbox": [
+        921,
+        753,
+        1433,
+        1611
+      ],
+      "size": [
+        512,
+        858
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_1.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "1",
+      "bbox": [
+        1024,
+        799,
+        1558,
+        1526
+      ],
+      "size": [
+        534,
+        727
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_2.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "2",
+      "bbox": [
+        1139,
+        899,
+        1606,
+        1477
+      ],
+      "size": [
+        467,
+        578
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_3.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "3",
+      "bbox": [
+        877,
+        864,
+        1697,
+        1477
+      ],
+      "size": [
+        820,
+        613
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_4.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "4",
+      "bbox": [
+        876,
+        815,
+        1726,
+        1482
+      ],
+      "size": [
+        850,
+        667
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_5.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "5",
+      "bbox": [
+        1027,
+        786,
+        1637,
+        1453
+      ],
+      "size": [
+        610,
+        667
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_6.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "6",
+      "bbox": [
+        1117,
+        896,
+        1514,
+        1567
+      ],
+      "size": [
+        397,
+        671
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_7.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "7",
+      "bbox": [
+        1064,
+        893,
+        1601,
+        1531
+      ],
+      "size": [
+        537,
+        638
+      ],
+      "visible": false,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_8.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "8，和循环1",
+      "bbox": [
+        1057,
+        821,
+        1717,
+        1553
+      ],
+      "size": [
+        660,
+        732
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_loop1.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "图层 137",
+      "bbox": [
+        1000,
+        796,
+        1728,
+        1536
+      ],
+      "size": [
+        728,
+        740
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "click_loop2.png",
+      "group": "3，点击一下变一下，最后3帧循环",
+      "layer_name": "图层 137",
+      "bbox": [
+        1006,
+        795,
+        1709,
+        1536
+      ],
+      "size": [
+        703,
+        741
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    },
+    {
+      "filename": "progress_ref.png",
+      "group": "第三大关",
+      "layer_name": "标关与进度条示意（图层效果也要复制）",
+      "bbox": [
+        702,
+        360,
+        2603,
+        1725
+      ],
+      "size": [
+        1901,
+        1365
+      ],
+      "visible": true,
+      "blend_mode": "BlendMode.NORMAL",
+      "opacity": 255
+    }
+  ]
+}

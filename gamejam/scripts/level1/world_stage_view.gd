@@ -196,9 +196,15 @@ func sync_orbit(chart: _CHART_DATA, time: float, decisions: Dictionary, contacts
 		_orbit_stage.size = _preview_rect.size
 		_orbit_stage.set_gate(_gate_progress, _startup_gate.visible)
 		_orbit_stage.sync(chart, time, decisions, contacts, preview, lane, _orbit_override, _perspective_config, _pan_override)
-		var side := -1.0 if _lever_state=="left" else (1.0 if _lever_state=="right" else 0.0)
-		small_handle.rotation = side*0.115
-		crew.rotation = side*0.026+0.004*sin(time*chart.rail_sequence.speed_mps*1.8)
+		var side := -1.0 if _lever_state == "left" else (1.0 if _lever_state == "right" else 0.0)
+		var dt := clampf(time - _arm_time, 0.0, 0.1)
+		_arm_time = time
+		_arm_blend = move_toward(_arm_blend, side * 3.0, dt * 21.0)
+		if not _arms.is_empty():
+			var index := clampi(roundi(_arm_blend) + 3, 0, _arms.size() - 1)
+			for i in _arms.size():
+				_arms[i].visible = i == index
+		_stage_actor.position.y = sin(time * chart.rail_sequence.speed_mps * 1.8) * 1.45
 	else:
 		_startup_gate.modulate.a = 1.0
 
@@ -505,6 +511,11 @@ func reset_visuals() -> void:
 	_last_resolved_nodes = {}
 	_last_resolved_props = {}
 	_train_lane = 0
+	_arm_time = 0.0
+	_arm_blend = 0.0
+	if _arms.size() > 3:
+		for i in _arms.size():
+			_arms[i].visible = i == 3
 	_clear_turn()
 	if _orbit_stage != null:
 		_orbit_stage.clear_turn_prediction()
@@ -613,27 +624,38 @@ func _build_train() -> void:
 	_train_layer.add_child(mesh)
 
 
+const B1Art = preload("res://scripts/level1/b1_art.gd")
+var _stage_actor := Node2D.new()
+var _arms: Array[Node2D] = []
+var _arm_time := 0.0
+var _arm_blend := 0.0
+
+
+func _piece(parent: Node2D, id: String, x: int, y: int) -> Sprite2D:
+	var item := _add_sprite(parent, B1Art.tex(id))
+	item.centered = false
+	item.position = Vector2((x - 126) * 1.255, (y - 108) * 1.378) - SWITCHMAN_POSITION
+	item.scale = Vector2(1.255, 1.378)
+	return item
+
+
 func _build_switchman(layer: Node2D) -> void:
 	layer.position = SWITCHMAN_POSITION
-	for id in ["23","24","25","26"]:
-		var part := _add_sprite(layer,load("res://assets/paint/A"+id+".png"))
-		var a: Array = preload("res://scripts/psd_room_art.gd").LAYERS["A"+id]
-		part.position = (Vector2(a[0],a[1])+Vector2(a[2],a[3])*0.5)*(959.0/720)-Vector2(31,0)-SWITCHMAN_POSITION
-		part.scale = Vector2.ONE*(959.0/720)
-		part.modulate.a = a[4]/255.0
-		if id=="25":
-			small_handle = part
-			part.offset.y = -46
-			part.position.y += 46*part.scale.y
-	var idle := _add_sprite(layer,preload("res://assets/paint/actor.png"))
+	layer.add_child(_stage_actor)
+	_piece(_stage_actor, "u102", 780, 516)
+	_piece(_stage_actor, "u101", 768, 512)
+	var idle := _piece(_stage_actor, "body", 820, 385)
 	crew = idle
-	idle.position = Vector2(-212,-160)
-	idle.offset.y = -108
-	idle.position.y += 108*(959.0/720)
-	idle.scale = Vector2.ONE*(959.0/720)
-	for state in ["center","left","right"]:
+	for spec in [[86, 797, 432, 794, 478], [84, 801, 432, 796, 479], [88, 805, 433, 798, 481], [90, 810, 433, 798, 480], [92, 815, 433, 799, 484], [82, 818, 438, 795, 482], [80, 824, 439, 796, 484]]:
+		var pair := Node2D.new()
+		_stage_actor.add_child(pair)
+		_arms.append(pair)
+		pair.visible = spec[0] == 90
+		small_handle = _piece(pair, "u" + str(spec[0] + 1), spec[3], spec[4])
+		_piece(pair, "u" + str(spec[0]), spec[1], spec[2])
+	for state in ["center", "left", "right"]:
 		_lever_textures[state] = idle.texture
-	_switchman_lever = _add_sprite(layer,idle.texture)
+	_switchman_lever = _add_sprite(layer, idle.texture)
 	_switchman_lever.hide()
 
 func _build_props() -> void:
@@ -775,8 +797,8 @@ func _update_train() -> void:
 func _update_track_fx() -> void:
 	_connect_fx.position = _train_layer.position - _props_layer.position
 	_cliff_break.position = _connect_fx.position
-	_cliff_break.visible = _hazard_state == "cliff_fall" and _cliff_break.texture != null
-	_connect_fx.visible = _connect_time_left > 0.0 and _connect_fx.texture != null
+	_cliff_break.visible = false
+	_connect_fx.visible = false
 	var opacity := _connect_time_left / CONNECT_DURATION
 	_connect_fx.modulate = Color(1.0, 1.0, 1.0, opacity)
 	_connect_fx.scale = Vector2.ONE * lerpf(0.68, 0.38, opacity)

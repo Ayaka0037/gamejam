@@ -12,6 +12,7 @@ var _bgm_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
 var _metronome_player: AudioStreamPlayer
 var _sfx_cache: Dictionary[String, AudioStream] = {}
+var _voices := {}
 var _sfx_pending: bool = false
 var _metronome_pending: bool = false
 var _using_fallback_bgm: bool = false
@@ -128,6 +129,8 @@ func stop_and_reset() -> void:
 	_bgm_player.stream_paused = false
 	_bgm_player.stop()
 	_sfx_player.stop()
+	for voice in _voices.values():
+		voice.stop()
 	_sfx_pending = false
 	stop_metronome_tick()
 
@@ -209,6 +212,17 @@ func play_sfx(sfx_id: String) -> void:
 	var stream: AudioStream = _get_or_create_sfx(sfx_id)
 	if stream == null:
 		return
+	if is_inside_tree():
+		var voice: AudioStreamPlayer = _voices.get(sfx_id)
+		if voice == null:
+			voice = AudioStreamPlayer.new()
+			add_child(voice)
+			voice.stream = stream
+			voice.volume_db = -5.0
+			_voices[sfx_id] = voice
+		if AudioServer.get_bus_index("SFX") >= 0: voice.bus = "SFX"
+		voice.play()
+		return
 	if AudioServer.get_bus_index("SFX") >= 0: _sfx_player.bus = "SFX"
 	_sfx_player.stream = stream
 	if _sfx_player.is_inside_tree():
@@ -217,9 +231,7 @@ func play_sfx(sfx_id: String) -> void:
 		_sfx_pending = true
 
 
-func play_metronome_tick(is_accent: bool, volume_db: float = -4.0, calibration := false) -> void:
-	if not calibration and not _using_fallback_bgm:
-		return
+func play_metronome_tick(is_accent: bool, volume_db: float = -4.0, _calibration := false) -> void:
 	_ensure_players()
 	var sfx_id: String = "metronome_accent" if is_accent else "metronome_tick"
 	var stream: AudioStream = _get_or_create_sfx(sfx_id)
@@ -249,6 +261,10 @@ func _get_or_create_sfx(sfx_id: String) -> AudioStream:
 	var is_metronome: bool = false
 	var metronome_gain: float = 1.0
 	match sfx_id:
+		"cliff", "rose", "mirror", "cat1", "cat2", "cat3", "cat4", "cat5", \
+		"book_page", "book_page2", "phone_hint", "phone_ring", "dialogue_type", \
+		"pet_head", "train_pass", "light_fx", "light_bg2":
+			pass
 		"start":
 			frequency = 330.0
 			duration = 0.22
@@ -290,15 +306,20 @@ func _get_or_create_sfx(sfx_id: String) -> AudioStream:
 		_:
 			return null
 	var base_path := "res://assets/audio/sfx/%s" % sfx_id
-	var stream: AudioStream = _ASSET_PROVIDER.load_audio(base_path + ".wav")
+	var stream: AudioStream = load_audio_from_any_path(base_path + ".wav")
+	if stream == null:
+		stream = _ASSET_PROVIDER.load_audio(base_path + ".wav")
+	if stream == null:
+		stream = load_audio_from_any_path(base_path + ".ogg")
 	if stream == null:
 		stream = _ASSET_PROVIDER.load_audio(base_path + ".ogg")
 	if stream == null:
 		if is_metronome:
 			stream = _make_metronome_sfx(frequency, duration, metronome_gain)
-		else:
+		elif duration > 0.0:
 			stream = _make_sfx(frequency, duration, sweep)
-	_sfx_cache[sfx_id] = stream
+	if stream != null:
+		_sfx_cache[sfx_id] = stream
 	return stream
 
 
@@ -434,3 +455,13 @@ func _make_wav(data: PackedByteArray) -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+
+
+func _exit_tree() -> void:
+	for child in get_children():
+		if child is AudioStreamPlayer:
+			child.stream_paused = false
+			child.stop()
+			child.stream = null
+	_voices.clear()
+	_sfx_cache.clear()

@@ -4,6 +4,7 @@ extends Control
 signal slot_config_changed()
 
 const Rules = preload("res://scripts/core/judgment_rules.gd")
+const ArtB1 = preload("res://scripts/level1/b1_art.gd")
 
 const SLOTS_SIZE: Vector2 = Vector2(460.0, 140.0)
 const SLOT_COUNT: int = 4
@@ -301,34 +302,57 @@ func _reload_icon_textures() -> void:
 var sinking := false
 var lift := 0.0
 var movement: Tween
-func present(active:bool):
-	if active == (visible and not sinking): return
-	if not active and sinking: return
-	if movement: movement.kill()
+var half_beat := 0.22
+
+
+func present(active: bool) -> void:
+	if active == (visible and not sinking):
+		return
+	if not active and sinking:
+		return
+	if movement:
+		movement.kill()
 	sinking = not active
 	show()
 	movement = create_tween()
-	if sinking: movement.tween_interval(0.14)
-	movement.tween_method(_lift,lift,1.0 if active else 0.0,0.22)
-	if sinking: movement.tween_callback(hide)
+	movement.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	movement.tween_method(_lift, lift, 1.0 if active else 0.0, half_beat)
+	if sinking:
+		movement.tween_callback(hide)
 
-func _lift(value:float):
+
+func _lift(value: float) -> void:
 	lift = value
+	modulate.a = value
 	queue_redraw()
 
+
 func _draw() -> void:
-	draw_set_transform(Vector2(0,(1-lift)*size.y),0,size/Vector2(866,164))
-	draw_texture(preload("res://assets/paint/slots.png"),Vector2(0,48))
-	var x := 125+(_active_slot-1)*205
-	draw_texture(preload("res://assets/paint/needle.png"),Vector2(x-17,19 if sinking else 0))
-	if sinking:
-		draw_texture_rect_region(preload("res://assets/paint/slots.png"),Rect2(x-76,57,152,82),Rect2(x-76,9,152,82),Color(1.55,1.55,1.55))
-	for index in 4:
-		var label := str(index+1)
-		if rail_candidates.size()==4:
-			var shape:String = rail_candidates[_slot_order[index]-1]
-			label += " "+{"left":"左","right":"右","straight":"直","s_left":"左 S","s_right":"右 S"}.get(shape,shape)
-		draw_string(get_theme_default_font(),Vector2(52+index*205,107),label,HORIZONTAL_ALIGNMENT_CENTER,145,22,Color("#232d3a"))
+	draw_set_transform(Vector2(0.0, (1.0 - lift) * size.y), 0.0, size / Vector2(811.0, 177.0))
+	var slots4_tex: Texture2D = ArtB1.tex("slots4")
+	if slots4_tex != null:
+		draw_texture(slots4_tex, Vector2(0.0, 62.0))
+	var at := clampi(_active_slot - 1, 0, 3)
+	var centers := [343.0, 541.0, 740.0, 938.0]
+	var pointer_tex: Texture2D = ArtB1.tex("pointer")
+	if pointer_tex != null:
+		draw_texture(pointer_tex, Vector2(155.0 + centers[at] - 343.0, 0.0))
+	for j in 4:
+		var id := _slot_order[j] - 1
+		var icon: Texture2D = ArtB1.tex("choice" + str(id))
+		if _slot_texture_paths[j] != DEFAULT_ICON_PATHS[id]:
+			var custom := get_slot_texture(j)
+			if custom != null:
+				icon = custom
+		if icon == null:
+			continue
+		var src := icon.get_size()
+		if src.x <= 0.0 or src.y <= 0.0:
+			continue
+		var dims: Vector2 = src * minf(170.0 / src.x, 56.0 / src.y)
+		var shift: float = [305.0, 457.0, 650.0, 845.0][id] - centers[id]
+		var center := Vector2(centers[j] - 215.0 + shift + src.x * 0.5, 111.0)
+		draw_texture_rect(icon, Rect2(center - dims * 0.5, dims), false, Color.WHITE if j == at else Color(0.83, 0.83, 0.83, 0.87))
 
 static func _load_tex(res_path: String) -> Texture2D:
 	if res_path.begins_with("res://") and ResourceLoader.exists(res_path):

@@ -5,6 +5,7 @@ signal mood_changed(mood: String)
 signal node_changed(node: Dictionary)
 
 const Progress = preload("res://scripts/core/progress_store.gd")
+const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const CHARACTERS_PER_SECOND := 32.0
 const DIALOGUE_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const DIALOGUE_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
@@ -43,6 +44,8 @@ var _history_scroll: ScrollContainer
 var _history_entries: VBoxContainer
 var _dialogue_panel: Panel
 var _dev_skip_hint: Label
+var _sfx_players: Dictionary = {}
+var _sfx_streams: Dictionary = {}
 
 
 func _ready() -> void:
@@ -141,11 +144,14 @@ func advance() -> void:
 	if typing:
 		_finish_line()
 	elif not pages.is_empty():
+		_play_sfx("book_page2")
 		_next_page()
 	elif not _node.has("choices"):
 		if _node.has("next"):
+			_play_sfx("book_page2")
 			_show_node(_node["next"])
 		else:
+			_play_sfx("book_page2")
 			_end(_node.get("action", _episode["default_end_action"]))
 
 
@@ -294,6 +300,7 @@ func _finish_line() -> void:
 
 
 func _choose(choice: Dictionary) -> void:
+	_play_sfx("book_page2")
 	history.append({"speaker": "选择", "text": choice["label"]})
 	grab_focus()
 	_show_node(choice["next"])
@@ -477,3 +484,39 @@ static func skin_button(button: Button) -> void:
 	button.add_theme_stylebox_override("hover_pressed", panel_skin(Color("#49654f"), Color("#bdceaa")))
 	button.add_theme_stylebox_override("disabled", panel_skin(Color("#28302e"), Color("#484f49")))
 	button.add_theme_stylebox_override("focus", panel_skin(Color.TRANSPARENT, Color("#e8d4a0")))
+
+
+func _play_sfx(sfx_id: String, volume_db: float = -6.0) -> void:
+	if not is_inside_tree():
+		return
+	var stream: AudioStream = null
+	if _sfx_streams.has(sfx_id):
+		stream = _sfx_streams[sfx_id]
+	else:
+		var path := "res://assets/audio/sfx/%s.wav" % sfx_id
+		stream = AudioClockScript.load_audio_from_any_path(path)
+		if stream == null and ResourceLoader.exists(path, "AudioStream"):
+			stream = ResourceLoader.load(path, "AudioStream") as AudioStream
+		_sfx_streams[sfx_id] = stream
+	if stream == null:
+		return
+	var player: AudioStreamPlayer = _sfx_players.get(sfx_id)
+	if player == null or not is_instance_valid(player):
+		player = AudioStreamPlayer.new()
+		player.name = "DialogueSfx_%s" % sfx_id
+		add_child(player)
+		_sfx_players[sfx_id] = player
+	if AudioServer.get_bus_index("SFX") >= 0:
+		player.bus = "SFX"
+	player.stream = stream
+	player.volume_db = volume_db
+	player.play()
+
+
+func _exit_tree() -> void:
+	for player in _sfx_players.values():
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
+	_sfx_players.clear()
+	_sfx_streams.clear()

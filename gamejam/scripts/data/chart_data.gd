@@ -31,6 +31,7 @@ const VALID_TRACK_PROP_TYPES: PackedStringArray = [
 	"mirror_split",
 	"mirror_return",
 	"station",
+	"decor",
 ]
 
 const VALID_MIRROR_DIRS: PackedStringArray = [
@@ -263,7 +264,7 @@ static func default_prop_hit_score(prop_type: String) -> int:
 			return 50
 		"weed":
 			return 50
-		"mirror_split", "mirror_return", "station":
+		"mirror_split", "mirror_return", "station", "decor":
 			return 0
 		_:
 			return 50

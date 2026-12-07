@@ -11,8 +11,10 @@ signal save_requested(chart: Chart)
 signal bgm_imported(stream: AudioStream)
 signal perspective_changed(config: PerspectiveMathLib.PerspectiveConfig)
 signal event_preview_requested(event_data: Dictionary)
+signal guide_preview_requested(lines: String)
 
 const RailAuthoring = preload("res://scripts/level1/rail_authoring_panel.gd")
+const TutorialGuideOverlay = preload("res://scripts/level1/tutorial_guide_overlay.gd")
 var _rail_panel: Control
 var _camera_input: Control
 var _top_view: Control
@@ -140,7 +142,16 @@ const MIRROR_DIR_IDS: PackedStringArray = Chart.VALID_MIRROR_DIRS
 const MIRROR_DIR_LABELS: PackedStringArray = ["左分裂 (left)", "右分裂 (right)"]
 const MIRROR_ACCEPT_IDS: PackedStringArray = Chart.VALID_MIRROR_ACCEPTS
 const MIRROR_ACCEPT_LABELS: PackedStringArray = ["实体车 (entity)", "镜像车 (mirror)"]
-const TRACK_PROP_IDS: PackedStringArray = Chart.VALID_TRACK_PROP_TYPES
+const TRACK_PROP_IDS: PackedStringArray = [
+	"weed",
+	"bat",
+	"cat",
+	"rose",
+	"mirror_split",
+	"mirror_return",
+	"station",
+	"decor",
+]
 const TRACK_PROP_LABELS: PackedStringArray = [
 	"杂草 (+)",
 	"蝙蝠 (-)",
@@ -149,6 +160,7 @@ const TRACK_PROP_LABELS: PackedStringArray = [
 	"镜子门·分裂",
 	"镜子门·回归",
 	"车站",
+	"装饰",
 ]
 const TRACK_PROP_SHORT_LABELS: Dictionary = {
 	"weed": "杂草",
@@ -158,6 +170,7 @@ const TRACK_PROP_SHORT_LABELS: Dictionary = {
 	"mirror_split": "镜·分裂",
 	"mirror_return": "镜·回归",
 	"station": "车站",
+	"decor": "装饰",
 }
 const TRACK_PROP_COLORS: Dictionary = {
 	"weed": Color(0.36, 0.95, 0.48, 1.0),
@@ -167,6 +180,7 @@ const TRACK_PROP_COLORS: Dictionary = {
 	"mirror_split": Color(0.30, 0.90, 1.0, 1.0),
 	"mirror_return": Color(0.66, 0.52, 1.0, 1.0),
 	"station": Color(1.0, 0.88, 0.36, 1.0),
+	"decor": Color(0.56, 0.88, 0.78, 1.0),
 }
 
 
@@ -773,6 +787,10 @@ var _routes_btn: Button
 var _mode_btn: Button
 var _events_btn: Button
 var _camera_btn: Button
+var _guide_btn: Button
+var _guide_panel: PanelContainer
+var _guide_text: TextEdit
+var _guide_status_label: Label
 var _bind_save_btn: Button
 var _bottom_panel: PanelContainer
 var _advanced_legacy_btn: Button
@@ -931,6 +949,8 @@ func set_editor_active(active: bool) -> void:
 	if not active:
 		_is_playing = false
 		set_perspective_tool_open(false)
+		if _guide_panel != null:
+			_guide_panel.visible = false
 	visible = active
 	_on_visibility_changed()
 	_refresh_ui()
@@ -1524,6 +1544,7 @@ func _build_ui() -> void:
 
 	_build_top_toolbar()
 	_build_perspective_panel()
+	_build_guide_panel()
 	_build_bottom_dock()
 	_top_view = RailTopView.new()
 	_top_view.editor = true
@@ -1670,6 +1691,11 @@ func _build_top_toolbar() -> void:
 	_camera_btn = _make_button("运镜", Color("#514875"), 40.0)
 	_camera_btn.pressed.connect(func() -> void: _rail_panel.show_page(2))
 	row.add_child(_camera_btn)
+	_guide_btn = _make_button("首次引导", Color("#3e5c4a"), 66.0)
+	_guide_btn.name = "FirstGuideButton"
+	_guide_btn.tooltip_text = "编辑与预览首次出车引导对白"
+	_guide_btn.pressed.connect(_toggle_guide_panel)
+	row.add_child(_guide_btn)
 
 	_status_label = _make_label("Space播放 | ←/→微调 | Q左/E右 | 1~4槽", 12, STATUS_NORMAL_COLOR)
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1773,9 +1799,109 @@ func _add_persp_slider(parent: VBoxContainer, label_txt: String, field: String, 
 	_persp_sliders[field] = {"slider": sl, "label": val_l}
 
 
+func _build_guide_panel() -> void:
+	_guide_panel = PanelContainer.new()
+	_guide_panel.name = "FirstGuideEditorPanel"
+	_guide_panel.position = Vector2(14.0, TOP_BAR_HEIGHT + 12.0)
+	_guide_panel.custom_minimum_size = Vector2(440.0, 310.0)
+	_guide_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_guide_panel.visible = false
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.05, 0.11, 0.16, 0.96)
+	st.border_color = Color(0.45, 0.82, 0.68, 0.92)
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(6)
+	_guide_panel.add_theme_stylebox_override("panel", st)
+	add_child(_guide_panel)
+
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 12)
+	pad.add_theme_constant_override("margin_right", 12)
+	pad.add_theme_constant_override("margin_top", 10)
+	pad.add_theme_constant_override("margin_bottom", 10)
+	_guide_panel.add_child(pad)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	pad.add_child(vbox)
+
+	vbox.add_child(_make_label("首次引导 · 每行一句（与歌曲、谱面无关）", 13, Color(0.60, 0.90, 0.84, 1.0)))
+
+	_guide_text = TextEdit.new()
+	_guide_text.name = "FirstGuideTextEdit"
+	_guide_text.custom_minimum_size = Vector2(416.0, 200.0)
+	_guide_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_guide_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_guide_text.text = TutorialGuideOverlay.load_guide_lines()
+	vbox.add_child(_guide_text)
+
+	_guide_status_label = _make_label("编辑后点击保存引导，或点击预览入场查看效果。", 12, Color(0.95, 0.85, 0.56, 1.0))
+	_guide_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_guide_status_label)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(btn_row)
+
+	var preview_btn := _make_button("预览入场", Color(0.20, 0.50, 0.62, 0.96), 88.0)
+	preview_btn.name = "PreviewGuideButton"
+	preview_btn.pressed.connect(_on_preview_guide_pressed)
+	btn_row.add_child(preview_btn)
+
+	var save_btn := _make_button("保存引导", Color(0.16, 0.54, 0.38, 0.96), 88.0)
+	save_btn.name = "SaveGuideButton"
+	save_btn.pressed.connect(_on_save_guide_pressed)
+	btn_row.add_child(save_btn)
+
+	var close_btn := _make_button("关闭", Color(0.32, 0.36, 0.44, 0.96), 64.0)
+	close_btn.pressed.connect(func() -> void:
+		if _guide_panel != null:
+			_guide_panel.visible = false)
+	btn_row.add_child(close_btn)
+
+
+func _toggle_guide_panel() -> void:
+	if _guide_panel == null:
+		return
+	var next_open := not _guide_panel.visible
+	if next_open:
+		set_perspective_tool_open(false)
+		_guide_text.text = TutorialGuideOverlay.load_guide_lines()
+		_guide_status_label.text = "编辑后点击保存引导，或点击预览入场查看效果。"
+	_guide_panel.visible = next_open
+
+
+func _on_save_guide_pressed() -> void:
+	if _guide_text == null or _guide_status_label == null:
+		return
+	var raw := _guide_text.text.strip_edges()
+	if raw.is_empty():
+		_guide_status_label.text = "请至少保留一句对白。"
+		return
+	var err := TutorialGuideOverlay.save_guide_lines(raw)
+	if err == OK:
+		_guide_status_label.text = "已保存首次出车引导。"
+		set_status_message("已保存首次出车引导。", false)
+	else:
+		_guide_status_label.text = "未保存，请检查目录权限。"
+		set_status_message("首次出车引导保存失败。", true)
+
+
+func _on_preview_guide_pressed() -> void:
+	if _guide_text == null or _guide_status_label == null:
+		return
+	var lines := _guide_text.text.strip_edges()
+	if lines.is_empty():
+		_guide_status_label.text = "请输入要预览的对白。"
+		return
+	_guide_panel.visible = false
+	guide_preview_requested.emit(lines)
+
+
 func _build_bottom_dock() -> void:
 	_bottom_panel = PanelContainer.new()
 	_bottom_panel.name = "BottomDock"
+	_bottom_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_bottom_panel.position = Vector2(0.0, VIEWPORT_SIZE.y - BOTTOM_BAR_HEIGHT)
 	_bottom_panel.size = Vector2(VIEWPORT_SIZE.x, BOTTOM_BAR_HEIGHT)
 	_bottom_panel.mouse_filter = Control.MOUSE_FILTER_STOP

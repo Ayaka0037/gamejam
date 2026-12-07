@@ -4,6 +4,7 @@ extends Control
 const Chart = preload("res://scripts/data/chart_data.gd")
 const Rules = preload("res://scripts/core/judgment_rules.gd")
 const AssetProviderLib = preload("res://scripts/core/asset_provider.gd")
+const ArtB1 = preload("res://scripts/level1/b1_art.gd")
 
 const CHART_SIZE: Vector2 = Vector2(220.0, 560.0)
 const ASSET_DIR: String = "res://assets/sprites/ui/chart/"
@@ -82,23 +83,39 @@ func reset_state() -> void:
 
 
 func _draw() -> void:
-	draw_set_transform(Vector2.ZERO,0,size/Vector2(162,454))
-	draw_texture(preload("res://assets/paint/A45.png"),Vector2(8,9))
-	draw_texture(preload("res://assets/paint/chart.png"),Vector2.ZERO)
-	draw_texture(preload("res://assets/paint/A46.png"),Vector2(76,3))
-	draw_texture(preload("res://assets/paint/A54.png"),Vector2(6,375))
-	var lit := [0.5,0.5]
+	var ratio := size / Vector2(155.0, 438.0)
+	draw_set_transform(Vector2.ZERO, 0.0, ratio)
+	var chart_fill: Texture2D = ArtB1.tex("chart_fill")
+	if chart_fill != null:
+		draw_texture(chart_fill, Vector2(7.0, 8.0))
+	var chart_rim: Texture2D = ArtB1.tex("chart_rim")
+	if chart_rim != null:
+		draw_texture(chart_rim, Vector2.ZERO)
+	var orig53: Texture2D = ArtB1.tex("orig53")
+	if orig53 != null:
+		draw_texture(orig53, Vector2(172.0, 15.0))
+	var orig49: Texture2D = ArtB1.tex("orig49")
+	if orig49 != null:
+		draw_texture(orig49, Vector2(7.0, 365.0))
+	var lit := [0.5, 0.5]
 	for note: VisibleNote in _visible_notes:
-		var left := note.direction=="left"
-		var y := lerpf(22,371,note.progress)
-		draw_set_transform(Vector2(44 if left else 118,y)*size/Vector2(162,454),0,Vector2(1 if left else -1,1)*size/Vector2(162,454))
-		draw_texture(preload("res://assets/paint/note.png"),Vector2(-37,-29))
-		if note.progress >= 0.86: lit[0 if left else 1] = 1.0
-	draw_set_transform(Vector2.ZERO,0,size/Vector2(162,454))
-	for i in 2:
-		draw_texture_rect_region(preload("res://assets/paint/A52.png"),Rect2(14+70*i,371,70,72),Rect2(70*i,0,70,72),Color(1,1,1,lit[i]))
-	draw_texture(preload("res://assets/paint/A51.png"),Vector2(20,384))
-	draw_texture(preload("res://assets/paint/A53.png"),Vector2(20,383))
+		var left := note.direction == "left"
+		var y := lerpf(25.0, 369.0, note.progress)
+		draw_set_transform(Vector2(41.0 if left else 112.0, y) * ratio, 0.0, Vector2(1.0 if left else -1.0, 1.0) * ratio)
+		draw_texture(preload("res://assets/paint/note.png"), Vector2(-37.0, -29.0))
+		if note.progress >= 0.86:
+			lit[0 if left else 1] = 1.0
+	draw_set_transform(Vector2.ZERO, 0.0, ratio)
+	var orig51: Texture2D = ArtB1.tex("orig51")
+	if orig51 != null:
+		for i in 2:
+			draw_texture_rect_region(orig51, Rect2(15.0 + 66.0 * i, 368.0, 66.0, 58.0), Rect2(66.0 * i, 0.0, 66.0, 58.0), Color(1.0, 1.0, 1.0, lit[i]))
+	var orig52: Texture2D = ArtB1.tex("orig52")
+	if orig52 != null:
+		draw_texture(orig52, Vector2(21.0, 374.0))
+	var orig50: Texture2D = ArtB1.tex("orig50")
+	if orig50 != null:
+		draw_texture(orig50, Vector2(21.0, 373.0))
 
 func _draw_bottom_keys(font: Font) -> void:
 	for index: int in range(4):

@@ -627,3 +627,21 @@ static func mirror_shifted_lane(base_lane: int, mirror_dir: String) -> int:
 static func mirror_opposite_lane(lane: int) -> int:
 	return clampi(-lane, -1, 1)
 
+
+func corridor(t: float, choices: Dictionary) -> Dictionary:
+	for m: Dictionary in modes:
+		if m.kind != "free" or t < m.start or t >= m.end:
+			continue
+		var a := float(m.start)
+		var b := float(m.end)
+		var entry := route_section(a, choices)
+		var exit_track := route_section(b, choices)
+		var center := roundi(world_point(entry, a).x / LANE_WIDTH) if not entry.is_empty() else route_start_lane
+		var target := world_point(exit_track, b).x if not exit_track.is_empty() else center * LANE_WIDTH
+		return {"center": center, "merge": b - minf(1.0, (b - a) * 0.33), "end": b, "target": target}
+	return {}
+
+
+static func corridor_x(c: Dictionary, lane: float, t: float) -> float:
+	return lerpf(lane * LANE_WIDTH, float(c.target), smoothstep(c.merge, c.end, t))
+

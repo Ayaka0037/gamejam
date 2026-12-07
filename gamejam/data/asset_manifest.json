@@ -452,49 +452,49 @@
     {
       "id": "audio_level1_bgm",
       "category": "audio",
-      "path": "res://assets/audio/bgm/level1_bgm.ogg",
+      "path": "res://assets/audio/bgm/level1_bgm.mp3",
       "required": true,
-      "source_hint": "需提供音频",
+      "source_hint": "已接入本地音频",
       "description": "第一关正式 BGM"
     },
     {
       "id": "sfx_start_button",
       "category": "audio",
-      "path": "res://assets/audio/sfx/sfx_start_button.wav",
+      "path": "res://assets/audio/sfx/start.wav",
       "required": false,
-      "source_hint": "需提供音频",
+      "source_hint": "已接入本地音频",
       "description": "红按钮按下音效"
     },
     {
       "id": "sfx_lever_switch",
       "category": "audio",
-      "path": "res://assets/audio/sfx/sfx_lever_switch.wav",
+      "path": "res://assets/audio/sfx/lever.wav",
       "required": false,
-      "source_hint": "需提供音频",
+      "source_hint": "已接入本地音频",
       "description": "蓝色拉杆扳动音效"
     },
     {
       "id": "sfx_rail_connect",
       "category": "audio",
-      "path": "res://assets/audio/sfx/sfx_rail_connect.wav",
+      "path": "res://assets/audio/sfx/hit.wav",
       "required": false,
-      "source_hint": "需提供音频",
+      "source_hint": "已接入本地音频",
       "description": "接轨加分音效"
     },
     {
       "id": "sfx_cliff_fall",
       "category": "audio",
-      "path": "res://assets/audio/sfx/sfx_cliff_fall.wav",
+      "path": "res://assets/audio/sfx/cliff.wav",
       "required": false,
-      "source_hint": "需提供音频",
+      "source_hint": "已接入本地音频",
       "description": "掉崖扣分音效"
     },
     {
       "id": "sfx_result_popup",
       "category": "audio",
-      "path": "res://assets/audio/sfx/sfx_result_popup.wav",
+      "path": "res://assets/audio/sfx/result.wav",
       "required": false,
-      "source_hint": "需提供音频",
+      "source_hint": "已接入本地音频",
       "description": "结算弹窗提示音"
     }
   ]

@@ -1,0 +1,362 @@
+[
+  {
+    "filename": "bg_base.png",
+    "layer_name": "背景",
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "filename": "hud_layer_2.png",
+    "layer_name": "图层 2",
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "filename": "hud_layer_4_right.png",
+    "layer_name": "图层 4",
+    "bbox": [
+      740,
+      2,
+      1247,
+      959
+    ],
+    "size": [
+      507,
+      957
+    ]
+  },
+  {
+    "filename": "portrait_mask_slot.png",
+    "layer_name": "立绘加上主页面背景一起剪切蒙版放在这里",
+    "bbox": [
+      820,
+      170,
+      1285,
+      703
+    ],
+    "size": [
+      465,
+      533
+    ]
+  },
+  {
+    "filename": "judge_ring_left.png",
+    "layer_name": "图层 10",
+    "bbox": [
+      273,
+      712,
+      336,
+      797
+    ],
+    "size": [
+      63,
+      85
+    ]
+  },
+  {
+    "filename": "judge_ring_right.png",
+    "layer_name": "图层 10",
+    "bbox": [
+      657,
+      710,
+      720,
+      795
+    ],
+    "size": [
+      63,
+      85
+    ]
+  },
+  {
+    "filename": "note_hit_fx.png",
+    "layer_name": "打击到了就这样，没达到音符穿过它出去并消失，combo断",
+    "bbox": [
+      641,
+      693,
+      734,
+      810
+    ],
+    "size": [
+      93,
+      117
+    ]
+  },
+  {
+    "filename": "note.png",
+    "layer_name": "音符",
+    "bbox": [
+      565,
+      725,
+      610,
+      785
+    ],
+    "size": [
+      45,
+      60
+    ]
+  },
+  {
+    "filename": "hud_layer_4_frame.png",
+    "layer_name": "图层 4",
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "filename": "dialog_box.png",
+    "layer_name": "对话框，向外向内动画都有回弹",
+    "bbox": [
+      524,
+      579,
+      962,
+      797
+    ],
+    "size": [
+      438,
+      218
+    ]
+  },
+  {
+    "filename": "train_door_tex.png",
+    "layer_name": "车门（贴图）",
+    "bbox": [
+      493,
+      211,
+      710,
+      650
+    ],
+    "size": [
+      217,
+      439
+    ]
+  },
+  {
+    "filename": "train_door_interior.png",
+    "layer_name": "车门内部",
+    "bbox": [
+      204,
+      221,
+      421,
+      652
+    ],
+    "size": [
+      217,
+      431
+    ]
+  },
+  {
+    "filename": "passenger_0.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_left",
+    "group_index": 0,
+    "bbox": [
+      62,
+      57,
+      186,
+      437
+    ],
+    "size": [
+      124,
+      380
+    ]
+  },
+  {
+    "filename": "passenger_1.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_left",
+    "group_index": 0,
+    "bbox": [
+      290,
+      68,
+      393,
+      424
+    ],
+    "size": [
+      103,
+      356
+    ]
+  },
+  {
+    "filename": "passenger_2.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_left",
+    "group_index": 0,
+    "bbox": [
+      446,
+      295,
+      545,
+      493
+    ],
+    "size": [
+      99,
+      198
+    ]
+  },
+  {
+    "filename": "passenger_3.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_left",
+    "group_index": 0,
+    "bbox": [
+      459,
+      25,
+      573,
+      241
+    ],
+    "size": [
+      114,
+      216
+    ]
+  },
+  {
+    "filename": "passenger_4.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_right",
+    "group_index": 1,
+    "bbox": [
+      643,
+      33,
+      768,
+      490
+    ],
+    "size": [
+      125,
+      457
+    ]
+  },
+  {
+    "filename": "passenger_5.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_right",
+    "group_index": 1,
+    "bbox": [
+      855,
+      106,
+      997,
+      454
+    ],
+    "size": [
+      142,
+      348
+    ]
+  },
+  {
+    "filename": "passenger_6.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_right",
+    "group_index": 1,
+    "bbox": [
+      1037,
+      12,
+      1133,
+      530
+    ],
+    "size": [
+      96,
+      518
+    ]
+  },
+  {
+    "filename": "passenger_7.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "top_right",
+    "group_index": 1,
+    "bbox": [
+      1170,
+      114,
+      1282,
+      608
+    ],
+    "size": [
+      112,
+      494
+    ]
+  },
+  {
+    "filename": "passenger_8.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "bottom",
+    "group_index": 2,
+    "bbox": [
+      90,
+      730,
+      233,
+      953
+    ],
+    "size": [
+      143,
+      223
+    ]
+  },
+  {
+    "filename": "passenger_9.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "bottom",
+    "group_index": 2,
+    "bbox": [
+      326,
+      715,
+      486,
+      959
+    ],
+    "size": [
+      160,
+      244
+    ]
+  },
+  {
+    "filename": "passenger_10.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "bottom",
+    "group_index": 2,
+    "bbox": [
+      602,
+      748,
+      810,
+      955
+    ],
+    "size": [
+      208,
+      207
+    ]
+  },
+  {
+    "filename": "passenger_11.png",
+    "layer_name": "人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "group": "bottom",
+    "group_index": 2,
+    "bbox": [
+      989,
+      633,
+      1121,
+      932
+    ],
+    "size": [
+      132,
+      299
+    ]
+  }
+]

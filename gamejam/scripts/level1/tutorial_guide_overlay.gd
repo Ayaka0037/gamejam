@@ -10,9 +10,19 @@ signal tutorial_wrong_action(guide_id: String, action_name: String)
 signal auto_action_triggered(step_id: String, action_name: String)
 signal sequence_finished
 
+const ArtB1 = preload("res://scripts/level1/b1_art.gd")
+
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const UI_FONT_FALLBACK_2_PATH := "res://assets/fonts/SumrSans.ttf"
+const GUIDE_PATH := "user://first_departure.cfg"
+const DEFAULT_GUIDE_LINES := "发车了！点对白或按空格，我带你看一圈。\n看左边的小地图，蓝点是我们的位置。\n前方有草丛，留意轨道两侧。\n右侧是谱面，跟着提示把握节拍。\n摇杆向上，列车向左。向下，列车向右。"
+const PREVIEW_FINGER_TARGETS: Array[Vector2] = [
+	Vector2(1184.0, 746.0),
+	Vector2(211.0, 434.0),
+	Vector2(392.0, 363.0),
+	Vector2(1080.0, 296.0),
+]
 
 const DEFAULT_CYCLE_SEC: float = 2.0
 const DEFAULT_AUTO_TAKEOVER_SEC: float = 4.5
@@ -91,6 +101,36 @@ var _takeover_label: Label
 var _error_label: Label
 var _pointer_finger: _PointerFingerControl
 
+var _preview_active: bool = false
+var _preview_lines: PackedStringArray = PackedStringArray()
+var _preview_page: int = 0
+var _preview_elapsed: float = 0.0
+var _preview_done_cb: Callable = Callable()
+var _custom_sequence_lines: PackedStringArray = PackedStringArray()
+
+var _preview_shield: Control
+var _portrait_rect: TextureRect
+var _dialogue_card: Button
+
+
+static func load_guide_lines() -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load(GUIDE_PATH) == OK:
+		var saved := str(cfg.get_value("intro", "lines", "")).strip_edges()
+		if not saved.is_empty():
+			return saved
+	return DEFAULT_GUIDE_LINES
+
+
+static func save_guide_lines(raw_text: String) -> int:
+	var cleaned := raw_text.strip_edges()
+	if cleaned.is_empty():
+		return ERR_INVALID_DATA
+	var cfg := ConfigFile.new()
+	cfg.load(GUIDE_PATH)
+	cfg.set_value("intro", "lines", cleaned)
+	return cfg.save(GUIDE_PATH)
+
 
 func _ready() -> void:
 	_ensure_ui()
@@ -167,8 +207,64 @@ func _ensure_ui() -> void:
 	_pointer_finger = _PointerFingerControl.new()
 	_pointer_finger.name = "GuidePointerFinger"
 	_pointer_finger.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var default_finger: Texture2D = ArtB1.tex("finger")
+	if default_finger != null:
+		_pointer_finger.custom_texture = default_finger
+		_pointer_finger.custom_minimum_size = Vector2(63.0, 74.0)
+		_pointer_finger.size = Vector2(63.0, 74.0)
 	_pointer_finger.visible = false
 	add_child(_pointer_finger)
+
+	_preview_shield = Control.new()
+	_preview_shield.name = "GuidePreviewShield"
+	_preview_shield.mouse_filter = Control.MOUSE_FILTER_STOP
+	_preview_shield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_preview_shield.visible = false
+	add_child(_preview_shield)
+
+	_portrait_rect = TextureRect.new()
+	_portrait_rect.name = "GuidePortraitRect"
+	_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_portrait_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait_rect.position = Vector2(809.0, 158.0)
+	_portrait_rect.size = Vector2(227.0, 391.0)
+	_portrait_rect.visible = false
+	add_child(_portrait_rect)
+
+	_dialogue_card = Button.new()
+	_dialogue_card.name = "GuideDialogueCard"
+	_dialogue_card.position = Vector2(319.0, 550.0)
+	_dialogue_card.size = Vector2(690.0, 137.0)
+	_dialogue_card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dialogue_card.focus_mode = Control.FOCUS_NONE
+	_dialogue_card.add_theme_font_size_override("font_size", 24)
+	_dialogue_card.add_theme_color_override("font_color", Color("#f2f6f4"))
+	var card_tex: Texture2D = ArtB1.tex("40")
+	if card_tex != null:
+		var card_style := StyleBoxTexture.new()
+		card_style.texture = card_tex
+		card_style.content_margin_left = 24.0
+		card_style.content_margin_right = 24.0
+		card_style.content_margin_top = 12.0
+		card_style.content_margin_bottom = 12.0
+		for mode: String in ["normal", "hover", "pressed", "focus"]:
+			_dialogue_card.add_theme_stylebox_override(mode, card_style)
+	else:
+		var fallback_style := StyleBoxFlat.new()
+		fallback_style.bg_color = Color(0.10, 0.14, 0.13, 0.92)
+		fallback_style.border_color = Color(0.84, 0.79, 0.67, 0.92)
+		fallback_style.set_border_width_all(2)
+		fallback_style.set_corner_radius_all(8)
+		fallback_style.content_margin_left = 24.0
+		fallback_style.content_margin_right = 24.0
+		for mode: String in ["normal", "hover", "pressed", "focus"]:
+			_dialogue_card.add_theme_stylebox_override(mode, fallback_style)
+	_dialogue_card.pressed.connect(_advance_preview_page)
+	_dialogue_card.visible = false
+	add_child(_dialogue_card)
+	# Keep pointer finger on top of shield/card
+	move_child(_pointer_finger, get_child_count() - 1)
 
 
 func _apply_ui_font() -> void:
@@ -342,6 +438,14 @@ func start_first_intro_sequence(operator_pos: Vector2 = DEFAULT_OPERATOR_POS, on
 	## 首次入场光圈 + 站上操作台放大 + 无缝衔接首关 5 步教学
 	_ensure_ui()
 	_register_default_five_steps()
+	_preview_active = false
+	_preview_done_cb = Callable()
+	if _preview_shield != null:
+		_preview_shield.visible = false
+	if _portrait_rect != null:
+		_portrait_rect.visible = false
+	if _dialogue_card != null:
+		_dialogue_card.visible = false
 	_active_id = ""
 	_sequence_active = true
 	_sequence_index = -1
@@ -364,6 +468,47 @@ func start_first_intro_sequence(operator_pos: Vector2 = DEFAULT_OPERATOR_POS, on
 	show()
 
 
+func start_standalone_guide_preview(lines_override: String = "", operator_pos: Vector2 = DEFAULT_OPERATOR_POS, on_done: Callable = Callable()) -> void:
+	## 独立首次引导预览：入场光圈 + 3 帧立绘 + 动态手指 + 可点击/空格推进对白卡，Esc 取消
+	_ensure_ui()
+	var source := lines_override.strip_edges()
+	if source.is_empty():
+		source = load_guide_lines()
+	var parsed := source.split("\n", false)
+	if parsed.is_empty():
+		parsed = DEFAULT_GUIDE_LINES.split("\n", false)
+
+	_active_id = ""
+	_sequence_active = false
+	_sequence_index = -1
+	_in_takeover_transition = false
+	_takeover_timer = 0.0
+	_error_timer = 0.0
+	_error_label.text = ""
+	_takeover_label.text = ""
+	_caption_label.text = ""
+	_frame_rect.visible = false
+	_frame_panel.visible = false
+	_pointer_finger.visible = false
+	_portrait_rect.visible = false
+	_dialogue_card.visible = false
+
+	_preview_active = true
+	_preview_lines = parsed
+	_preview_page = 0
+	_preview_elapsed = 0.0
+	_preview_done_cb = on_done
+	_preview_shield.visible = true
+
+	_intro_operator_pos = operator_pos
+	_intro_zoom_done_cb = Callable()
+	_intro_phase = IntroPhase.FOLLOW_OPERATOR
+	_intro_elapsed = 0.0
+	_aperture_rect.visible = true
+	_update_aperture_uniforms(_intro_operator_pos, 96.0, 26.0, 0.96)
+	show()
+
+
 func update_intro_operator_position(operator_pos: Vector2) -> void:
 	_intro_operator_pos = operator_pos
 	if _intro_phase == IntroPhase.FOLLOW_OPERATOR and _aperture_mat != null:
@@ -373,6 +518,19 @@ func update_intro_operator_position(operator_pos: Vector2) -> void:
 func start_five_step_sequence(start_index: int = 0) -> void:
 	_ensure_ui()
 	_register_default_five_steps()
+	_preview_active = false
+	_preview_done_cb = Callable()
+	if _preview_shield != null:
+		_preview_shield.visible = false
+	if _portrait_rect != null:
+		_portrait_rect.visible = false
+	if _dialogue_card != null:
+		_dialogue_card.visible = false
+	_custom_sequence_lines = PackedStringArray()
+	if FileAccess.file_exists(GUIDE_PATH):
+		var saved := load_guide_lines()
+		if not saved.is_empty():
+			_custom_sequence_lines = saved.split("\n", false)
 	_intro_phase = IntroPhase.NONE
 	_aperture_rect.visible = false
 	_sequence_active = true
@@ -383,7 +541,7 @@ func start_five_step_sequence(start_index: int = 0) -> void:
 
 
 func is_active() -> bool:
-	return visible and (_intro_phase != IntroPhase.NONE or not _active_id.is_empty())
+	return visible and (_intro_phase != IntroPhase.NONE or _preview_active or not _active_id.is_empty())
 
 
 func is_sequence_active() -> bool:
@@ -393,7 +551,7 @@ func is_sequence_active() -> bool:
 func is_driving_locked() -> bool:
 	if not visible:
 		return false
-	if _intro_phase != IntroPhase.NONE:
+	if _intro_phase != IntroPhase.NONE or _preview_active:
 		return true
 	if _sequence_active:
 		var spec: Dictionary = _guides.get(_active_id, {})
@@ -474,8 +632,16 @@ func submit_action(action_name: String) -> bool:
 func skip_all() -> void:
 	_intro_phase = IntroPhase.NONE
 	_intro_zoom_done_cb = Callable()
+	_preview_active = false
+	_preview_done_cb = Callable()
 	if _aperture_rect != null:
 		_aperture_rect.visible = false
+	if _preview_shield != null:
+		_preview_shield.visible = false
+	if _portrait_rect != null:
+		_portrait_rect.visible = false
+	if _dialogue_card != null:
+		_dialogue_card.visible = false
 	var was_seq := _sequence_active
 	_sequence_active = false
 	_sequence_index = -1
@@ -504,7 +670,14 @@ func dismiss() -> void:
 		_frame_panel.visible = false
 	if _pointer_finger != null:
 		_pointer_finger.visible = false
-	if _intro_phase == IntroPhase.NONE:
+	if not _preview_active:
+		if _preview_shield != null:
+			_preview_shield.visible = false
+		if _portrait_rect != null:
+			_portrait_rect.visible = false
+		if _dialogue_card != null:
+			_dialogue_card.visible = false
+	if _intro_phase == IntroPhase.NONE and not _preview_active:
 		hide()
 
 
@@ -520,6 +693,11 @@ func _process(delta: float) -> void:
 
 	if _intro_phase != IntroPhase.NONE:
 		_process_intro_aperture(delta)
+		return
+
+	if _preview_active:
+		_preview_elapsed = fposmod(_preview_elapsed + delta, DEFAULT_CYCLE_SEC)
+		_refresh_preview_visuals(delta)
 		return
 
 	if _active_id.is_empty():
@@ -595,8 +773,90 @@ func _process_intro_aperture(delta: float) -> void:
 			if cb.is_valid():
 				cb.call()
 			intro_aperture_finished.emit()
-			if _sequence_active:
+			if _preview_active:
+				_show_preview_card()
+			elif _sequence_active:
 				start_five_step_sequence(0)
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or not _preview_active:
+		return
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo:
+			if key.keycode == KEY_ESCAPE:
+				_finish_standalone_preview()
+				get_viewport().set_input_as_handled()
+			elif key.keycode == KEY_SPACE and _intro_phase == IntroPhase.NONE and _dialogue_card != null and _dialogue_card.visible:
+				_advance_preview_page()
+				get_viewport().set_input_as_handled()
+
+
+func _show_preview_card() -> void:
+	if _preview_lines.is_empty():
+		_finish_standalone_preview()
+		return
+	_preview_page = clampi(_preview_page, 0, _preview_lines.size() - 1)
+	_preview_elapsed = 0.0
+	_portrait_rect.visible = true
+	_dialogue_card.visible = true
+	_refresh_preview_card()
+
+
+func _refresh_preview_card() -> void:
+	if _preview_lines.is_empty() or _preview_page < 0 or _preview_page >= _preview_lines.size():
+		return
+	var line := _preview_lines[_preview_page].strip_edges()
+	_dialogue_card.text = "  引导    %d / %d\n%s" % [_preview_page + 1, _preview_lines.size(), line]
+	if _preview_page < PREVIEW_FINGER_TARGETS.size():
+		_pointer_finger.set_target_position(PREVIEW_FINGER_TARGETS[_preview_page])
+		_pointer_finger.visible = true
+	else:
+		_pointer_finger.visible = false
+	_refresh_preview_visuals(0.0)
+
+
+func _refresh_preview_visuals(delta: float) -> void:
+	var portrait_tex: Texture2D = ArtB1.tex(str(34 + int(_preview_elapsed * 1.5) % 3))
+	if portrait_tex != null:
+		_portrait_rect.texture = portrait_tex
+		_portrait_rect.visible = true
+	else:
+		_portrait_rect.visible = false
+	if _pointer_finger != null and _pointer_finger.visible and delta > 0.0:
+		_pointer_finger.advance_anim(delta)
+
+
+func _advance_preview_page() -> void:
+	if not _preview_active or _intro_phase != IntroPhase.NONE:
+		return
+	_preview_page += 1
+	if _preview_page < _preview_lines.size():
+		_preview_elapsed = 0.0
+		_refresh_preview_card()
+		return
+	_finish_standalone_preview()
+
+
+func _finish_standalone_preview() -> void:
+	_preview_active = false
+	_intro_phase = IntroPhase.NONE
+	if _aperture_rect != null:
+		_aperture_rect.visible = false
+	if _preview_shield != null:
+		_preview_shield.visible = false
+	if _portrait_rect != null:
+		_portrait_rect.visible = false
+	if _dialogue_card != null:
+		_dialogue_card.visible = false
+	if _pointer_finger != null:
+		_pointer_finger.visible = false
+	hide()
+	var cb := _preview_done_cb
+	_preview_done_cb = Callable()
+	if cb.is_valid():
+		cb.call()
 
 
 func _update_aperture_uniforms(center_px: Vector2, radius_px: float, feather_px: float, mask_alpha: float) -> void:
@@ -670,7 +930,12 @@ func _layout_active_step(spec: Dictionary) -> void:
 
 	_caption_label.position = Vector2(area.position.x - 40.0, area.end.y + 8.0)
 	_caption_label.size = Vector2(area.size.x + 80.0, 32.0)
-	_caption_label.text = str(spec.get("caption", spec.get("title", "")))
+	var caption_text := str(spec.get("caption", spec.get("title", "")))
+	if _sequence_active and _sequence_index >= 0 and _sequence_index < _custom_sequence_lines.size():
+		var custom_line := _custom_sequence_lines[_sequence_index].strip_edges()
+		if not custom_line.is_empty():
+			caption_text = custom_line
+	_caption_label.text = caption_text
 
 	_takeover_label.position = Vector2(area.position.x - 60.0, area.end.y + 42.0)
 	_takeover_label.size = Vector2(area.size.x + 120.0, 30.0)
