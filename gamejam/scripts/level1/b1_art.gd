@@ -1,5 +1,33 @@
 extends RefCounted
+const ScreenBlend = preload("res://scripts/level1/b1_screen_blend.gdshader")
+
 static var cache := {}
+
+
+static func place(parent: Node, id: String, at: Vector2) -> TextureRect:
+	var item := TextureRect.new()
+	item.texture = tex(id)
+	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item.position = at
+	parent.add_child(item)
+	return item
+
+
+static func blend(parent: Node, id: String, at: Vector2, mode: int, strength: float) -> TextureRect:
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	parent.add_child(copy)
+	var item := place(parent, id, at)
+	var material := ShaderMaterial.new()
+	material.shader = ScreenBlend
+	material.set_shader_parameter("blend_mode", mode)
+	material.set_shader_parameter("strength", strength)
+	item.material = material
+	# Keep screen copies out of the draw list when their paint layer is inactive.
+	item.visibility_changed.connect(func() -> void: copy.visible = item.is_visible_in_tree())
+	return item
+
+
 static func tex(id:String)->Texture2D:
 	if not cache.has(id):
 		var res_path := "res://assets/b1/" + id + ".png"

@@ -2,13 +2,15 @@ extends Control
 const Art=preload("res://scripts/level1/b1_art.gd")
 var kind:="speed"
 var shown:=""
+var use_psd_speed_illustration := false
 func set_value(value:int):
 	if shown!=str(value):
 		shown=str(value)
 		queue_redraw()
 func _draw():
 	if kind=="speed":
-		draw_texture(Art.tex("kmh"),Vector2(45,0))
+		if not use_psd_speed_illustration:
+			draw_texture(Art.tex("kmh"), Vector2(45, 0))
 		var end:=45.0
 		for i in range(shown.length()-1,-1,-1):
 			var ch:=shown[i]
@@ -30,7 +32,6 @@ func _draw():
 			draw_texture_rect(pic,Rect2(x,0,width,26),false)
 			x-=1.0
 	elif kind=="num":
-		draw_texture(Art.tex("orig56"),Vector2.ZERO)
 		var x:=80.0
 		var h:=minf(32,49.0/maxf(1,shown.length())*1.55)
 		for ch in shown:

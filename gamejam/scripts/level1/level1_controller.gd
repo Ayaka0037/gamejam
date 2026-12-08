@@ -223,6 +223,330 @@ var fail_retry: Button
 var fail_home: Button
 
 
+const ARRIVAL_FRAME_SEC := 0.28
+const SOLO_DRIVE_SEC := 2.0
+enum TrainEntry { NONE, ARRIVAL, GUIDE, SOLO }
+var _train_entry := TrainEntry.NONE
+var _entry_time := 0.0
+var _first_boarding_pending := false
+var _explicit_boarding := false
+var _guide_finished_this_scene := false
+var _solo_chart: Chart
+var _guide_weed: Chart.TrackPropData
+var _hud_root: Control
+var _skin: Control
+var _legacy_window: TextureRect
+var _b1_exterior: Control
+var _b1_chart_art: Control
+var _b1_map: TextureRect
+var _b1_map_panel: Control
+var _guide_start_button: TextureButton
+var _entry_art: Control
+var _entry_window: Control
+var _entry_controls: Control
+var _entry_frames: Array[TextureRect] = []
+var _entry_shutters: Array[ColorRect] = []
+var _arrival_darken: TextureRect
+var _driving_darken: TextureRect
+var _driving_burn: TextureRect
+var _entry_fade: Tween
+
+
+func _psd_canvas(parent: Node) -> Control:
+	var root := Control.new()
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.position = _hud_pos(0, 0)
+	root.scale = _hud_size(1, 1)
+	parent.add_child(root)
+	return root
+
+
+func _build_b1_presentation() -> void:
+	var blend_root := _psd_canvas(_get_layer("B1BlendLayer", 19))
+	_driving_burn = PSD.blend(blend_root, "train_burn", Vector2.ZERO, 1, 0.553)
+	_driving_darken = PSD.blend(blend_root, "driving_darken", Vector2.ZERO, 0, 1.0)
+	_driving_darken.hide()
+
+	_entry_art = _psd_canvas(_get_layer("TrainEntryLayer", 9))
+	_arrival_darken = PSD.blend(_entry_art, "arrival_darken", Vector2.ZERO, 0, 1.0)
+	_arrival_darken.hide()
+	_entry_window = Control.new()
+	_entry_window.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_entry_art.add_child(_entry_window)
+	PSD.place(_entry_window, "window_frame", Vector2(69, 10))
+	for side in 2:
+		var bank := PSD.place(_entry_window, "grass", Vector2(112 if side == 0 else 957, 207))
+		bank.flip_h = side == 1
+		bank.scale = Vector2(0.38, 0.82)
+	_entry_window.hide()
+	for index in 4:
+		var frame := PSD.place(_entry_art, "arrival_%d" % index, Vector2.ZERO)
+		frame.visible = index == 3
+		_entry_frames.append(frame)
+	PSD.place(_entry_art, "cab_panel", Vector2(745, 504))
+	PSD.place(_entry_art, "cab_lever", Vector2(798, 479))
+	PSD.place(_entry_art, "cab_hand", Vector2(809, 432))
+
+	_entry_controls = Control.new()
+	_entry_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_entry_art.add_child(_entry_controls)
+	PSD.place(_entry_controls, "cab_controls", Vector2(96, 390))
+	PSD.place(_entry_controls, "cab_control_glow", Vector2(79, 372))
+	_guide_start_button = _add_texture_button(_entry_controls, "GuideStartButton",
+		START_PATH + "ui_start_btn_normal.png", Rect2(1053, 656, 144, 175))
+	_guide_start_button.self_modulate.a = 0.0
+	_guide_start_button.focus_mode = Control.FOCUS_NONE
+	_guide_start_button.pressed.connect(start_level)
+	_entry_controls.hide()
+
+	for bounds in [Rect2(-500, -500, 930, 1900), Rect2(920, -500, 930, 1900)]:
+		var shutter := ColorRect.new()
+		shutter.color = Color.BLACK
+		shutter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_place(_entry_art, shutter, "SingleTrackShutter", bounds)
+		shutter.hide()
+		_entry_shutters.append(shutter)
+
+	_b1_exterior = Control.new()
+	_b1_exterior.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skin.add_child(_b1_exterior)
+	_skin.move_child(_b1_exterior, 0)
+	PSD.place(_b1_exterior, "front_decoration", Vector2(99, 67))
+	PSD.place(_b1_exterior, "window_frame", Vector2(69, 10))
+	PSD.place(_b1_exterior, "window_lines", Vector2.ZERO)
+	PSD.place(_b1_exterior, "speed_illustration", Vector2(207, 239))
+
+	_b1_chart_art = Control.new()
+	_b1_chart_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_b1_exterior.add_child(_b1_chart_art)
+	PSD.place(_b1_chart_art, "chart_panel_psd", Vector2(965, 0)).self_modulate.a = 218.0 / 255.0
+	PSD.place(_b1_chart_art, "chart_judge_psd", Vector2(965, 530))
+	PSD.blend(_b1_chart_art, "chart_shadow_psd", Vector2(981, 539), 1, 133.0 / 255.0)
+	PSD.blend(_b1_chart_art, "chart_glow_psd", Vector2(975, 525), 2, 109.0 / 255.0)
+	PSD.place(_b1_chart_art, "chart_buttons_psd", Vector2(981, 540))
+	PSD.place(_b1_chart_art, "chart_side_psd", Vector2(1131, 176))
+	PSD.place(_b1_chart_art, "chart_marks_psd", Vector2(919, 494))
+	PSD.place(_b1_chart_art, "chart_label_psd", Vector2(1010, 600))
+	PSD.place(_b1_chart_art, "chart_vertical", Vector2(1033, 168))
+	PSD.place(_b1_chart_art, "chart_key_vertical_tip", Vector2(984, 202))
+	for index in 4:
+		PSD.place(_b1_chart_art, "chart_key_%d" % index, Vector2([965, 1004, 1040, 1073][index], 527))
+
+	_b1_map_panel = Control.new()
+	_b1_map_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_b1_exterior.add_child(_b1_map_panel)
+	_b1_map = PSD.place(_b1_map_panel, "map_base", Vector2(214, 367))
+	_b1_map.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	PSD.blend(_b1_map_panel, "map_burn", Vector2(214, 367), 1, 0.56)
+	PSD.place(_b1_map_panel, "map_rim", Vector2(214, 367))
+
+
+func _apply_b1_hud_layout() -> void:
+	var use_b1 := _active_slot == 1 and not editor_mode_active
+	_b1_exterior.visible = use_b1
+	_driving_burn.visible = use_b1 and _train_entry == TrainEntry.NONE
+	_entry_art.visible = use_b1 or _train_entry != TrainEntry.NONE
+	_legacy_window.visible = not use_b1
+	rhythm_chart.use_psd_panel = use_b1
+	rhythm_chart.custom_minimum_size = Vector2.ZERO if use_b1 else RhythmChartControlScript.CHART_SIZE
+	rhythm_chart.size = _hud_size(155, 438) if use_b1 else Vector2(220, 560)
+	rhythm_chart.queue_redraw()
+	b1_speed.use_psd_speed_illustration = use_b1
+	b1_speed.queue_redraw()
+	map_tracker.use_psd_layers = use_b1
+	var map_parent: Control = _b1_map if use_b1 else _hud_root
+	if map_tracker.get_parent() != map_parent:
+		map_tracker.reparent(map_parent, false)
+	map_tracker.custom_minimum_size = Vector2.ZERO if use_b1 else MapTrackerControlScript.MAP_SIZE
+	map_tracker.position = Vector2.ZERO if use_b1 else _hud_pos(209, 356)
+	map_tracker.size = Vector2(131, 105) if use_b1 else _hud_size(142, 122)
+	_update_b1_map_route(editor_mode_active)
+	map_tracker.queue_redraw()
+
+
+func _update_b1_map_route(preview: bool) -> void:
+	if _route_map == null:
+		return
+	var sequence := chart.rail_sequence
+	map_tracker.show_route_child = sequence.route_authored or sequence.map_authored or not sequence.active_events().is_empty()
+	_route_map.use_psd_minimap = map_tracker.use_psd_layers and not preview
+	var margin := 0 if _route_map.use_psd_minimap else 5
+	_route_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, margin)
+
+
+func _reset_train_entry() -> void:
+	_remove_guide_weed()
+	_train_entry = TrainEntry.NONE
+	_solo_chart = null
+	if _entry_fade != null and _entry_fade.is_valid():
+		_entry_fade.kill()
+	if _tutorial_overlay != null:
+		_tutorial_overlay.cancel_departure_guide()
+	_hud_root.show()
+	_hud_root.modulate.a = 1.0
+	if _b1_map_panel.get_parent() != _b1_exterior:
+		_b1_map_panel.reparent(_b1_exterior, false)
+	_entry_window.hide()
+	_entry_controls.hide()
+	_arrival_darken.hide()
+	_driving_darken.hide()
+	for shutter in _entry_shutters:
+		shutter.hide()
+	_show_entry_frame(3)
+
+
+func _show_entry_frame(index: int) -> void:
+	for i in _entry_frames.size():
+		_entry_frames[i].visible = i == index
+
+
+func _begin_first_boarding_if_pending() -> bool:
+	if not _first_boarding_pending or _active_slot != 1 or chart == null:
+		return false
+	_first_boarding_pending = false
+	_train_entry = TrainEntry.ARRIVAL
+	_entry_time = 0.0
+	_hud_root.hide()
+	_driving_burn.hide()
+	_entry_art.show()
+	_entry_window.show()
+	_entry_controls.show()
+	_guide_start_button.disabled = true
+	_show_entry_frame(0)
+	_arrival_darken.modulate.a = 1.0
+	_arrival_darken.show()
+	_driving_darken.modulate.a = 0.0
+	_driving_darken.show()
+	_entry_fade = create_tween().set_parallel()
+	_entry_fade.tween_property(_arrival_darken, "modulate:a", 0.0, ARRIVAL_FRAME_SEC * 3.0)
+	_entry_fade.tween_property(_driving_darken, "modulate:a", 1.0, ARRIVAL_FRAME_SEC * 3.0)
+	return true
+
+
+func _begin_solo_drive() -> void:
+	_train_entry = TrainEntry.SOLO
+	_entry_time = 0.0
+	_hud_root.hide()
+	_driving_burn.hide()
+	_entry_art.show()
+	_show_entry_frame(3)
+	for shutter in _entry_shutters:
+		shutter.show()
+	_solo_chart = Chart.new()
+	_solo_chart.rail_sequence.speed_mps = chart.rail_sequence.speed_mps
+	_solo_chart.rail_sequence.make_single_track(SOLO_DRIVE_SEC + 12.0)
+	world_view.get_node("SwitchmanLayer").hide()
+	world_view.set_monorail_mode(false)
+	world_view.set_orbit_preview(Rect2(-32, -1, 1387, 961), Vector3(INF, INF, INF))
+	_tick_train_entry(0.0)
+
+
+func _tick_train_entry(delta: float) -> bool:
+	match _train_entry:
+		TrainEntry.ARRIVAL:
+			_entry_time += delta
+			_show_entry_frame(mini(3, int(_entry_time / ARRIVAL_FRAME_SEC)))
+			if _entry_time >= ARRIVAL_FRAME_SEC * 4.0:
+				_arrival_darken.hide()
+				_train_entry = TrainEntry.GUIDE
+				_guide_start_button.disabled = false
+				_tutorial_overlay.set_departure_transform(_entry_art.get_global_transform_with_canvas())
+				_tutorial_overlay.start_departure_guide()
+			return true
+		TrainEntry.SOLO:
+			_entry_time += delta
+			if _entry_time < SOLO_DRIVE_SEC:
+				world_view.set_running_visual(true, delta)
+				world_view.sync_orbit(_solo_chart, _entry_time, {}, {}, false, 0, true)
+			else:
+				_solo_chart = null
+				_train_entry = TrainEntry.NONE
+				for shutter in _entry_shutters:
+					shutter.hide()
+				audio_clock.stop_and_reset()
+				_sync_rail_views(0.0)
+				_reveal_driving_hud()
+				_launch_after_guide_click()
+			return true
+	return false
+
+
+func _launch_after_guide_click() -> void:
+	_guide_start_button.disabled = true
+	if _train_entry == TrainEntry.NONE and _should_show_pre_run_equipment_check():
+		_run_pre_run_equipment_check()
+		return
+	_begin_start_gate_sequence()
+	if _train_entry == TrainEntry.GUIDE:
+		_tick_starting(STARTUP_GATE_DURATION_SEC)
+
+
+func _on_departure_round_changed(index: int) -> void:
+	if index == 2 and _b1_map_panel.get_parent() != _entry_art:
+		_b1_map_panel.reparent(_entry_art, false)
+	if index == 3:
+		_ensure_guide_weed()
+
+
+func _ensure_guide_weed() -> void:
+	if _guide_weed != null:
+		return
+	var now := audio_clock.get_song_time_sec()
+	var collision_time := minf(now + 1.8, audio_clock.get_duration_sec() - 0.05)
+	if collision_time <= now:
+		return
+	for prop in chart.track_props:
+		if prop.time_sec > collision_time:
+			break
+		if prop.time_sec > now and prop.prop_type == "weed" and prop.shatterable and _check_entity_prop_collision(prop):
+			return
+	_guide_weed = Chart.TrackPropData.new()
+	_guide_weed.id = "b1_first_departure_weed"
+	_guide_weed.time_sec = collision_time
+	_guide_weed.lane = current_lane
+	_guide_weed.hit_score_delta = 0
+	var section := chart.rail_sequence.route_section(collision_time, _rail_decisions)
+	if not section.is_empty():
+		_guide_weed.rail_section = chart.rail_sequence.section_id(section)
+	chart.track_props.append(_guide_weed)
+	chart.track_props.sort_custom(func(a: Chart.TrackPropData, b: Chart.TrackPropData) -> bool:
+		return a.time_sec < b.time_sec)
+	world_view.invalidate_orbit_stage()
+
+
+func _remove_guide_weed() -> void:
+	if _guide_weed != null:
+		if chart != null:
+			chart.track_props.erase(_guide_weed)
+		_guide_weed = null
+
+
+func _on_departure_guide_finished() -> void:
+	_guide_finished_this_scene = true
+	Saves.mark_dialogue_seen("tutorial", "b1_departure")
+	_train_entry = TrainEntry.NONE
+	_entry_window.hide()
+	_entry_controls.hide()
+	_b1_map_panel.reparent(_b1_exterior, false)
+	_reveal_driving_hud()
+
+
+func _reveal_driving_hud() -> void:
+	if _entry_fade != null and _entry_fade.is_valid():
+		_entry_fade.kill()
+	_apply_b1_hud_layout()
+	_hud_root.modulate.a = 0.0
+	_hud_root.show()
+	_entry_fade = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	_entry_fade.tween_property(_hud_root, "modulate:a", 1.0, 0.45)
+	if _active_slot == 1:
+		if not _driving_darken.visible:
+			_driving_darken.modulate.a = 1.0
+			_driving_darken.show()
+		_entry_fade.tween_property(_driving_darken, "modulate:a", 0.0, 0.65)
+		_entry_fade.chain().tween_callback(_driving_darken.hide)
+
+
 func _original(parent: Node, id: String, x: float, y: float) -> TextureRect:
 	var tex := TextureRect.new()
 	tex.texture = PSD.tex(id)
@@ -312,9 +636,10 @@ func _ready() -> void:
 	chart_editor.bind_perspective_config(perspective_config)
 	_apply_feel_tuning(feel_tuning)
 	_apply_idle_state()
+	_explicit_boarding = get_tree().has_meta("shift_slot")
 	if get_tree().has_meta("first_departure"):
 		get_tree().remove_meta("first_departure")
-	if get_tree().has_meta("shift_slot"):
+	if _explicit_boarding:
 		_select_level.call_deferred(int(get_tree().get_meta("shift_slot")))
 		get_tree().remove_meta("shift_slot")
 	elif developer() and "--guide-only" in OS.get_cmdline_user_args():
@@ -334,6 +659,9 @@ func _ready() -> void:
 	_build_item_and_unlock_overlays()
 	_build_v2_overlays()
 	_configure_event_director(false)
+	if not _explicit_boarding and DisplayServer.get_name() != "headless" and not developer():
+		_begin_first_boarding_if_pending()
+
 
 func _assemble_stage() -> void:
 	audio_clock = get_node_or_null("AudioClock") as AudioClockScript
@@ -421,11 +749,13 @@ func _segment_hud(seq: RefCounted, t: float, puzzle: bool, event: Dictionary, pr
 	pause_button.position.y = _hud_pos(165, 148).y - (1.0 - visibility) * 230
 	for part in [_station_label, pause_button, combo_label, rhythm_chart]:
 		part.modulate.a = visibility
+	_b1_chart_art.modulate.a = visibility
 	if not preview:
 		pause_button.disabled = visibility < 0.1 or game_state == GameState.STARTING
 
 
 func _build_hud(hud: Control) -> void:
+	_hud_root = hud
 	var top_bar: TextureRect = _add_texture(hud, "TopBar", HUD_PATH + "ui_top_bar_bg.png", Rect2(20, 16, 340, 72))
 	pause_button = _add_texture_button(
 		hud, "PauseButton", HUD_PATH + "ui_pause_btn.png", Rect2(29, 25, 54, 54)
@@ -502,6 +832,7 @@ func _build_hud(hud: Control) -> void:
 		item.hide()
 		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var skin := Paper.new()
+	_skin = skin
 	skin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(skin)
 	hud.move_child(skin,0)
@@ -515,7 +846,7 @@ func _build_hud(hud: Control) -> void:
 	song_art = _original(skin, "song_base", 47, 14)
 	song_start = song_art.position
 	strip = _original(skin, "chart_base", 910, 0)
-	_original(skin, "full_border", 105, 72)
+	_legacy_window = _original(skin, "full_border", 105, 72)
 	stick = _original(skin, "lever22", 96, 392)
 	stick.pivot_offset = Vector2(72, 396)
 	var red := _original(skin, "key22", 996, 592)
@@ -571,8 +902,9 @@ func _build_hud(hud: Control) -> void:
 		"bottom_slots": [track_slots],
 		"right_panel": [combo_label, scoreboard, rhythm_chart, start_button],
 	}
+	_build_b1_presentation()
 	_editor_hud_controls = [
-		skin, top_bar, pause_button, _station_label, editor_button, tuning_button, slots_cfg_button,
+		_b1_exterior, _driving_burn, skin, top_bar, pause_button, _station_label, editor_button, tuning_button, slots_cfg_button,
 		combo_label, scoreboard, track_slots, start_button, blue_lever, _level_button,
 	]
 
@@ -639,7 +971,9 @@ func _build_tool_overlays() -> void:
 	_get_layer("TutorialOverlayLayer", 34).add_child(_tutorial_overlay)
 	_tutorial_overlay.intro_aperture_finished.connect(_on_tutorial_intro_aperture_finished)
 	_tutorial_overlay.auto_action_triggered.connect(_on_tutorial_auto_action_triggered)
-	_tutorial_overlay.sequence_finished.connect(_on_tutorial_sequence_finished)
+	_tutorial_overlay.departure_requested.connect(_launch_after_guide_click)
+	_tutorial_overlay.departure_round_changed.connect(_on_departure_round_changed)
+	_tutorial_overlay.departure_finished.connect(_on_departure_guide_finished)
 
 
 func _build_slot_customize_panel() -> void:
@@ -1131,6 +1465,7 @@ func _add_label(
 
 
 func _apply_idle_state() -> void:
+	_reset_train_entry()
 	badge.hide()
 	idle_pause = false
 	calibrating = false
@@ -1245,12 +1580,18 @@ func start_level() -> void:
 		return
 	if is_instance_valid(_level_picker) and _level_picker.visible:
 		return
-	if _tutorial_overlay != null and _tutorial_overlay.is_active():
-		_tutorial_overlay.handle_player_input("start_drive")
-	if _should_show_pre_run_equipment_check():
-		_run_pre_run_equipment_check()
+	if _train_entry == TrainEntry.ARRIVAL:
 		return
-	_begin_start_gate_sequence()
+	if _train_entry == TrainEntry.GUIDE:
+		_tutorial_overlay.click_departure()
+		return
+	if _first_boarding_pending and _active_slot == 1 and not _demo_mode and DisplayServer.get_name() != "headless":
+		_begin_first_boarding_if_pending()
+		return
+	if _active_slot == 1 and not _demo_mode and DisplayServer.get_name() != "headless":
+		_begin_solo_drive()
+		return
+	_launch_after_guide_click()
 
 
 func _begin_start_gate_sequence() -> void:
@@ -1289,6 +1630,8 @@ func _begin_running_after_gate() -> void:
 
 
 func toggle_pause() -> void:
+	if _train_entry != TrainEntry.NONE:
+		return
 	if countdown or _restarting: return
 	if exit_confirm.visible:
 		exit_confirm.hide()
@@ -1366,6 +1709,7 @@ func restart_level() -> void:
 	_configure_event_director(false)
 	if was_editing:
 		_restore_hud_after_editor()
+		_apply_b1_hud_layout()
 		track_slots.reset_state()
 
 
@@ -1439,6 +1783,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		toggle_pause()
 		return
+	if _train_entry in [TrainEntry.ARRIVAL, TrainEntry.GUIDE]:
+		return
 	if not editor_mode_active and not event.is_echo() and _tutorial_overlay != null and _tutorial_overlay.is_active():
 		var tut_action := _map_event_to_tutorial_action(event)
 		if not tut_action.is_empty():
@@ -1464,7 +1810,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _input(_event: InputEvent) -> void:
-	if _restarting:
+	if _restarting or _train_entry == TrainEntry.SOLO:
 		get_viewport().set_input_as_handled()
 
 
@@ -1477,6 +1823,8 @@ func _process(delta: float) -> void:
 			scrub_to_time(time_sec, true, true)
 			if not audio_clock.is_playing() or time_sec >= audio_clock.get_duration_sec():
 				_stop_editor_preview()
+		return
+	if _tick_train_entry(delta):
 		return
 	match game_state:
 		GameState.STARTING:
@@ -1491,6 +1839,8 @@ func _process(delta: float) -> void:
 
 func step_simulation(delta: float) -> void:
 	if _restarting or editor_mode_active or not is_finite(delta) or delta < 0.0:
+		return
+	if _tick_train_entry(delta):
 		return
 	if game_state == GameState.STARTING:
 		_tick_starting(delta)
@@ -1590,7 +1940,7 @@ func _sync_rail_views(time: float, preview: bool = false) -> void:
 		_route_map = RouteMap.new()
 		_route_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		map_tracker.add_child(_route_map)
-		_route_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 5)
+	_update_b1_map_route(preview)
 	var stage := world_view.orbit_stage()
 	var event := sequence.show_event(time)
 	if not event.is_empty() and not _rail_group_on_route(event, decisions):
@@ -1617,7 +1967,7 @@ func _sync_rail_views(time: float, preview: bool = false) -> void:
 	var path: Array[Dictionary] = []
 	for entry: Dictionary in sequence.route_path(decisions, selected_lane if preview else 9):
 		path.append(entry.section)
-	_route_map.show()
+	_route_map.visible = not map_tracker.use_psd_layers or map_tracker.show_route_child
 	_route_map.clip_contents = true
 	if not is_monorail:
 		_route_map.corridor_source = sequence
@@ -1717,7 +2067,7 @@ func _apply_camera_sprite_state(sequence: RefCounted, time: float) -> void:
 	if switchman == null or _gap_fall_active:
 		return
 	var state: Dictionary = sequence.camera_sprite_state(time)
-	switchman.visible = state.get("visible", true) == true
+	switchman.visible = (_active_slot != 1 or editor_mode_active) and state.get("visible", true) == true
 	var offset: Vector2 = state.get("offset", Vector2.ZERO)
 	switchman.position = _actor_base_pos + offset
 
@@ -1842,12 +2192,13 @@ func set_chart_editor_open(opened: bool) -> void:
 		return
 	if chart == null:
 		return
-	if game_state == GameState.STARTING:
+	if game_state == GameState.STARTING or _train_entry != TrainEntry.NONE:
 		restart_level()
 
 	set_tuning_panel_open(false)
 	if _slot_custom_panel != null:
 		_slot_custom_panel.visible = false
+	_remove_guide_weed()
 	var current_t: float = audio_clock.get_song_time_sec()
 	audio_clock.set_paused(true)
 	blue_lever.set_input_enabled(false)
@@ -1862,6 +2213,7 @@ func set_chart_editor_open(opened: bool) -> void:
 		chart_editor.call("set_active_slot", _active_slot)
 	chart_editor.set_editor_active(true)
 	_level2_ctrl.set_visible_hud(false)
+	_apply_b1_hud_layout()
 	_fit_hud_for_editor()
 	chart_editor.set_playing_state(false)
 	scrub_to_time(current_t)
@@ -2000,6 +2352,7 @@ func _load_rail_example(use_example: bool) -> void:
 
 
 func _read_chart_file(path: String, message: String, slot_id: int = 0) -> bool:
+	_remove_guide_weed()
 	var loaded := ChartReader.load_from_file(path)
 	if not loaded.ok:
 		chart_editor.set_status_message("载入谱面失败：" + "；".join(loaded.errors))
@@ -2136,6 +2489,10 @@ func _select_level(slot: int) -> void:
 			_level_picker.hide()
 			_level_picker.queue_free()
 		restart_level()
+		if _explicit_boarding and not editor_mode_active:
+			_explicit_boarding = false
+			if not _begin_first_boarding_if_pending():
+				_begin_solo_drive()
 		return
 	_active_slot = slot
 	if chart_editor != null and chart_editor.has_method("set_active_slot"):
@@ -2320,7 +2677,7 @@ func _on_lever_state_changed(state: String) -> void:
 func _on_lever_triggered(direction: String) -> void:
 	if editor_mode_active or game_state != GameState.RUNNING:
 		return
-	if _event_locked_input or _mini_story_active:
+	if _event_locked_input or _mini_story_active or _train_entry == TrainEntry.GUIDE:
 		return
 	if _tutorial_overlay != null and _tutorial_overlay.is_active():
 		var tut_dir := "steer_left" if direction == "left" else "steer_right"
@@ -2552,6 +2909,8 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 		if hit and prop.prop_type == "weed":
 			world_view.trigger_weed_shatter(prop.id)
 			_play_b1_sfx("weed")
+			if _train_entry == TrainEntry.GUIDE:
+				_tutorial_overlay.notify_weed_hit()
 		elif hit:
 			_play_b1_sfx("element_trigger")
 		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
@@ -3559,7 +3918,9 @@ func _configure_event_director(is_preview: bool = false) -> void:
 		return
 	_is_preview_event_run = is_preview
 	var progress := Saves.load_progress()
-	var first_intro_seen := bool(progress.get("first_intro_seen", false))
+	_first_boarding_pending = false
+	var first_intro_seen := _guide_finished_this_scene or bool(progress.get("first_intro_seen", false)) \
+		or Saves.has_dialogue_seen("tutorial", "b1_departure")
 	var is_multi_loop := Saves.is_multi_loop()
 	var bound_events: Array = chart.bound_events if chart != null else []
 	_event_director.configure_for_run(_active_slot, bound_events, {
@@ -3591,16 +3952,7 @@ func _on_editor_guide_preview_requested(lines: String) -> void:
 
 
 func _on_intro_and_tutorial_requested() -> void:
-	if _tutorial_overlay == null:
-		return
-	# Headless 自动化回归测试不阻塞首次入场光圈演出
-	if DisplayServer.get_name() == "headless":
-		return
-	_tutorial_overlay.start_first_intro_sequence(_operator_screen_pos(), _on_tutorial_intro_zoom_done)
-
-
-func _on_tutorial_intro_zoom_done() -> void:
-	pass
+	_first_boarding_pending = true
 
 
 func _on_tutorial_intro_aperture_finished() -> void:
@@ -3609,10 +3961,6 @@ func _on_tutorial_intro_aperture_finished() -> void:
 
 func _on_tutorial_auto_action_triggered(_step_id: String, action_name: String) -> void:
 	_execute_tutorial_action(action_name)
-
-
-func _on_tutorial_sequence_finished() -> void:
-	pass
 
 
 func _map_event_to_tutorial_action(event: InputEvent) -> String:
@@ -3971,9 +4319,10 @@ func _reset_monorail_state() -> void:
 
 func _apply_monorail_hud_layout() -> void:
 	var monorail := _is_monorail_mode() and not editor_mode_active
+	_apply_b1_hud_layout()
 	_level2_ctrl.set_visible_hud(monorail)
 	if is_instance_valid(strip):
-		strip.visible = not monorail
+		strip.visible = not monorail and _active_slot != 1
 	if monorail:
 		rhythm_chart.hide()
 		track_slots.hide()

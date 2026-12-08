@@ -22,10 +22,13 @@ var _zoom_offset := 0.0
 var editor := false
 var full_map := false
 var selected := ""
+var use_psd_minimap := false
 
 
 func _draw() -> void:
-	if mouse_filter == MOUSE_FILTER_IGNORE:
+	if use_psd_minimap:
+		pass
+	elif mouse_filter == MOUSE_FILTER_IGNORE:
 		var unit := size / Vector2(142.0, 122.0)
 		var t71 := B1Art.tex("orig71")
 		var t69 := B1Art.tex("orig69")
@@ -145,7 +148,9 @@ func _draw() -> void:
 		draw_string(MAP_FONT, Vector2(8.0, size.y - 7.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#ffe095"))
 	var marker := _point(cursor, depth, scale)
 	if Rect2(Vector2.ZERO, size).has_point(marker):
-		if editor:
+		if use_psd_minimap:
+			draw_texture(B1Art.tex("map_signal"), marker - Vector2(7, 9))
+		elif editor:
 			draw_line(Vector2(12.0, marker.y), Vector2(size.x - 12.0, marker.y), Color("#e5bc6a88"), 1.0, true)
 			draw_circle(marker, 5.0, Color("#f7cb79"), true, -1, true)
 		else:
@@ -235,6 +240,11 @@ func _world_scale(span: float) -> float:
 
 func _point(world: Vector3, depth: Vector2, scale: float) -> Vector2:
 	if corridor_source != null and not editor:
-		return size * 0.5 + Vector2(world.x - cursor.x, world.z - cursor.z).rotated(0.28) * scale
+		var anchor := size * 0.5
+		if use_psd_minimap:
+			var progress := clampf(-cursor.z / (speed_mps * maxf(duration, 0.1)), 0.0, 1.0)
+			anchor.x += clampf(cursor.x * scale, -size.x * 0.19, size.x * 0.19)
+			anchor.y = lerpf(size.y * 0.68, size.y * 0.30, progress)
+		return anchor + Vector2(world.x - cursor.x, world.z - cursor.z).rotated(0.28) * scale
 	return Vector2(size.x * 0.5 + world.x * scale, 10.0 + (-world.z - depth.x * speed_mps) * scale)
 

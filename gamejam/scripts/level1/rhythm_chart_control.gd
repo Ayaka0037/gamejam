@@ -35,6 +35,7 @@ var _frame_tex: Texture2D
 var _left_tex: Texture2D
 var _right_tex: Texture2D
 var _bottom_tex: Texture2D
+var use_psd_panel := false
 
 
 func _init() -> void:
@@ -86,16 +87,18 @@ func _draw() -> void:
 	var ratio := size / Vector2(155.0, 438.0)
 	draw_set_transform(Vector2.ZERO, 0.0, ratio)
 	var chart_fill: Texture2D = ArtB1.tex("chart_fill")
-	if chart_fill != null:
+	if chart_fill != null and not use_psd_panel:
 		draw_texture(chart_fill, Vector2(7.0, 8.0))
-	var chart_rim: Texture2D = ArtB1.tex("chart_rim")
-	if chart_rim != null:
-		draw_texture(chart_rim, Vector2.ZERO)
+	if not use_psd_panel:
+		for i in 4:
+			draw_texture(ArtB1.tex("chart_key_%d" % i), Vector2([5, 44, 80, 113][i], 361))
+		draw_texture(ArtB1.tex("chart_vertical"), Vector2(73, 2))
+		draw_texture(ArtB1.tex("chart_key_vertical_tip"), Vector2(24, 36))
 	var orig53: Texture2D = ArtB1.tex("orig53")
-	if orig53 != null:
+	if orig53 != null and not use_psd_panel:
 		draw_texture(orig53, Vector2(172.0, 15.0))
 	var orig49: Texture2D = ArtB1.tex("orig49")
-	if orig49 != null:
+	if orig49 != null and not use_psd_panel:
 		draw_texture(orig49, Vector2(7.0, 365.0))
 	var lit := [0.5, 0.5]
 	for note: VisibleNote in _visible_notes:
@@ -106,6 +109,8 @@ func _draw() -> void:
 		if note.progress >= 0.86:
 			lit[0 if left else 1] = 1.0
 	draw_set_transform(Vector2.ZERO, 0.0, ratio)
+	if use_psd_panel:
+		return
 	var orig51: Texture2D = ArtB1.tex("orig51")
 	if orig51 != null:
 		for i in 2:

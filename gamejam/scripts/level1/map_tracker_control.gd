@@ -2,6 +2,7 @@ class_name MapTrackerControl
 extends Control
 
 const _CHART_DATA = preload("res://scripts/data/chart_data.gd")
+const B1Art = preload("res://scripts/level1/b1_art.gd")
 const FOOTER_FONT: Font = preload("res://assets/fonts/KeinanMaruPopJP.ttf")
 
 const MAP_SIZE: Vector2 = Vector2(168.0, 178.0)
@@ -39,6 +40,8 @@ var _cached_marker_norm: Vector2 = Vector2(0.50, 0.76)
 
 var _frame_tex: Texture2D
 var _marker_tex: Texture2D
+var use_psd_layers := false
+var show_route_child := false
 
 
 func _init() -> void:
@@ -215,15 +218,19 @@ func _sample_route_at_ratio(ratio: float) -> Vector2:
 func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
+	if use_psd_layers and show_route_child:
+		return
 	var bounds: Rect2 = Rect2(Vector2.ZERO, size)
-	if _frame_tex != null:
-		draw_texture_rect(_frame_tex, bounds, false)
-	else:
-		draw_rect(bounds.grow(-3.0), Color("#102435"))
+	if not use_psd_layers:
+		if _frame_tex != null:
+			draw_texture_rect(_frame_tex, bounds, false)
+		else:
+			draw_rect(bounds.grow(-3.0), Color("#102435"))
 		draw_rect(bounds.grow(-3.0), Color("#436273"), false, 2.0, true)
 
 	if _route_points.size() < 2:
-		_draw_footer_label()
+		if not use_psd_layers:
+			_draw_footer_label()
 		return
 
 	var points: PackedVector2Array = PackedVector2Array()
@@ -244,7 +251,8 @@ func _draw() -> void:
 
 	# T8: 必须使用真实贴图素材渲染追踪点
 	_draw_train_marker()
-	_draw_footer_label()
+	if not use_psd_layers:
+		_draw_footer_label()
 
 
 func _draw_top_down_railway(points: PackedVector2Array, rail_color: Color) -> void:
@@ -329,6 +337,9 @@ func _slice_polyline_by_ratio(r_start: float, r_end: float) -> PackedVector2Arra
 
 func _draw_train_marker() -> void:
 	var marker: Vector2 = _cached_marker_norm * size
+	if use_psd_layers:
+		draw_texture(B1Art.tex("map_signal"), marker - Vector2(7, 9))
+		return
 	var is_hazard: bool = _hazard_state == "cliff_fall" or _hazard_state == "blackout" or _hazard_state == "recover"
 	var marker_size: Vector2 = Vector2(24.0, 24.0)
 	var modulate_col: Color = Color(1.0, 0.48, 0.42, 1.0) if is_hazard else Color.WHITE
