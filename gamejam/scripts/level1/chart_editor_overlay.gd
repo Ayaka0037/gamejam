@@ -1919,7 +1919,7 @@ func _build_guide_panel() -> void:
 	_guide_text.text = TutorialGuideOverlay.load_guide_lines()
 	vbox.add_child(_guide_text)
 
-	_guide_status_label = _make_label("编辑后点击保存引导，或点击预览入场查看效果。", 12, Color(0.95, 0.85, 0.56, 1.0))
+	_guide_status_label = _make_label("按顺序编辑出车对白。现有节点的立绘和指针随对白保留。", 12, Color(0.95, 0.85, 0.56, 1.0))
 	_guide_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(_guide_status_label)
 
@@ -1951,7 +1951,7 @@ func _toggle_guide_panel() -> void:
 	if next_open:
 		set_perspective_tool_open(false)
 		_guide_text.text = TutorialGuideOverlay.load_guide_lines()
-		_guide_status_label.text = "编辑后点击保存引导，或点击预览入场查看效果。"
+		_guide_status_label.text = "按顺序编辑出车对白。现有节点的立绘和指针随对白保留。"
 	_guide_panel.visible = next_open
 
 

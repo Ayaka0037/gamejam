@@ -1,0 +1,227 @@
+[
+  {
+    "idx": 0,
+    "path": "图层 5",
+    "name": "图层 5",
+    "visible": true,
+    "bm": "BlendMode.LINEAR_BURN",
+    "op": 41,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "000_图层_5.png"
+  },
+  {
+    "idx": 1,
+    "path": "图层 56",
+    "name": "图层 56",
+    "visible": true,
+    "bm": "BlendMode.LINEAR_BURN",
+    "op": 99,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "001_图层_56.png"
+  },
+  {
+    "idx": 2,
+    "path": "图层 26",
+    "name": "图层 26",
+    "visible": true,
+    "bm": "BlendMode.LINEAR_BURN",
+    "op": 141,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "002_图层_26.png"
+  },
+  {
+    "idx": 3,
+    "path": "图层 77",
+    "name": "图层 77",
+    "visible": false,
+    "bm": "BlendMode.EXCLUSION",
+    "op": 71,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "003_图层_77.png"
+  },
+  {
+    "idx": 4,
+    "path": "新建组/红棕色图层",
+    "name": "红棕色图层",
+    "visible": false,
+    "bm": "BlendMode.LINEAR_BURN",
+    "op": 120,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "004_红棕色图层.png"
+  },
+  {
+    "idx": 5,
+    "path": "新建组/图层 48",
+    "name": "图层 48",
+    "visible": true,
+    "bm": "BlendMode.LINEAR_BURN",
+    "op": 133,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "005_图层_48.png"
+  },
+  {
+    "idx": 6,
+    "path": "新建组/图层 77",
+    "name": "图层 77",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "006_图层_77.png"
+  },
+  {
+    "idx": 7,
+    "path": "新建组/图层 117",
+    "name": "图层 117",
+    "visible": true,
+    "bm": "BlendMode.OVERLAY",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "007_图层_117.png"
+  },
+  {
+    "idx": 8,
+    "path": "新建组/图层 118",
+    "name": "图层 118",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "008_图层_118.png"
+  },
+  {
+    "idx": 9,
+    "path": "新建组/图层 79",
+    "name": "图层 79",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "009_图层_79.png"
+  },
+  {
+    "idx": 10,
+    "path": "新建组/图层 80",
+    "name": "图层 80",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "010_图层_80.png"
+  },
+  {
+    "idx": 11,
+    "path": "新建组/图层 85",
+    "name": "图层 85",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "011_图层_85.png"
+  },
+  {
+    "idx": 12,
+    "path": "新建组/图层 87",
+    "name": "图层 87",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "012_图层_87.png"
+  },
+  {
+    "idx": 13,
+    "path": "新建组/自动指引鼠标",
+    "name": "自动指引鼠标",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "013_自动指引鼠标.png"
+  },
+  {
+    "idx": 14,
+    "path": "新建组/指引内容和顺序",
+    "name": "指引内容和顺序",
+    "visible": false,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      1323,
+      959
+    ],
+    "file": "014_指引内容和顺序.png"
+  }
+]

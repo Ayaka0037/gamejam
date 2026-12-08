@@ -18,6 +18,10 @@ const CHANNELS := ["yaw", "pitch", "fov", "pan_x", "pan_y"]
 const MODES := ["linear", "smooth", "hold", "custom"]
 const SEGMENT_KINDS := ["free", "guided", "puzzle"]
 const SEGMENT_LABELS := ["自由段", "引导段", "拼图段"]
+const LANE_PREVIEW_LABELS := ["从左3线预览", "从左2线预览", "从左1线预览", "从中线预览", "从右1线预览", "从右2线预览", "从右3线预览"]
+const LANE_START_LABELS := ["左3线出发", "左2线出发", "左1线出发", "中线出发", "右1线出发", "右2线出发", "右3线出发"]
+const LANE_FROM_LABELS := ["左3线", "左2线", "左1线", "中线", "右1线", "右2线", "右3线"]
+const LANE_TO_LABELS := ["到左3线", "到左2线", "到左1线", "到中线", "到右1线", "到右2线", "到右3线"]
 const RETURN_MODE_IDS := ["continue", "duty_room", "result", "next_level"]
 const RETURN_MODE_LABELS := [
 	"继续行车 (continue)",
@@ -90,6 +94,13 @@ var _mode_kind: OptionButton
 var _mode_picker: OptionButton
 var _mode_index := -1
 var _mode_dirty := false
+var _grass_picker: OptionButton
+var _grass_start: SpinBox
+var _grass_end: SpinBox
+var _grass_left_gap: OptionButton
+var _grass_right_gap: OptionButton
+var _grass_density: SpinBox
+var _grass_index := -1
 var _piece: OptionButton
 var _event_index := -1
 var _keys: OptionButton
@@ -179,11 +190,11 @@ func _apply_chart_mode_visibility() -> void:
 	if _from != null:
 		_from.disabled = is_dropoff
 		if is_dropoff:
-			_from.select(1)
+			_from.select(-Sequence.MIN_LANE)
 	if _to != null:
 		_to.disabled = is_dropoff
 		if is_dropoff:
-			_to.select(1)
+			_to.select(-Sequence.MIN_LANE)
 	if _shape != null:
 		_shape.disabled = is_dropoff
 		if is_dropoff:
@@ -215,9 +226,9 @@ func _ready() -> void:
 	contents.add_child(_map)
 	_time_label = _label(contents, "")
 	var intro := _row(contents)
-	var lane_picker := _options(intro, ["从左线预览", "从中线预览", "从右线预览"])
-	lane_picker.select(1)
-	lane_picker.item_selected.connect(func(index: int) -> void: _map_seek(time, index - 1))
+	var lane_picker := _options(intro, LANE_PREVIEW_LABELS)
+	lane_picker.select(-Sequence.MIN_LANE)
+	lane_picker.item_selected.connect(func(index: int) -> void: _map_seek(time, index + Sequence.MIN_LANE))
 	_button(intro, "拼接示例", _confirm_reload.bind(true))
 	_button(intro, "重读存档", _confirm_reload.bind(false))
 	_button(intro, "收起", hide)
@@ -263,6 +274,7 @@ func bind(new_chart: RefCounted, new_duration: float) -> void:
 		_map.reset_zoom()
 		_mode_index = -1
 		_mode_dirty = false
+		_grass_index = -1
 		_bound_event_index = -1
 		manual_pose = Vector3(INF, INF, INF)
 		manual_pan = Vector2(INF, INF)
@@ -289,7 +301,7 @@ func update_playhead(value: float) -> void:
 	_map.queue_redraw()
 	if _frame_status != null:
 		_frame_status.text = "播放位置 %.3f s · %s" % [time, "正在编辑 %.3f s" % float(_key.time) if not _key.is_empty() else "请选择关键帧"]
-	_time_label.text = "%.2f / %.2f 秒  ·  预览%s线  ·  拖动定位" % [time, duration, ["左", "中", "右"][preview_lane + 1]]
+	_time_label.text = "%.2f / %.2f 秒  ·  预览%s线  ·  拖动定位" % [time, duration, Sequence.lane_label(preview_lane)]
 
 
 func preview_connections() -> Dictionary:
@@ -383,6 +395,7 @@ func refresh() -> void:
 	_refresh_route(sequence)
 	_refresh_event_list(sequence)
 	_refresh_modes(sequence)
+	_refresh_grass_ranges(sequence)
 	_refresh_bound_events()
 	_refresh_key_list(sequence)
 	var issues: PackedStringArray = chart.validate_rail_sequence(duration)
@@ -414,12 +427,12 @@ func selected_rail_id() -> String:
 func _build_route(pane: Control) -> void:
 	_label(pane, "点选地图里的轨段，再将它设为该岔口的走向。")
 	var row := _row(pane)
-	_route_lane = _options(row, ["左线出发", "中线出发", "右线出发"])
-	_route_lane.select(1)
+	_route_lane = _options(row, LANE_START_LABELS)
+	_route_lane.select(-Sequence.MIN_LANE)
 	_route_lane.item_selected.connect(func(index: int) -> void:
-		chart.rail_sequence.route_start_lane = index - 1
+		chart.rail_sequence.route_start_lane = index + Sequence.MIN_LANE
 		chart.rail_sequence.route_authored = true
-		_map_seek(time, index - 1)
+		_map_seek(time, index + Sequence.MIN_LANE)
 		_edit())
 	_button(row, "启用路线制谱", func() -> void:
 		chart.rail_sequence.route_authored = true
@@ -447,14 +460,14 @@ func _choose_route_section() -> void:
 
 
 func _refresh_route(sequence: RefCounted) -> void:
-	_route_lane.select(sequence.route_start_lane + 1)
+	_route_lane.select(clampi(sequence.route_start_lane, Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
 	_route_branch.clear()
 	_route_branch.add_item("轨段列表")
 	_route_branch.set_item_metadata(0, {})
 	for section: Dictionary in sequence.sections:
 		var index := _route_branch.item_count
 		_route_branch.add_item("%.1f s · %s · %s线" % [int(section.start) * Sequence.STEP,
-			Sequence.LABELS[Sequence.SHAPES.find(section.shape)], ["左", "中", "右"][int(section.from) + 1]])
+			Sequence.LABELS[Sequence.SHAPES.find(section.shape)], Sequence.lane_label(int(section.from))])
 		_route_branch.set_item_metadata(index, section)
 		if section == _section:
 			_route_branch.select(index)
@@ -489,10 +502,10 @@ func _build_track(pane: Control) -> void:
 	pane.add_child(_drive_preview)
 	_label(pane, "从时间游标开始铺设")
 	var row := _row(pane)
-	_from = _options(row, ["左线", "中线", "右线"])
-	_from.select(1)
-	_to = _options(row, ["到左线", "到中线", "到右线"])
-	_to.select(1)
+	_from = _options(row, LANE_FROM_LABELS)
+	_from.select(-Sequence.MIN_LANE)
+	_to = _options(row, LANE_TO_LABELS)
+	_to.select(-Sequence.MIN_LANE)
 	_shape = _options(row, Sequence.LABELS)
 	_length = _spin(row, 0.1, 180, 0.1, 1.0)
 	_label(row, "秒")
@@ -533,7 +546,7 @@ func _refresh_track_list(sequence: RefCounted) -> void:
 	for section: Dictionary in sequence.sections:
 		var deco_tag := "  [装饰]" if Sequence.is_decorative(section) else ""
 		_section_list.add_item("%.1f–%.1f 秒  %s→%s  %s%s" % [int(section.start) * Sequence.STEP, int(section.end) * Sequence.STEP,
-			["左", "中", "右"][int(section.from) + 1], ["左", "中", "右"][int(section.to) + 1], Sequence.LABELS[Sequence.SHAPES.find(section.shape)], deco_tag])
+			Sequence.lane_label(int(section.from)), Sequence.lane_label(int(section.to)), Sequence.LABELS[Sequence.SHAPES.find(section.shape)], deco_tag])
 	var index: int = sequence.sections.find(_section)
 	_section_list.select(index + 1)
 	if _decorative_toggle != null:
@@ -574,8 +587,8 @@ func _select_section(index: int) -> void:
 		_section = {}
 		return
 	_section = chart.rail_sequence.sections[index - 1]
-	_from.select(int(_section.from) + 1)
-	_to.select(int(_section.to) + 1)
+	_from.select(clampi(int(_section.from), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
+	_to.select(clampi(int(_section.to), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
 	_shape.select(Sequence.SHAPES.find(_section.shape))
 	_length.value = (int(_section.end) - int(_section.start)) * Sequence.STEP
 	seek.emit(int(_section.start) * Sequence.STEP, preview_lane)
@@ -588,8 +601,8 @@ func _lay() -> void:
 	if end <= start:
 		_status.text = "当前进度之后没有可铺的完整轨段。"
 		return
-	var from := _from.selected - 1
-	var to := _to.selected - 1
+	var from := _from.selected + Sequence.MIN_LANE
+	var to := _to.selected + Sequence.MIN_LANE
 	var shape: String = Sequence.SHAPES[_shape.selected]
 	if (shape == "straight" and to != from) or (shape == "left" and to > from) or (shape == "right" and to < from):
 		_status.text = "轨形与起终车道不匹配。"
@@ -690,6 +703,34 @@ func _build_modes(pane: Control) -> void:
 	_fill_free_props_btn.text = "给自由段放置障碍"
 	_fill_free_props_btn.pressed.connect(_fill_free_props)
 	actions.add_child(_fill_free_props_btn)
+
+	# 草丛遮盖范围编辑轨道（严格位于轨道间隙，可按镜头车道对齐，3D世界坐标固定）
+	var grass_sep := HSeparator.new()
+	_segment_mode_box.add_child(grass_sep)
+	var grass_hdr := _label(_segment_mode_box, "草丛遮盖范围（仅位于车道间隙 · 按镜头车道计算，最终固定不随镜头）")
+	grass_hdr.add_theme_color_override("font_color", Color("#8ee6b3"))
+	_grass_picker = _options(_segment_mode_box, [])
+	_grass_picker.item_selected.connect(select_grass_range)
+	var g_time_row := _row(_segment_mode_box)
+	_label(g_time_row, "起点(s)")
+	_grass_start = _spin(g_time_row, 0.0, 7200.0, 0.1, 0.0)
+	_button(g_time_row, "取当前", func() -> void: _grass_start.value = snappedf(time, 0.1))
+	_label(g_time_row, "终点(s)")
+	_grass_end = _spin(g_time_row, 0.0, 7200.0, 0.1, 8.0)
+	_button(g_time_row, "取当前", func() -> void: _grass_end.value = snappedf(time, 0.1))
+	var g_gap_row := _row(_segment_mode_box)
+	_label(g_gap_row, "左界")
+	_grass_left_gap = _options(g_gap_row, Sequence.GRASS_GAP_LABELS)
+	_grass_left_gap.select(0)
+	_label(g_gap_row, "右界")
+	_grass_right_gap = _options(g_gap_row, Sequence.GRASS_GAP_LABELS)
+	_grass_right_gap.select(Sequence.GRASS_GAP_LABELS.size() - 1)
+	_label(g_gap_row, "密度")
+	_grass_density = _spin(g_gap_row, 0.25, 2.5, 0.1, 1.0)
+	var g_ops := _row(_segment_mode_box)
+	_button(g_ops, "按当前镜头车道居中", _align_grass_to_camera_lane)
+	_button(g_ops, "保存草丛范围", _save_grass_range)
+	_button(g_ops, "删除草丛范围", _delete_grass_range)
 
 	# 特殊事件编辑区（原 F2 段落页内扩展，沿用 story_editor_overlay 文本列表风格）
 	var sep := HSeparator.new()
@@ -1019,6 +1060,86 @@ func _commit_mode_draft() -> String:
 	return ""
 
 
+func _refresh_grass_ranges(sequence: RefCounted) -> void:
+	if _grass_picker == null:
+		return
+	_grass_start.max_value = maxf(duration, 1.0)
+	_grass_end.max_value = maxf(duration, 1.0)
+	_grass_picker.clear()
+	_grass_picker.add_item("新建草丛范围")
+	for gr: Dictionary in sequence.grass_ranges:
+		_grass_picker.add_item("草丛 %.1f–%.1f s · [%.1f, %.1f] · 密%.1f" % [
+			float(gr.get("start", 0.0)), float(gr.get("end", 0.0)),
+			float(gr.get("left_gap", -3.5)), float(gr.get("right_gap", 3.5)),
+			float(gr.get("density", 1.0)),
+		])
+	if _grass_index >= sequence.grass_ranges.size():
+		_grass_index = -1
+	_grass_picker.select(_grass_index + 1)
+
+
+func select_grass_range(index: int) -> void:
+	_grass_index = index - 1
+	if chart == null or _grass_index < 0 or _grass_index >= chart.rail_sequence.grass_ranges.size():
+		return
+	var gr: Dictionary = chart.rail_sequence.grass_ranges[_grass_index]
+	_grass_start.set_value_no_signal(float(gr.get("start", 0.0)))
+	_grass_end.set_value_no_signal(float(gr.get("end", 4.0)))
+	_grass_left_gap.select(Sequence.grass_gap_index(float(gr.get("left_gap", -3.5))))
+	_grass_right_gap.select(Sequence.grass_gap_index(float(gr.get("right_gap", 3.5))))
+	_grass_density.set_value_no_signal(float(gr.get("density", 1.0)))
+
+
+func _align_grass_to_camera_lane() -> void:
+	var ref_lane := clampi(preview_lane, Sequence.MIN_LANE, Sequence.MAX_LANE)
+	var lg := Sequence.snap_grass_gap(float(ref_lane) - 1.5)
+	var rg := Sequence.snap_grass_gap(float(ref_lane) + 1.5)
+	_grass_left_gap.select(Sequence.grass_gap_index(lg))
+	_grass_right_gap.select(Sequence.grass_gap_index(rg))
+	_status.text = "已按当前镜头车道(%s)计算草丛范围 [%.1f, %.1f]（保存后在3D世界固定显示）" % [Sequence.lane_label(ref_lane), lg, rg]
+
+
+func _save_grass_range() -> void:
+	if chart == null:
+		return
+	var begin := _grass_start.value
+	var end := _grass_end.value
+	if end <= begin:
+		_status.text = "草丛范围终点要晚于起点。"
+		return
+	var lg: float = Sequence.GRASS_GAP_POSITIONS[clampi(_grass_left_gap.selected, 0, Sequence.GRASS_GAP_POSITIONS.size() - 1)]
+	var rg: float = Sequence.GRASS_GAP_POSITIONS[clampi(_grass_right_gap.selected, 0, Sequence.GRASS_GAP_POSITIONS.size() - 1)]
+	if rg < lg:
+		var tmp := lg
+		lg = rg
+		rg = tmp
+	var entry := {
+		"start": begin,
+		"end": end,
+		"left_gap": lg,
+		"right_gap": rg,
+		"density": clampf(_grass_density.value, 0.25, 2.5),
+		"camera_ref_lane": clampi(preview_lane, Sequence.MIN_LANE, Sequence.MAX_LANE),
+	}
+	var list: Array[Dictionary] = chart.rail_sequence.grass_ranges
+	if _grass_index >= 0 and _grass_index < list.size():
+		list[_grass_index] = entry
+	else:
+		list.append(entry)
+	chart.rail_sequence.sort()
+	_grass_index = list.find(entry)
+	_edit()
+
+
+func _delete_grass_range() -> void:
+	if chart == null:
+		return
+	if _grass_index >= 0 and _grass_index < chart.rail_sequence.grass_ranges.size():
+		chart.rail_sequence.grass_ranges.remove_at(_grass_index)
+		_grass_index = -1
+		_edit()
+
+
 func _fill_free_props() -> void:
 	if _mode_index < 0 or _mode_index >= chart.rail_sequence.modes.size() or chart.rail_sequence.modes[_mode_index].kind != "free":
 		_status.text = "请先保存并选中一个自由段。"
@@ -1032,7 +1153,7 @@ func _fill_free_props() -> void:
 			var prop = preload("res://scripts/data/chart_data.gd").TrackPropData.new()
 			prop.id = id
 			prop.time_sec = at
-			prop.lane = [0, -1, 1, 0, 1, -1][index % 6]
+			prop.lane = [0, -1, 1, -2, 2, -3, 3][index % 7]
 			prop.prop_type = "weed" if index % 3 == 1 else "bat"
 			prop.hit_score_delta = 50 if prop.prop_type == "weed" else -50
 			chart.track_props.append(prop)
@@ -1071,14 +1192,14 @@ func _build_events(pane: Control) -> void:
 		var row := _row(pane)
 		_button(row, "定位到当前时间 · " + str(point[1]), _place_point.bind(point[0]))
 		if point[0] == "show_tick":
-			_show_lane = _options(row, ["左线", "中线", "右线"])
-			_show_lane.select(1)
+			_show_lane = _options(row, LANE_FROM_LABELS)
+			_show_lane.select(-Sequence.MIN_LANE)
 		elif point[0] == "pick_tick":
-			_pick_lane = _options(row, ["左线", "中线", "右线"])
-			_pick_lane.select(1)
+			_pick_lane = _options(row, LANE_FROM_LABELS)
+			_pick_lane.select(-Sequence.MIN_LANE)
 		elif point[0] == "break_tick":
-			_break_lane = _options(row, ["左线", "中线", "右线"])
-			_break_lane.select(1)
+			_break_lane = _options(row, LANE_FROM_LABELS)
+			_break_lane.select(-Sequence.MIN_LANE)
 		_point_labels.append(_label(row, "未放置"))
 	var pieces := _row(pane)
 	_label(pieces, "正确轨件编号")
@@ -1114,9 +1235,9 @@ func _select_event(index: int) -> void:
 	_event_index = index - 1
 	_event = chart.rail_sequence.events[index - 1].duplicate(true) if index > 0 else {}
 	if not _event.is_empty():
-		_show_lane.select(int(_event.get("show_lane", _event.pick_lane)) + 1)
-		_pick_lane.select(int(_event.pick_lane) + 1)
-		_break_lane.select(int(_event.break_lane) + 1)
+		_show_lane.select(clampi(int(_event.get("show_lane", _event.pick_lane)), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
+		_pick_lane.select(clampi(int(_event.pick_lane), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
+		_break_lane.select(clampi(int(_event.break_lane), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
 		seek.emit(int(_event.pick_tick) * Sequence.STEP, preview_lane)
 	refresh()
 
@@ -1132,6 +1253,10 @@ func _build_map_menu() -> void:
 		submenu.id_pressed.connect(func(keep: int) -> void: _create_bend(_map_anchor, dir, keep == 1))
 		_map_menu.add_child(submenu)
 		_map_menu.add_submenu_node_item("车向左" if dir < 0 else "车向右", submenu)
+	_map_menu.add_item("填充直道", 100)
+	_map_menu.id_pressed.connect(func(id: int) -> void:
+		if id == 100:
+			_fill_straight_tail(_map_anchor))
 
 
 func activate_map_point(point: Vector3, where: Vector2) -> void:
@@ -1144,12 +1269,78 @@ func activate_map_point(point: Vector3, where: Vector2) -> void:
 		_map_menu.popup()
 
 
+func _fill_straight_tail(point: Vector3) -> void:
+	if chart == null:
+		return
+	var seq: RefCounted = chart.rail_sequence
+	if duration <= 0.0:
+		_status.text = "曲尾没有足够空间填充直道。"
+		return
+	# Rail sections start on whole ticks. Round the upper limit down to leave room for the tail.
+	var last_start_tick := floori(maxf(0.0, duration - Sequence.STEP) / Sequence.STEP + 0.000001)
+	var tick := clampi(roundi(-point.z / seq.speed_mps / Sequence.STEP), 0, last_start_tick)
+	var begin := tick * Sequence.STEP
+	if seq.sections.is_empty():
+		seq.make_single_track(duration)
+
+	var tail := {"start": tick, "end": maxi(tick + 1, ceili(duration / Sequence.STEP - 0.000001)),
+		"exact_end": duration, "from": 0, "to": 0, "shape": "straight"}
+	var replaced := {}
+	for section: Dictionary in seq.sections.duplicate():
+		if int(section.end) <= tick:
+			continue
+		var parts: Array[Dictionary] = []
+		if int(section.start) < tick:
+			parts.append(_slice_straight(section, int(section.start), tick))
+		if int(section.from) == 0:
+			parts.append(tail)
+		replaced[Sequence.section_id(section)] = true
+		_replace_track(section, parts)
+		seq.sections.erase(tail)
+	if tick > 0 and not seq.sections.any(func(section: Dictionary) -> bool:
+		return int(section.end) == tick and int(section.to) == 0):
+		tail.entry = true
+	seq.sections.append(tail)
+	if tick == 0:
+		seq.route_start_lane = 0
+	for key: String in seq.route_choices.keys():
+		if replaced.has(seq.route_choices[key]) and not seq.sections.any(
+			func(section: Dictionary) -> bool: return Sequence.section_id(section) == seq.route_choices[key]):
+			seq.route_choices.erase(key)
+	if seq.route_authored:
+		seq.route_choices[Sequence.junction_id(tick, 0)] = Sequence.section_id(tail)
+
+	# Keep groups whose original bend and gap are still present.
+	seq.sort()
+	for event: Dictionary in seq.events.duplicate():
+		if replaced.has(str(event.get("break_section", ""))) and int(event.break_tick) == tick and int(event.break_lane) == 0:
+			event.break_section = Sequence.section_id(tail)
+		if int(event.break_tick) >= tick and (seq.pick_section(event).is_empty() or seq.break_section(event).is_empty()):
+			seq.events.erase(event)
+			if _event == event:
+				_event = {}
+	for mode: Dictionary in seq.modes.duplicate():
+		if float(mode.start) >= begin:
+			seq.modes.erase(mode)
+		elif float(mode.end) > begin:
+			mode.end = begin
+	var guided := {"start": begin, "end": duration, "kind": "guided"}
+	seq.modes.append(guided)
+	seq.map_authored = true
+	_section = tail
+	seq.sort()
+	select_mode(seq.modes.find(guided) + 1)
+	refresh()
+	_status.text = "已填充中线直道（引导段）至谱面末尾"
+	changed.emit()
+
+
 func _create_bend(point: Vector3, direction: int, keep: bool) -> void:
 	var seq: RefCounted = chart.rail_sequence
 	var tick := roundi(-point.z / chart.rail_sequence.speed_mps / Sequence.STEP)
-	var lane := clampi(roundi(point.x / Sequence.LANE_WIDTH), -1, 1)
+	var lane := clampi(roundi(point.x / Sequence.LANE_WIDTH), Sequence.MIN_LANE, Sequence.MAX_LANE)
 	var target := lane + direction
-	if absi(target) > 1:
+	if absi(target) > Sequence.MAX_LANE:
 		_status.text = "已经在最外侧轨道，请选择向内转。"
 		return
 	var line: Dictionary = seq.section_at(tick, lane)
@@ -1316,11 +1507,12 @@ func pick_world_track(point: Vector3) -> void:
 	if not nearest.is_empty():
 		_section = nearest
 		if _page == 1:
-			_show_lane.select(int(_section.from) + 1)
-			_pick_lane.select(int(_section.from) + 1)
-			_break_lane.select(int(_section.from) + 1)
-		_from.select(int(_section.from) + 1)
-		_to.select(int(_section.to) + 1)
+			var from_idx := clampi(int(_section.from), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE
+			_show_lane.select(from_idx)
+			_pick_lane.select(from_idx)
+			_break_lane.select(from_idx)
+		_from.select(clampi(int(_section.from), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
+		_to.select(clampi(int(_section.to), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
 		_shape.select(Sequence.SHAPES.find(_section.shape))
 		_length.set_value_no_signal((int(_section.end) - int(_section.start)) * Sequence.STEP)
 		refresh()
@@ -1333,12 +1525,12 @@ func pick_world_track(point: Vector3) -> void:
 func _place_point(key: String) -> void:
 	var sequence: RefCounted = chart.rail_sequence
 	var tick := roundi(time / Sequence.STEP)
-	var lane := _pick_lane.selected - 1 if key == "pick_tick" else _break_lane.selected - 1
+	var lane := _pick_lane.selected + Sequence.MIN_LANE if key == "pick_tick" else _break_lane.selected + Sequence.MIN_LANE
 	if key == "pick_tick" and not _section.is_empty() and not Sequence.turn_direction(_section).is_empty():
 		tick = int(_section.start)
 		lane = int(_section.from)
 	if key == "show_tick":
-		lane = _show_lane.selected - 1
+		lane = _show_lane.selected + Sequence.MIN_LANE
 		if sequence.section_at(tick, lane).is_empty():
 			_status.text = "四格出现点必须放在所选车道的轨道上。"
 			return
@@ -1382,7 +1574,7 @@ func _commit_event_draft() -> String:
 
 
 func commit_pending_edits() -> String:
-	for field: SpinBox in [_mode_start, _mode_end, _slot_speed, _be_time, _be_duration]:
+	for field: SpinBox in [_mode_start, _mode_end, _grass_start, _grass_end, _grass_density, _slot_speed, _be_time, _be_duration]:
 		if field != null and field.get_line_edit().has_focus():
 			field.apply()
 	_commit_bound_event_form()

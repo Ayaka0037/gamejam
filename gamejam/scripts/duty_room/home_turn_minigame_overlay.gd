@@ -24,6 +24,8 @@ const B3_MOBIUS_LOOP_FRAMES: Array[String] = ["click_8.png", "click_loop1.png", 
 const V2_DIR := "res://assets/paint_v2/"
 const PAPER_DIR := "res://assets/sprites/ui/paper/"
 const SCREEN_SIZE := Vector2(1040.0, 720.0)
+const FINAL_LINE_HOLD_SEC := 0.9
+const FINAL_LINE_TIMEOUT_SEC := 4.0
 
 ## PSD 原画 bg_0.png 基准画布区域（来自 assets/b3/manifest.json）
 const PSD_BG_ORIGIN := Vector2(688.0, 457.0)
@@ -119,6 +121,10 @@ var _total_player_steps: int = 0
 var _player_completed_steps: int = 0
 var _auto_filled_steps: int = 0
 var _session_progress: float = 0.0
+var _session_elapsed_fallback: float = 0.0
+var _waiting_final_dialogue := false
+var _final_dialogue_wait_timer := 0.0
+var _final_dialogue_hold_timer := 0.0
 var _anim_clock: float = 0.0
 var _mobius_frame_step: int = 0
 var _hop_step_total: int = 0
@@ -320,6 +326,7 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	_player_completed_steps = 0
 	_auto_filled_steps = 0
 	_session_progress = 0.0
+	_reset_session_timing()
 	_anim_clock = 0.0
 	_mobius_frame_step = 0
 	_hop_step_total = 0
@@ -363,14 +370,23 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	_session_active = true
 	set_process(true)
 	_audio_clock.start()
-	_enter_turn(0, false)
+	if _find_turn_index_at(0.0) == 0:
+		_enter_turn(0, false)
 	_sync_dialogue_at_time(0.0)
 	if _stage_canvas != null:
 		_stage_canvas.queue_redraw()
 
 
+func _reset_session_timing() -> void:
+	_session_elapsed_fallback = 0.0
+	_waiting_final_dialogue = false
+	_final_dialogue_wait_timer = 0.0
+	_final_dialogue_hold_timer = 0.0
+
+
 func stop_session() -> void:
 	_session_active = false
+	_reset_session_timing()
 	_editor_playing = false
 	if _audio_clock != null:
 		_audio_clock.stop_and_reset()
@@ -391,6 +407,7 @@ func _input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_anim_clock += delta
+	var final_line_revealed := _active_dialogue_text.is_empty() or int(_dialogue_visible_chars) >= _active_dialogue_text.length()
 	_update_dialogue_bubble_anim(delta)
 
 	if _editor_panel != null and _editor_panel.visible:
@@ -400,29 +417,40 @@ func _process(delta: float) -> void:
 	if not _session_active:
 		return
 
-	var song_time: float = _audio_clock.get_song_time_sec()
-	_session_progress = clampf(song_time / maxf(0.01, _total_duration_sec), 0.0, 1.0)
-
-	if song_time >= _total_duration_sec:
-		_finish_session_now()
+	_session_elapsed_fallback += delta
+	if _waiting_final_dialogue:
+		_final_dialogue_wait_timer += delta
+		if final_line_revealed:
+			_final_dialogue_hold_timer += delta
+		if _final_dialogue_hold_timer >= FINAL_LINE_HOLD_SEC or _final_dialogue_wait_timer >= FINAL_LINE_TIMEOUT_SEC:
+			_finish_session_now()
 		return
 
+	var song_time := maxf(_audio_clock.get_song_time_sec(), _session_elapsed_fallback)
+	_session_progress = clampf(song_time / maxf(0.01, _total_duration_sec), 0.0, 1.0)
 	var target_idx := _find_turn_index_at(song_time)
-	if target_idx != _current_turn_index and target_idx >= 0:
+	while target_idx > _current_turn_index:
 		_resolve_previous_turn_before_handoff()
-		_enter_turn(target_idx, true)
+		_enter_turn(_current_turn_index + 1, _current_turn_index + 1 == target_idx and song_time < _total_duration_sec)
 
+	var final_turn_done := _turns.is_empty()
 	if _current_turn_index >= 0 and _current_turn_index < _turns.size():
 		var turn: Dictionary = _turns[_current_turn_index]
 		var start_t: float = float(turn.get("start_sec", 0.0))
 		var end_t: float = float(turn.get("end_sec", _total_duration_sec))
 		var span: float = maxf(0.05, end_t - start_t)
 		var local_t: float = clampf(song_time - start_t, 0.0, span)
-		if str(turn.get("actor", "protagonist")) == "protagonist":
+		if not _is_player_turn():
 			_update_protagonist_demo(local_t, span)
+		if _current_turn_index >= _turns.size() - 1:
+			var player_done := _is_player_turn() and _completed_in_turn >= _current_turn_steps
+			final_turn_done = song_time >= end_t or player_done
 
 	_process_timeline_cues(song_time)
-	_sync_dialogue_at_time(song_time)
+	if final_turn_done:
+		_begin_final_dialogue()
+	else:
+		_sync_dialogue_at_time(song_time)
 
 	if _stage_canvas != null:
 		_stage_canvas.queue_redraw()
@@ -433,9 +461,6 @@ func _on_track_finished() -> void:
 		_editor_playing = false
 		if _editor_play_btn != null:
 			_editor_play_btn.text = "播放音乐"
-		return
-	if _session_active:
-		_finish_session_now()
 
 
 # ==============================================================================
@@ -506,7 +531,7 @@ func _advance_mode_visual_step() -> void:
 
 
 func _handle_stage_input(event: InputEvent) -> void:
-	if not _session_active or _turn_locked_early:
+	if not _session_active or _waiting_final_dialogue or _turn_locked_early:
 		return
 	if _editor_panel != null and _editor_panel.visible:
 		return
@@ -570,6 +595,7 @@ func _finish_session_now() -> void:
 	if not _session_active:
 		return
 	_session_active = false
+	_reset_session_timing()
 	set_process(false)
 	_audio_clock.stop_and_reset()
 
@@ -607,18 +633,26 @@ func _sync_dialogue_at_time(song_time: float) -> void:
 			matched_cue = cue
 			break
 
-	var target_speaker := "主角"
-	var target_text := ""
-	var target_portrait := "res://assets/b1/34.png"
+	_show_dialogue(matched_cue)
 
-	if not matched_cue.is_empty():
-		target_speaker = str(matched_cue.get("speaker", "主角"))
-		target_text = str(matched_cue.get("text", ""))
-		target_portrait = str(matched_cue.get("portrait_path", "res://assets/b1/34.png"))
-	else:
-		target_text = _fallback_dialogue_for_current_turn()
-		target_portrait = "res://assets/b1/36.png" if _is_player_turn() else "res://assets/b1/34.png"
 
+func _begin_final_dialogue() -> void:
+	_waiting_final_dialogue = true
+	_dragging_sofa = false
+	var final_cue: Dictionary = {}
+	for i in range(_dialogue_cues.size() - 1, -1, -1):
+		var cue: Dictionary = _dialogue_cues[i]
+		if not str(cue.text).strip_edges().is_empty():
+			final_cue = cue
+			break
+	_show_dialogue(final_cue)
+
+
+func _show_dialogue(cue: Dictionary) -> void:
+	var target_speaker := str(cue.get("speaker", "主角"))
+	var target_text := str(cue.text) if not cue.is_empty() else _fallback_dialogue_for_current_turn()
+	var fallback_portrait := "res://assets/b1/36.png" if _is_player_turn() and cue.is_empty() else "res://assets/b1/34.png"
+	var target_portrait := str(cue.get("portrait_path", fallback_portrait))
 	if _dialogue_speaker_label != null:
 		_dialogue_speaker_label.text = target_speaker
 	if _dialogue_portrait != null and not target_portrait.is_empty():
@@ -1420,13 +1454,10 @@ func _is_player_turn() -> bool:
 
 
 func _find_turn_index_at(song_time: float) -> int:
-	if _turns.is_empty():
-		return -1
-	for i in range(_turns.size()):
-		var t: Dictionary = _turns[i]
-		if song_time >= float(t.get("start_sec", 0.0)) and song_time < float(t.get("end_sec", _total_duration_sec)):
+	for i in range(_turns.size() - 1, -1, -1):
+		if song_time >= float(_turns[i].start_sec):
 			return i
-	return _turns.size() - 1
+	return -1
 
 
 func _extract_chart_info(chart_data: Variant) -> Dictionary:

@@ -189,6 +189,8 @@ func _process(delta: float) -> void:
 
 
 func get_song_time_sec() -> float:
+	# Chart time is shared by rendering and judgment. _sync_playback positions
+	# the audio stream at chart time + offset, so callers must use this time directly.
 	if _is_playing and not _is_paused and not _use_frame_time and not _use_simulated_time:
 		var elapsed_sec: float = float(Time.get_ticks_usec() - _clock_anchor_usec) / 1000000.0
 		return minf(_duration_sec, maxf(_song_time_sec, _clock_anchor_sec + elapsed_sec))

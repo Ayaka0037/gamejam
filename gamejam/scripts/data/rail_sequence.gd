@@ -2,6 +2,16 @@ extends RefCounted
 
 const STEP := 0.1
 const LANE_WIDTH := 2.6
+const MIN_LANE := -3
+const MAX_LANE := 3
+const LANE_COUNT := 7
+const LANE_INDICES: Array[int] = [-3, -2, -1, 0, 1, 2, 3]
+const LANE_NAMES: Array[String] = ["左3", "左2", "左1", "中", "右1", "右2", "右3"]
+const GRASS_GAP_POSITIONS: Array[float] = [-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5]
+const GRASS_GAP_LABELS: Array[String] = [
+	"左3外 (-3.5)", "左3/左2 (-2.5)", "左2/左1 (-1.5)", "左1/中 (-0.5)",
+	"中/右1 (+0.5)", "右1/右2 (+1.5)", "右2/右3 (+2.5)", "右3外 (+3.5)",
+]
 const SPEED := 8.0
 const MIN_SPEED := 1.0
 const MAX_SPEED := 32.0
@@ -19,6 +29,7 @@ var events: Array[Dictionary] = []
 var cameras: Array[Dictionary] = []
 var hide_chart := false # Legacy import flag; converted to per-group puzzle on load.
 var modes: Array[Dictionary] = []
+var grass_ranges: Array[Dictionary] = []
 var slots_per_beat := 1.0
 var _route_cache: Dictionary = {}
 
@@ -80,7 +91,7 @@ func from_dict(raw: Variant) -> bool:
 	speed_mps = clampf(float(movement), MIN_SPEED, MAX_SPEED)
 	route_authored = raw.get("route_authored", false) == true
 	var start_lane: Variant = raw.get("route_start_lane", 0)
-	if not (start_lane is int or start_lane is float) or absf(float(start_lane)) > 1.0:
+	if not (start_lane is int or start_lane is float) or absf(float(start_lane)) > float(MAX_LANE):
 		return false
 	route_start_lane = int(start_lane)
 	var choices: Variant = raw.get("route_choices", {})
@@ -101,6 +112,35 @@ func from_dict(raw: Variant) -> bool:
 		if not (begin is int or begin is float) or not (end is int or end is float):
 			return false
 		modes.append(interval.duplicate(true))
+	var raw_grass: Variant = raw.get("grass_ranges", [])
+	if not raw_grass is Array:
+		return false
+	grass_ranges.clear()
+	for gr: Variant in raw_grass:
+		if not gr is Dictionary:
+			return false
+		var g_start: Variant = gr.get("start")
+		var g_end: Variant = gr.get("end")
+		if not (g_start is int or g_start is float) or not (g_end is int or g_end is float):
+			return false
+		if not is_finite(float(g_start)) or not is_finite(float(g_end)):
+			return false
+		var lg := snap_grass_gap(float(gr.get("left_gap", -3.5)))
+		var rg := snap_grass_gap(float(gr.get("right_gap", 3.5)))
+		if rg < lg:
+			var tmp := lg
+			lg = rg
+			rg = tmp
+		var dens := clampf(float(gr.get("density", 1.0)), 0.25, 2.5)
+		var ref_lane := clampi(int(gr.get("camera_ref_lane", 0)), MIN_LANE, MAX_LANE)
+		grass_ranges.append({
+			"start": float(g_start),
+			"end": float(g_end),
+			"left_gap": lg,
+			"right_gap": rg,
+			"density": dens,
+			"camera_ref_lane": ref_lane,
+		})
 	hide_chart = raw.get("hide_chart", false) == true
 	if hide_chart:
 		for event: Dictionary in events:
@@ -120,17 +160,19 @@ func to_dict() -> Dictionary:
 		"sections": sections.duplicate(true), "events": events.duplicate(true),
 		"map_authored": map_authored, "route_authored": route_authored, "speed_mps": speed_mps,
 		"route_start_lane": route_start_lane, "route_choices": route_choices.duplicate(),
-		"cameras": cameras.duplicate(true), "modes": modes.duplicate(true), "slots_per_beat": slots_per_beat,
+		"cameras": cameras.duplicate(true), "modes": modes.duplicate(true),
+		"grass_ranges": grass_ranges.duplicate(true), "slots_per_beat": slots_per_beat,
 	}
 
 
 func is_empty() -> bool:
-	return not map_authored and not route_authored and sections.is_empty() and events.is_empty() and cameras.is_empty() and modes.is_empty()
+	return not map_authored and not route_authored and sections.is_empty() and events.is_empty() and cameras.is_empty() and modes.is_empty() and grass_ranges.is_empty()
 
 
 func sort() -> void:
 	_route_cache.clear()
 	modes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
+	grass_ranges.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
 	sections.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if int(a.get("start", 0)) != int(b.get("start", 0)):
 			return int(a.get("start", 0)) < int(b.get("start", 0))
@@ -284,7 +326,7 @@ func validation(duration: float) -> PackedStringArray:
 				return issues
 		var start := int(section.start)
 		var end := int(section.end)
-		if start < 0 or start >= end or section_end(section) > duration + 0.001 or section_end(section) <= start * STEP or absf(section_end(section) - end * STEP) >= STEP + 0.000001 				or absi(int(section.from)) > 1 or absi(int(section.to)) > 1 or section.shape not in SHAPES:
+		if start < 0 or start >= end or section_end(section) > duration + 0.001 or section_end(section) <= start * STEP or absf(section_end(section) - end * STEP) >= STEP + 0.000001 				or absi(int(section.from)) > MAX_LANE or absi(int(section.to)) > MAX_LANE or section.shape not in SHAPES:
 			issues.append("轨段 %d 的时间、车道或轨形无效" % (index + 1))
 			continue
 		if start > 0 and section.get("entry", false) == false:
@@ -619,13 +661,36 @@ func event_id(event: Dictionary) -> String:
 	return "rail_event_%d" % int(event.break_tick)
 
 
+static func lane_label(lane: int) -> String:
+	return LANE_NAMES[clampi(lane, MIN_LANE, MAX_LANE) - MIN_LANE]
+
+
+static func snap_grass_gap(val: float) -> float:
+	var best := GRASS_GAP_POSITIONS[0]
+	var best_dist := INF
+	for gap: float in GRASS_GAP_POSITIONS:
+		var d := absf(val - gap)
+		if d < best_dist:
+			best_dist = d
+			best = gap
+	return best
+
+
+static func grass_gap_index(val: float) -> int:
+	var snapped := snap_grass_gap(val)
+	for i in GRASS_GAP_POSITIONS.size():
+		if is_equal_approx(GRASS_GAP_POSITIONS[i], snapped):
+			return i
+	return 0
+
+
 static func mirror_shifted_lane(base_lane: int, mirror_dir: String) -> int:
 	var step := -1 if mirror_dir == "left" else 1
-	return clampi(base_lane + step, -1, 1)
+	return clampi(base_lane + step, MIN_LANE, MAX_LANE)
 
 
 static func mirror_opposite_lane(lane: int) -> int:
-	return clampi(-lane, -1, 1)
+	return clampi(-lane, MIN_LANE, MAX_LANE)
 
 
 func corridor(t: float, choices: Dictionary) -> Dictionary:

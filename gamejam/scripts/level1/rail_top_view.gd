@@ -116,11 +116,11 @@ func _draw() -> void:
 			if c.is_empty():
 				continue
 			var steps := maxi(2, ceili((hi - lo) / 0.06))
-			for offset in [-1, 0, 1]:
+			for lane_idx: int in Rail.LANE_INDICES:
 				var points := PackedVector2Array()
 				for i in range(steps + 1):
 					var t := lerpf(lo, hi, float(i) / steps)
-					var x := Rail.corridor_x(c, int(c.center) + offset, t)
+					var x := Rail.corridor_x(c, float(lane_idx), t)
 					var p := _point(Vector3(x, 0.0, -t * speed_mps), depth, scale)
 					if _is_cut(t):
 						if points.size() > 1:
@@ -235,7 +235,7 @@ func _depth() -> Vector2:
 
 
 func _world_scale(span: float) -> float:
-	return maxf(0.01, minf((size.y - 20.0) / (span * speed_mps), (size.x - 20.0) / 12.0))
+	return maxf(0.01, minf((size.y - 20.0) / (span * speed_mps), (size.x - 20.0) / 22.0))
 
 
 func _point(world: Vector3, depth: Vector2, scale: float) -> Vector2:

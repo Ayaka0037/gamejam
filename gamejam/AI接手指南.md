@@ -1,5 +1,37 @@
 ﻿# 花园路 B1｜给下一位 AI 和协作者的接手指南
 
+更新于 2026-12-08 · Git 仓库 `https://github.com/Ayaka0037/gamejam`（`main`） · 工程目录 `gamejam/`
+
+## 0.0　2026-12-08 最新交接与需求（最优先阅读）
+
+### 一、本轮已完成并验证的改动（Godot 4.6.3 无头启动零报错）
+
+| 模块 | 已完成改动 | 涉及文件 |
+|---|---|---|
+| 引导与发车流程 | 打通编辑器与运行时引导数据源（直读 `user://first_departure.cfg`）；进关先由 PSD 光标指向右下红色发车按钮并**等待点击发车后再播放 BGM**；降低发车后引导优先级（不拦截输入、不抢占暂停/结算）；接入 PSD 立绘（`guide_80/85/87.png`）、对话框底图（`guide_dialogue_bg.png`）与光标（`guide_pointer.png`） | `scripts/level1/tutorial_guide_overlay.gd`、`level1_controller.gd`、`chart_editor_overlay.gd`、`assets/b1/guide_*.png` |
+| 第三关防卡死与自动结束 | 增加 `_session_elapsed_fallback` 兜底时钟防止音频停滞死锁；全部回合完成后等待主角最后一句台词逐字显示完并短暂驻留（0.9s，4.0s 兜底）后自动 `_finish_session_now()` | `scripts/duty_room/home_turn_minigame_overlay.gd` |
+| 暂停页自动校准与倒计时 | 校准开启时点击暂停页**任意空白处**即可触发自动判定（退出/返回/保存/重开/音量/`+/-`/开始等按钮各自拦截点击）；修复切关与校准后偏移量同步，确保校准结果真实影响谱面滚动与判定；回归 3-2-1 倒计时数字居中显示 | `scripts/level1/level1_controller.gd`、`scripts/core/audio_clock.gd` |
+| 轨道制谱器「填充直道」 | 节点双击弯轨菜单新增「填充直道」（向左 / 向右 / 填充直道），从当前锚点到 BGM 结束自动填充中线（`lane 0`）直轨并写入 `guided` 普通引导段 | `scripts/level1/rail_authoring_panel.gd` |
+| 线性加深（Linear Burn） | 排查确认并非部件烘焙不可改：角色下方蓝块 `u102` 原先未挂混合着色器，红棕色轨底 `_rail_ballast_mat` 原先误用 `blend_mul`。现已通过 `B1Art.blend_sprite`（`BackBufferCopy` + `blend_mode = 1`）与 sRGB `hint_screen_texture` 空间着色器为两处均实现真正的线性加深 | `scripts/level1/b1_art.gd`、`world_stage_view.gd`、`orbit_rail_stage.gd` |
+| 7 条行车轨道 | 轨道范围扩展为 `-3..+3` 共 7 条（`0` 仍为中线，兼容旧谱），同步更新 3D 渲染、俯视图、路线图与制谱器所有车道选择器 | `scripts/data/rail_sequence.gd`、`orbit_rail_stage.gd`、`world_stage_view.gd`、`rail_route_map.gd`、`rail_top_view.gd`、`rail_authoring_panel.gd` |
+| 竖直草丛与「草丛遮盖范围」编辑轨 | 接入 `grass_stand_1..3.png` 竖直草丛，3D 位置严格限定在**两行车轨道之间半格坐标**（`±0.5, ±1.5, ±2.5, ±3.5`）；制谱器时间轴新增「草丛遮盖范围」编辑轨（支持按当前镜头车道居中定位），最终视觉效果固定在世界坐标、不跟随摄像头移动 | `scripts/data/rail_sequence.gd`、`orbit_rail_stage.gd`、`rail_authoring_panel.gd`、`rail_route_map.gd`、`assets/b1/grass_stand_*.png` |
+| 局内去光效与地下层天花板 | 移除过镜门建模光效与局内除镜门外全部光效（发光壳、碰撞闪光、接缝光条、车站灯效等）；在 3D 场景上方增加宽广地下层天花板（128m 顶板 + 周期横梁 + 纵梁 + 外侧远柱 + 轻微距离雾） | `scripts/level1/orbit_rail_stage.gd`、`procedural_track_layer.gd` |
+
+### 二、最新已拍板需求与待办（下一步接手重点）
+
+1. **引导与演出实现方式（已拍板）**：**不再继续堆砌重型引导编辑器**，改为由创作者**直接讲述引导效果**，开发者直接写成轻量数据驱动脚本。
+2. **视图精调与演示参考（待创作者提供）**：创作者将提供**演示视频 + 标注文字**；不强行逐像素复刻画面，但**功能、显示位置、点击效果**需与演示保持一致。
+3. **第四关（Level 4，待创作者提供文件）**：
+   - 已完整排查全部 7 个 PSD（`主要看第三大关相对位置.psd`、`对.psd`、`最后的主页.psd`、`最后车.psd`、`第二大关.psd`、`车车车.psd`、`车车车。！.psd`），目前**无独立第四关原画或玩法图层组**，仅主页 `选择关卡` 下拉条存在 `(1)(2)(3)(4)` 四个按钮。
+   - **等待创作者后续提供第四关相关文件**后再启动制作。
+4. **PSD 预览缓存复用规范**：
+   - 所有已读取的 PSD 合成预览图与隐藏/嵌套分组图已持久化存放在仓库根目录下 `psd_layers/psd_previews_cache/`（含 `README.md` 与 `manifest.json`），以及 `psd_layers/最后车_extract/`、`psd_layers/车车车_extract/`（位于 `gamejam/` 之外，不打入 `.pck`）。
+   - 后续对话请**直接查阅上述缓存 PNG 与索引**，不要重复解析原始大 PSD。
+
+---
+
+> **以下为历史版本（2026-12-05「视差」版）接手记录，保留供查阅设计背景与红线规范。**
+
 更新于 2026-12-05 · Windows 本机快照 · 当前版本「视差」 · 保留桌面原文件名，日期以正文为准
 
 > **先读这里。** 当前能从标题进入值班室、接电话、出门、驾驶和返回。四份剧情存档与四个谱面槽已分开。四天完整叙事、商店、道具、分支结局尚未完成。后续日期缺谱时仍会借用第一关内置谱面。请先查槽位和实际加载来源，再判断是存档故障还是内容缺失。剧情内容未随本轮表现层更新扩写。

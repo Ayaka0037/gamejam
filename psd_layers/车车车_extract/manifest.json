@@ -1,0 +1,107 @@
+[
+  {
+    "idx": 0,
+    "path": "新建组/杂草2",
+    "name": "杂草2",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "000_杂草2.png"
+  },
+  {
+    "idx": 1,
+    "path": "新建组/杂草2",
+    "name": "杂草2",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "001_杂草2.png"
+  },
+  {
+    "idx": 2,
+    "path": "新建组/杂草2",
+    "name": "杂草2",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "002_杂草2.png"
+  },
+  {
+    "idx": 3,
+    "path": "背景用随机放置草，竖直放置",
+    "name": "背景用随机放置草，竖直放置",
+    "visible": false,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "003_背景用随机放置草_竖直放置.png"
+  },
+  {
+    "idx": 4,
+    "path": "需要切割，一些杂草",
+    "name": "需要切割，一些杂草",
+    "visible": false,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "004_需要切割_一些杂草.png"
+  },
+  {
+    "idx": 5,
+    "path": "竖直放置，边缘装饰",
+    "name": "竖直放置，边缘装饰",
+    "visible": false,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "005_竖直放置_边缘装饰.png"
+  },
+  {
+    "idx": 6,
+    "path": "新建组/立着的草",
+    "name": "立着的草",
+    "visible": true,
+    "bm": "BlendMode.NORMAL",
+    "op": 255,
+    "bbox": [
+      0,
+      0,
+      4200,
+      2908
+    ],
+    "file": "006_立着的草.png"
+  }
+]

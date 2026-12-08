@@ -387,7 +387,7 @@ func get_startup_gate_progress() -> float:
 
 func trigger_train_turn(direction: String, target_lane: int) -> void:
 	_ensure_built()
-	var lane := clampi(target_lane, -1, 1)
+	var lane := clampi(target_lane, -3, 3)
 	var distance := 76.0 if lane != _train_lane else 36.0
 	_train_lane = lane
 	if _hazard_state != "normal":
@@ -402,7 +402,7 @@ func trigger_train_turn(direction: String, target_lane: int) -> void:
 
 func set_train_lane_immediate(lane: int) -> void:
 	_ensure_built()
-	_train_lane = clampi(lane, -1, 1)
+	_train_lane = clampi(lane, -3, 3)
 	_clear_turn()
 	_update_train()
 	_update_track_fx()
@@ -421,7 +421,7 @@ static func _expected_lane_at(chart: _CHART_DATA, time: float) -> int:
 	if chart != null:
 		for node: _CHART_DATA.ChartNodeData in chart.nodes:
 			if node != null and node.time_sec <= time and not _CHART_DATA.is_startup_gate_part(node.part_id):
-				lane = clampi(lane + (-1 if node.direction == "left" else 1), -1, 1)
+				lane = clampi(lane + (-1 if node.direction == "left" else 1), -3, 3)
 	return lane
 
 
@@ -642,7 +642,8 @@ func _piece(parent: Node2D, id: String, x: int, y: int) -> Sprite2D:
 func _build_switchman(layer: Node2D) -> void:
 	layer.position = SWITCHMAN_POSITION
 	layer.add_child(_stage_actor)
-	_piece(_stage_actor, "u102", 780, 516)
+	var blue_block := _piece(_stage_actor, "u102", 780, 516)
+	B1Art.blend_sprite(_stage_actor, blue_block, 1, 1.0)
 	_piece(_stage_actor, "u101", 768, 512)
 	var idle := _piece(_stage_actor, "body", 820, 385)
 	crew = idle

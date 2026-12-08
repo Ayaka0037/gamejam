@@ -81,33 +81,8 @@ class SeamOverlayNode extends Node2D:
 	var connect_tex: Texture2D
 
 	func _draw() -> void:
-		for item: Dictionary in highlights:
-			var y: float = float(item.get("y", 600.0))
-			var center_x: float = float(item.get("x", 600.0))
-			var half_w: float = float(item.get("half_width", 110.0))
-			var color: Color = item.get("color", Color("#5be5ff"))
-			var fx_mode: String = String(item.get("fx_mode", "seam_smooth"))
-			var alpha: float = clampf(float(item.get("alpha", 0.65)), 0.0, 1.0)
-			var p0: Vector2 = Vector2(center_x - half_w, y)
-			var p1: Vector2 = Vector2(center_x + half_w, y)
-
-			if fx_mode == "cliff_warning_cut":
-				var pulse: float = 0.65 + 0.35 * sin(song_time * 16.0)
-				draw_line(p0, p1, Color(color, 0.35 * alpha * pulse), 16.0, true)
-				draw_dashed_line(p0, p1, Color(color, 0.92 * alpha), 4.0, 12.0)
-			elif fx_mode == "repair_bridge_glow":
-				var glow: float = 0.72 + 0.28 * sin(song_time * 11.0)
-				if connect_tex != null:
-					var tex_rect := Rect2(center_x - half_w, y - 22.0, half_w * 2.0, 44.0)
-					draw_texture_rect(connect_tex, tex_rect, false, Color(color.lerp(Color.WHITE, 0.4), 0.75 * alpha * glow))
-				draw_line(p0, p1, Color(color, 0.30 * alpha * glow), 18.0, true)
-				draw_line(p0, p1, Color(Color.WHITE, 0.80 * alpha * glow), 3.0, true)
-			else:
-				if connect_tex != null:
-					var tex_rect := Rect2(center_x - half_w * 0.85, y - 16.0, half_w * 1.7, 32.0)
-					draw_texture_rect(connect_tex, tex_rect, false, Color(color.lerp(Color.WHITE, 0.35), 0.45 * alpha))
-				draw_line(p0, p1, Color(color, 0.28 * alpha), 10.0, true)
-				draw_line(p0, p1, Color(color, 0.72 * alpha), 2.5, true)
+		# 局内除镜门外不绘制额外光效线条
+		return
 
 
 class TurnIndicatorLayer extends Node2D:
@@ -556,25 +531,9 @@ func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool
 	})
 
 
-func _render_repair_overlay(repair_z: float, lever_state: String, is_recovering: bool) -> void:
-	var dir_hint: String = "left" if lever_state == "left" else "right"
-	var proj_pt: Vector2 = _project_rail(repair_z, dir_hint)
-	var depth_scale: float = lerpf(1.20, 0.46, repair_z)
-	if _repair_sprite.texture != null:
-		var shimmer: float = 0.72 + 0.28 * sin(_song_time_sec * 12.0)
-		_repair_sprite.position = proj_pt
-		_repair_sprite.scale = Vector2.ONE * (depth_scale * 0.92)
-		_repair_sprite.modulate = Color(0.85, 1.0, 0.96, (0.92 if is_recovering else 0.78) * shimmer)
-		_repair_sprite.visible = true
-
-	_seam_highlights.append({
-		"x": proj_pt.x,
-		"y": proj_pt.y,
-		"half_width": lerpf(130.0, 48.0, repair_z),
-		"color": REPAIR_ACCENT,
-		"fx_mode": "repair_bridge_glow",
-		"alpha": 0.90,
-	})
+func _render_repair_overlay(_repair_z: float, _lever_state: String, _is_recovering: bool) -> void:
+	if _repair_sprite != null:
+		_repair_sprite.visible = false
 
 
 func _hide_all_slice_sprites() -> void:

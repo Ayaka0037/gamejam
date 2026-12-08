@@ -3,6 +3,7 @@ extends Control
 signal seek(time: float, lane: int)
 
 const Sequence = preload("res://scripts/data/rail_sequence.gd")
+const ROUTE_FONT: Font = preload("res://assets/fonts/KeinanMaruPopJP.ttf")
 
 var sequence: RefCounted
 var progress := 0.0
@@ -51,7 +52,7 @@ func _gui_input(event: InputEvent) -> void:
 			or event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		var window := _time_window()
 		var time := lerpf(window.x, window.y, clampf((event.position.x - 12.0) / maxf(1.0, size.x - 24.0), 0, 1))
-		var selected_lane := clampi(roundi((event.position.y - size.y * 0.52) / (size.y * 0.21)), -1, 1)
+		var selected_lane := clampi(roundi((event.position.y - size.y * 0.50) / (size.y * 0.105)), Sequence.MIN_LANE, Sequence.MAX_LANE)
 		seek.emit(snappedf(time, Sequence.STEP), selected_lane if event.shift_pressed else lane)
 		accept_event()
 
@@ -60,6 +61,26 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#132937"))
 	if sequence == null:
 		return
+	var window := _time_window()
+	# 绘制 7 条车道参考虚线
+	for lane_idx: int in Sequence.LANE_INDICES:
+		var ly := size.y * (0.50 + 0.105 * float(lane_idx))
+		var line_col := Color(0.45, 0.65, 0.78, 0.26 if lane_idx == 0 else 0.13)
+		draw_line(Vector2(12.0, ly), Vector2(size.x - 12.0, ly), line_col, 1.0)
+	# 绘制草丛遮盖范围轨道区段（绿色半透明覆盖带）
+	if sequence.grass_ranges is Array:
+		for gr: Dictionary in sequence.grass_ranges:
+			var g_start := maxf(window.x, float(gr.get("start", 0.0)))
+			var g_end := minf(window.y, float(gr.get("end", 0.0)))
+			if g_end <= g_start:
+				continue
+			var lg := float(gr.get("left_gap", -3.5))
+			var rg := float(gr.get("right_gap", 3.5))
+			var p_tl := _point(g_start, lg)
+			var p_br := _point(g_end, rg)
+			var rect := Rect2(Vector2(p_tl.x, minf(p_tl.y, p_br.y)), Vector2(maxf(2.0, p_br.x - p_tl.x), maxf(4.0, absf(p_br.y - p_tl.y))))
+			draw_rect(rect, Color(0.24, 0.72, 0.44, 0.22))
+			draw_rect(rect, Color(0.42, 0.88, 0.58, 0.55), false, 1.0)
 	var gaps := {}
 	for event: Dictionary in sequence.events:
 		if not event.has("break_tick"):
@@ -71,7 +92,6 @@ func _draw() -> void:
 	for entry: Dictionary in sequence.route_path(decisions, lane if preview else 0):
 		traveled[entry.section] = int(entry.at) * Sequence.STEP
 	for section: Dictionary in sequence.sections:
-		var window := _time_window()
 		var start := maxf(window.x, int(section.start) * Sequence.STEP)
 		var end := minf(window.y, Sequence.section_end(section))
 		if end <= start:
@@ -99,7 +119,7 @@ func _draw() -> void:
 			draw_line(Vector2(p.x, 14), p, Color(point[2], 0.6), 1.0)
 			draw_circle(p, 3.2, point[2])
 			if editable:
-				draw_string(ThemeDB.fallback_font, Vector2(p.x + 3, 15), point[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, point[2])
+				draw_string(ROUTE_FONT, Vector2(p.x + 3, 15), point[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, point[2])
 	if editable:
 		for key: Dictionary in sequence.cameras:
 			var p := _point(float(key.time), 0.0)
@@ -118,5 +138,5 @@ func _rail(section: Dictionary, time: float) -> Vector2:
 func _point(time: float, line: float) -> Vector2:
 	var window := _time_window()
 	return Vector2(12.0 + (time - window.x) / maxf(0.01, window.y - window.x) * (size.x - 24.0),
-		size.y * (0.52 + 0.21 * line))
+		size.y * (0.50 + 0.105 * line))
 

@@ -10,7 +10,6 @@ signal tutorial_wrong_action(guide_id: String, action_name: String)
 signal auto_action_triggered(step_id: String, action_name: String)
 signal sequence_finished
 signal departure_requested
-signal departure_round_changed(index: int)
 signal departure_finished
 
 const ArtB1 = preload("res://scripts/level1/b1_art.gd")
@@ -149,7 +148,8 @@ var _continue_art: TextureRect
 var _departure_round := -1
 var _departure_elapsed := 0.0
 var _departure_clicked := false
-var _departure_hit_weed := false
+var _departure_start_rect := Rect2()
+var _departure_start_pointer: _PointerFingerControl
 var _departure_cues: Array[Dictionary] = []
 var _psd_to_view := Transform2D(Vector2(0.98, 0), Vector2(0, 1.03), Vector2(-123, -110))
 var _preview_cues: Array[Dictionary] = []
@@ -208,22 +208,11 @@ static func _default_pointer_target(index: int) -> Vector2:
 	return Transform2D(Vector2(0.98, 0), Vector2(0, 1.03), Vector2(-123, -110)) * DEPARTURE_TARGETS[index]
 
 
-static func _with_departure_defaults(cues: Array[Dictionary]) -> Array[Dictionary]:
-	var defaults := _default_cues_from_lines(DEFAULT_GUIDE_LINES)
-	for i in range(cues.size(), defaults.size()):
-		var cue := defaults[i].duplicate()
-		if not cues.is_empty():
-			var last: Dictionary = cues.back()
-			cue["time_sec"] = maxf(cue["time_sec"], float(last.time_sec) + float(last.duration_sec))
-		cues.append(cue)
-	return cues
-
-
 static func load_timeline_cues() -> Array[Dictionary]:
 	var cfg := ConfigFile.new()
 	if cfg.load(GUIDE_PATH) == OK:
 		var raw: Variant = cfg.get_value("timeline", "cues", null)
-		if raw is Array and not (raw as Array).is_empty():
+		if raw is Array:
 			var out: Array[Dictionary] = []
 			for i in range((raw as Array).size()):
 				var item: Variant = (raw as Array)[i]
@@ -248,9 +237,17 @@ static func load_timeline_cues() -> Array[Dictionary]:
 			out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 				return float(a.get("time_sec", 0.0)) < float(b.get("time_sec", 0.0))
 			)
-			if not out.is_empty():
-				return _with_departure_defaults(out)
-	return _with_departure_defaults(_default_cues_from_lines(load_guide_lines()))
+			# Older versions saved text-only edits to the intro section.
+			var legacy_lines := str(cfg.get_value("intro", "lines", "")).strip_edges()
+			var timeline_lines := PackedStringArray()
+			for cue: Dictionary in out:
+				var line := str(cue.text).strip_edges()
+				if not line.is_empty():
+					timeline_lines.append(line)
+			if not legacy_lines.is_empty() and legacy_lines != "\n".join(timeline_lines):
+				return _cues_with_edited_lines(legacy_lines.split("\n", false), out)
+			return out
+	return _default_cues_from_lines(load_guide_lines())
 
 
 static func load_timeline_duration_sec() -> float:
@@ -276,14 +273,18 @@ static func save_timeline_cues(cues: Array[Dictionary], total_duration: float = 
 	cfg.load(GUIDE_PATH)
 	cfg.set_value("timeline", "cues", sorted)
 	cfg.set_value("timeline", "duration_sec", maxf(5.0, total_duration))
-	if not lines.is_empty():
-		cfg.set_value("intro", "lines", "\n".join(lines))
+	cfg.set_value("intro", "lines", "\n".join(lines))
 	return cfg.save(GUIDE_PATH)
 
 
 static func load_guide_lines() -> String:
 	var cfg := ConfigFile.new()
 	if cfg.load(GUIDE_PATH) == OK:
+		if cfg.get_value("timeline", "cues", null) is Array:
+			var lines := PackedStringArray()
+			for cue: Dictionary in load_timeline_cues():
+				lines.append(str(cue.text))
+			return "\n".join(lines)
 		var saved := str(cfg.get_value("intro", "lines", "")).strip_edges()
 		if not saved.is_empty():
 			return saved
@@ -294,10 +295,20 @@ static func save_guide_lines(raw_text: String) -> int:
 	var cleaned := raw_text.strip_edges()
 	if cleaned.is_empty():
 		return ERR_INVALID_DATA
-	var cfg := ConfigFile.new()
-	cfg.load(GUIDE_PATH)
-	cfg.set_value("intro", "lines", cleaned)
-	return cfg.save(GUIDE_PATH)
+	var cues := _cues_with_edited_lines(cleaned.split("\n", false), load_timeline_cues())
+	return save_timeline_cues(cues, load_timeline_duration_sec())
+
+
+static func _cues_with_edited_lines(lines: PackedStringArray, saved_cues: Array[Dictionary]) -> Array[Dictionary]:
+	var cues := _default_cues_from_lines("\n".join(lines))
+	for i in cues.size():
+		if i < saved_cues.size():
+			cues[i] = saved_cues[i].duplicate(true)
+			cues[i].text = lines[i].strip_edges()
+		elif i > 0:
+			var previous: Dictionary = cues[i - 1]
+			cues[i].time_sec = maxf(float(cues[i].time_sec), float(previous.time_sec) + float(previous.duration_sec))
+	return cues
 
 
 func _ready() -> void:
@@ -375,13 +386,21 @@ func _ensure_ui() -> void:
 	_pointer_finger = _PointerFingerControl.new()
 	_pointer_finger.name = "GuidePointerFinger"
 	_pointer_finger.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var default_finger: Texture2D = ArtB1.tex("guide_cursor")
+	var default_finger: Texture2D = ArtB1.tex("guide_pointer")
 	if default_finger != null:
 		_pointer_finger.custom_texture = default_finger
 		_pointer_finger.custom_minimum_size = Vector2(47.0, 55.5)
 		_pointer_finger.size = Vector2(47.0, 55.5)
 	_pointer_finger.visible = false
 	add_child(_pointer_finger)
+	_departure_start_pointer = _PointerFingerControl.new()
+	_departure_start_pointer.name = "DepartureStartPointer"
+	_departure_start_pointer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_departure_start_pointer.custom_texture = default_finger
+	_departure_start_pointer.custom_minimum_size = _pointer_finger.custom_minimum_size
+	_departure_start_pointer.size = _pointer_finger.size
+	_departure_start_pointer.hide()
+	add_child(_departure_start_pointer)
 
 	_preview_shield = Control.new()
 	_preview_shield.name = "GuidePreviewShield"
@@ -408,7 +427,7 @@ func _ensure_ui() -> void:
 	_dialogue_card.focus_mode = Control.FOCUS_NONE
 	_dialogue_card.add_theme_font_size_override("font_size", 24)
 	_dialogue_card.add_theme_color_override("font_color", Color("#f2f6f4"))
-	var card_tex: Texture2D = ArtB1.tex("guide_dialogue")
+	var card_tex: Texture2D = ArtB1.tex("guide_dialogue_bg")
 	if card_tex != null:
 		var card_style := StyleBoxTexture.new()
 		card_style.texture = card_tex
@@ -449,6 +468,7 @@ func _ensure_ui() -> void:
 
 	# Keep pointer finger on top of shield/card
 	move_child(_pointer_finger, get_child_count() - 1)
+	move_child(_departure_start_pointer, get_child_count() - 1)
 
 
 func _apply_ui_font() -> void:
@@ -658,9 +678,6 @@ func start_standalone_guide_preview(lines_override: String = "", operator_pos: V
 	var source := lines_override.strip_edges()
 	if source.is_empty():
 		source = load_guide_lines()
-	var parsed := source.split("\n", false)
-	if parsed.is_empty():
-		parsed = DEFAULT_GUIDE_LINES.split("\n", false)
 
 	_active_id = ""
 	_sequence_active = false
@@ -678,8 +695,10 @@ func start_standalone_guide_preview(lines_override: String = "", operator_pos: V
 	_dialogue_card.visible = false
 
 	_preview_active = true
-	_preview_lines = parsed
-	_preview_cues = _build_preview_cues(parsed, lines_override)
+	_preview_cues = _build_preview_cues(source.split("\n", false), lines_override)
+	_preview_lines = PackedStringArray()
+	for cue: Dictionary in _preview_cues:
+		_preview_lines.append(str(cue.text))
 	_preview_page = 0
 	_preview_elapsed = 0.0
 	_preview_done_cb = on_done
@@ -705,10 +724,13 @@ func set_departure_transform(to_view: Transform2D) -> void:
 	_continue_art.scale = to_view.get_scale()
 
 
-func start_departure_guide() -> void:
+func start_departure_guide(start_rect := Rect2()) -> void:
 	_ensure_ui()
 	dismiss()
 	_departure_cues = load_timeline_cues()
+	_departure_start_rect = start_rect
+	_departure_clicked = false
+	_dialogue_card.mouse_filter = MOUSE_FILTER_IGNORE
 	show()
 	_show_departure_round(0)
 
@@ -718,16 +740,11 @@ func is_departure_guide_active() -> bool:
 
 
 func click_departure() -> void:
-	if _departure_round == 0 and not is_timeline_editor_open():
+	if _departure_round == 0 and not _departure_clicked and not is_timeline_editor_open():
 		_departure_clicked = true
-		tick_departure_guide(0.0)
-
-
-func notify_weed_hit() -> void:
-	if _departure_round == 3:
-		_departure_hit_weed = true
-		_pointer_finger.hide()
-		tick_departure_guide(0.0)
+		_departure_start_pointer.hide()
+		departure_requested.emit()
+		_advance_departure_round()
 
 
 func cancel_departure_guide() -> void:
@@ -735,44 +752,47 @@ func cancel_departure_guide() -> void:
 		return
 	_departure_round = -1
 	close_timeline_editor()
+	_dialogue_card.mouse_filter = MOUSE_FILTER_STOP
 	dismiss()
 
 
 func tick_departure_guide(delta: float) -> void:
 	if _departure_round < 0:
 		return
-	_departure_elapsed += delta
 	if _pointer_finger.visible:
 		_pointer_finger.advance_anim(delta)
-	if _departure_elapsed < float(_departure_cues[_departure_round].duration_sec):
+	if _departure_start_pointer.visible:
+		_departure_start_pointer.advance_anim(delta)
+	if not _departure_clicked:
 		return
-	if _departure_round == 0 and not _departure_clicked:
-		return
-	if _departure_round == 3 and not _departure_hit_weed:
-		return
-	_advance_departure_round()
+	_departure_elapsed += delta
+	if _departure_elapsed >= float(_departure_cues[_departure_round].duration_sec):
+		_advance_departure_round()
 
 
 func _show_departure_round(index: int) -> void:
 	_departure_round = index
 	_departure_elapsed = 0.0
-	_departure_clicked = false
-	_departure_hit_weed = false
-	var cue: Dictionary = _departure_cues[index]
-	_dialogue_card.text = cue.text
-	_dialogue_card.show()
-	var path: String = cue.portrait_path
-	var portrait := _load_portrait_tex(path)
-	if portrait == null:
-		path = "res://assets/b1/guide_%d.png" % DEPARTURE_PORTRAITS[index]
+	var cue: Dictionary = _departure_cues[index] if index < _departure_cues.size() else {}
+	_dialogue_card.text = str(cue.get("text", ""))
+	_dialogue_card.visible = not _dialogue_card.text.is_empty()
+	var path := str(cue.get("portrait_path", ""))
+	var portrait := _load_portrait_tex(path) if not path.is_empty() else null
+	if portrait == null and not cue.is_empty():
+		path = "res://assets/b1/guide_%d.png" % DEPARTURE_PORTRAITS[index % DEPARTURE_PORTRAITS.size()]
 		portrait = _load_portrait_tex(path)
 	_show_portrait(portrait, path)
-	_portrait_rect.show()
-	_continue_art.visible = index not in [0, 3]
-	_pointer_finger.visible = index < 4 and bool(cue.show_pointer)
+	_portrait_rect.visible = portrait != null
+	_continue_art.hide()
+	var target: Vector2 = cue.get("pointer_target", Vector2.ZERO)
+	_pointer_finger.visible = bool(cue.get("show_pointer", false))
 	if _pointer_finger.visible:
-		_pointer_finger.set_target_position(cue.pointer_target)
-	departure_round_changed.emit(index)
+		_pointer_finger.set_target_position(target)
+	_departure_start_pointer.visible = not _departure_clicked and (
+		not _pointer_finger.visible or (_departure_start_rect.has_area() and not _departure_start_rect.has_point(target)))
+	if _departure_start_pointer.visible:
+		var start_target := _departure_start_rect.get_center() if _departure_start_rect.has_area() else _default_pointer_target(0)
+		_departure_start_pointer.set_target_position(start_target)
 
 
 func _show_portrait(tex: Texture2D, path: String) -> void:
@@ -783,22 +803,15 @@ func _show_portrait(tex: Texture2D, path: String) -> void:
 
 
 func _advance_departure_round() -> void:
-	var departed := _departure_round == 0
 	var next := _departure_round + 1
-	if next >= DEPARTURE_PORTRAITS.size():
+	if next >= _departure_cues.size():
 		cancel_departure_guide()
 		departure_finished.emit()
 		return
 	_show_departure_round(next)
-	if departed:
-		departure_requested.emit()
 
 
 func _on_dialogue_pressed() -> void:
-	if _departure_round >= 0:
-		if _departure_round not in [0, 3] and not is_timeline_editor_open():
-			_advance_departure_round()
-		return
 	_advance_preview_page()
 
 
@@ -844,7 +857,7 @@ func is_sequence_active() -> bool:
 func is_driving_locked() -> bool:
 	if not visible:
 		return false
-	if _departure_round >= 0 or _intro_phase != IntroPhase.NONE or _preview_active:
+	if (_departure_round >= 0 and not _departure_clicked) or _intro_phase != IntroPhase.NONE or _preview_active:
 		return true
 	if _sequence_active:
 		var spec: Dictionary = _guides.get(_active_id, {})
@@ -923,6 +936,7 @@ func submit_action(action_name: String) -> bool:
 
 
 func skip_all() -> void:
+	cancel_departure_guide()
 	_intro_phase = IntroPhase.NONE
 	_intro_zoom_done_cb = Callable()
 	_preview_active = false
@@ -963,6 +977,8 @@ func dismiss() -> void:
 		_frame_panel.visible = false
 	if _pointer_finger != null:
 		_pointer_finger.visible = false
+	if _departure_start_pointer != null:
+		_departure_start_pointer.hide()
 	if not _preview_active:
 		if _preview_shield != null:
 			_preview_shield.visible = false
@@ -1178,21 +1194,8 @@ func _load_portrait_tex(res_path: String) -> Texture2D:
 func _build_preview_cues(parsed: PackedStringArray, lines_override: String) -> Array[Dictionary]:
 	var saved_cues := load_timeline_cues()
 	if lines_override.strip_edges().is_empty() or lines_override.strip_edges() == load_guide_lines().strip_edges():
-		if not saved_cues.is_empty():
-			return saved_cues
-	var out: Array[Dictionary] = []
-	for i in range(parsed.size()):
-		var base: Dictionary = saved_cues[i].duplicate(true) if i < saved_cues.size() else {
-			"id": "cue_%d" % (i + 1),
-			"time_sec": float(i) * 2.5,
-			"duration_sec": 2.2,
-			"portrait_path": str(PORTRAIT_OPTIONS[i % 4]["path"]),
-			"pointer_target": PREVIEW_FINGER_TARGETS[i] if i < PREVIEW_FINGER_TARGETS.size() else Vector2(520.0, 420.0),
-			"show_pointer": i < PREVIEW_FINGER_TARGETS.size(),
-		}
-		base["text"] = parsed[i].strip_edges()
-		out.append(base)
-	return out
+		return saved_cues
+	return _cues_with_edited_lines(parsed, saved_cues)
 
 
 func _advance_preview_page() -> void:
@@ -1485,15 +1488,12 @@ func close_timeline_editor() -> void:
 		_timeline_editor_panel.visible = false
 	if _departure_round >= 0:
 		var elapsed := _departure_elapsed
-		var clicked := _departure_clicked
-		var hit := _departure_hit_weed
 		_departure_cues = load_timeline_cues()
+		if _departure_clicked and _departure_round >= _departure_cues.size():
+			_advance_departure_round()
+			return
 		_show_departure_round(_departure_round)
 		_departure_elapsed = elapsed
-		_departure_clicked = clicked
-		_departure_hit_weed = hit
-		if hit:
-			_pointer_finger.hide()
 
 
 func _ensure_timeline_editor_ui() -> void:

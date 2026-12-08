@@ -1,0 +1,119 @@
+[
+  {
+    "psd": "主要看第三大关相对位置.psd",
+    "group": "第三大关/背景。注意背景在玩之中逐渐变颜色，玩完就变成青色了。",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\01_level3_sub_00.png",
+    "size": [
+      1600,
+      812
+    ]
+  },
+  {
+    "psd": "主要看第三大关相对位置.psd",
+    "group": "第三大关/1，跳房子",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\01_level3_sub_01.png",
+    "size": [
+      1600,
+      812
+    ]
+  },
+  {
+    "psd": "主要看第三大关相对位置.psd",
+    "group": "第三大关/2，拖动",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\01_level3_sub_02.png",
+    "size": [
+      1600,
+      812
+    ]
+  },
+  {
+    "psd": "主要看第三大关相对位置.psd",
+    "group": "第三大关/3，点击一下变一下，最后3帧循环",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\01_level3_sub_03.png",
+    "size": [
+      1600,
+      812
+    ]
+  },
+  {
+    "psd": "主要看第三大关相对位置.psd",
+    "group": "第三大关/标关与进度条示意（图层效果也要复制）",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\01_level3_sub_04.png",
+    "size": [
+      1600,
+      812
+    ]
+  },
+  {
+    "psd": "第二大关.psd",
+    "group": "hidden_group_all (对话框+车门+人物)",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\05_level2_hidden_all.png",
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "psd": "第二大关.psd",
+    "group": "hidden_group/对话框，向外向内动画都有回弹",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\05_level2_hidden_00.png",
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "psd": "第二大关.psd",
+    "group": "hidden_group/车门（贴图）",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\05_level2_hidden_01.png",
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "psd": "第二大关.psd",
+    "group": "hidden_group/车门内部",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\05_level2_hidden_02.png",
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "psd": "第二大关.psd",
+    "group": "hidden_group/人物，左上一组，右上一组，下侧一组，每次连续随机抽取三组中各一个，每次下车重复三次并轻微向下向远位移",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\05_level2_hidden_03.png",
+    "size": [
+      1323,
+      959
+    ]
+  },
+  {
+    "psd": "车车车.psd",
+    "group": "top[5]_rose_and_damage",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\06_car_group_05_rose_and_damage.png",
+    "size": [
+      1600,
+      1107
+    ]
+  },
+  {
+    "psd": "车车车.psd",
+    "group": "top[8]_group_08",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\06_car_group_08_group_08.png",
+    "size": [
+      1600,
+      1107
+    ]
+  },
+  {
+    "psd": "车车车.psd",
+    "group": "top[10]_grass_and_loop",
+    "path": "d:\\Codes\\gamejam\\psd_layers\\psd_previews_cache\\details\\06_car_group_10_grass_and_loop.png",
+    "size": [
+      1600,
+      1107
+    ]
+  }
+]

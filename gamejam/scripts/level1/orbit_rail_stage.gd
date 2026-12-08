@@ -53,6 +53,10 @@ var _buried_rail := StandardMaterial3D.new()
 var _cliff_wall_mat := StandardMaterial3D.new()
 var _cliff_strata_mat := StandardMaterial3D.new()
 var _cliff_abyss_mat := StandardMaterial3D.new()
+var _ceiling_slab_mat := StandardMaterial3D.new()
+var _ceiling_beam_mat := StandardMaterial3D.new()
+var _ceiling_pillar_mat := StandardMaterial3D.new()
+var _standing_grass_textures: Array[Texture2D] = []
 var _rail_ballast_mat: ShaderMaterial
 var _rail_ink_mat: StandardMaterial3D
 var _section_bands: Array[Dictionary] = []
@@ -194,6 +198,14 @@ func _ready() -> void:
 	_cliff_abyss_mat.albedo_color = Color("#060912")
 	_cliff_abyss_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cliff_abyss_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_ceiling_slab_mat.albedo_color = Color("#131c29")
+	_ceiling_slab_mat.roughness = 0.96
+	_ceiling_slab_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_ceiling_beam_mat.albedo_color = Color("#1d2a3a")
+	_ceiling_beam_mat.roughness = 0.86
+	_ceiling_beam_mat.metallic = 0.12
+	_ceiling_pillar_mat.albedo_color = Color("#192433")
+	_ceiling_pillar_mat.roughness = 0.92
 	_init_stage_shaders()
 	var ambient := WorldEnvironment.new()
 	ambient.environment = Environment.new()
@@ -201,12 +213,16 @@ func _ready() -> void:
 	ambient.environment.background_color = Color("#090d19")
 	ambient.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	ambient.environment.ambient_light_color = Color("#c6edff")
-	ambient.environment.ambient_light_energy = 0.65
+	ambient.environment.ambient_light_energy = 0.85
+	ambient.environment.fog_enabled = true
+	ambient.environment.fog_light_color = Color("#0c1422")
+	ambient.environment.fog_density = 0.007
+	ambient.environment.fog_sky_affect = 0.0
 	_world.add_child(ambient)
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-60, -22, 0)
 	light.light_color = Color("#91d6ec")
-	light.light_energy = 1.2
+	light.light_energy = 0.65
 	_world.add_child(light)
 	_build_train()
 	_build_mirror_train()
@@ -232,16 +248,21 @@ func _process(delta: float) -> void:
 
 
 func _init_stage_shaders() -> void:
-	# 轨道红棕底层线性加深（Multiply）Shader，消除路基边缘生硬感
+	# 轨道红棕底层真正的 sRGB 线性加深（Linear Burn: clamp(dst + src - 1.0, 0, 1)）Shader
 	var ballast_shader := Shader.new()
 	ballast_shader.code = """
 shader_type spatial;
-render_mode unshaded, blend_mul, cull_disabled, depth_draw_never;
-uniform vec3 burn_color : source_color = vec3(0.64, 0.42, 0.35);
-uniform float intensity = 0.62;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear;
+uniform vec3 burn_color_srgb = vec3(0.42, 0.18, 0.16);
+uniform float intensity = 0.72;
 void fragment() {
-	float edge = 1.0 - smoothstep(0.28, 0.50, abs(UV.x - 0.5));
-	ALBEDO = mix(vec3(1.0), burn_color, edge * intensity);
+	float edge = 1.0 - smoothstep(0.22, 0.50, abs(UV.x - 0.5));
+	vec3 dst_lin = texture(screen_tex, SCREEN_UV).rgb;
+	vec3 dst_srgb = pow(max(dst_lin, vec3(0.0)), vec3(1.0 / 2.2));
+	vec3 burned_srgb = clamp(dst_srgb + burn_color_srgb - vec3(1.0), vec3(0.0), vec3(1.0));
+	ALBEDO = pow(burned_srgb, vec3(2.2));
+	ALPHA = clamp(edge * intensity, 0.0, 1.0);
 }
 """
 	_rail_ballast_mat = ShaderMaterial.new()
@@ -250,7 +271,7 @@ void fragment() {
 	_rail_ink_mat = ink("rail")
 	_rail_ink_mat.albedo_color = Color(0.95, 0.89, 0.86, 1.0)
 
-	# 列车材质 Shader（支持半透明镜像、青色化妆镜光晕、从前往后渐隐、闪烁实体化）
+	# 列车材质 Shader（支持半透明镜像与从前往后渐隐，不附加任何建模光效）
 	_train_face_shader = Shader.new()
 	_train_face_shader.code = """
 shader_type spatial;
@@ -269,14 +290,10 @@ void fragment() {
 	}
 	float car_z = clamp(UV.x * fade_uv_map.x + UV.y * fade_uv_map.y + fade_uv_map.z, 0.0, 1.0);
 	float wipe = 1.0;
-	float edge_glow = 0.0;
 	if (front_fade > 0.001) {
 		wipe = smoothstep(front_fade - 0.16, front_fade + 0.05, car_z);
-		edge_glow = clamp(1.0 - abs(car_z - front_fade) * 7.5, 0.0, 1.0) * step(front_fade, 1.12);
 	}
 	vec3 col = c.rgb * tint.rgb;
-	col = mix(col, vec3(0.45, 0.96, 1.0), clamp(cyan_glow * 0.24 + edge_glow * 0.72, 0.0, 0.85));
-	col = mix(col, vec3(1.0), clamp(flash_white, 0.0, 1.0));
 	ALBEDO = col;
 	ALPHA = clamp(c.a * tint.a * alpha_scale * wipe, 0.0, 1.0);
 }
@@ -324,7 +341,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 			parts.append([cue.id, cue.time_sec, cue.direction, cue.part_id])
 		for track: RefCounted in chart.visual_tracks:
 			parts.append([track.start_sec, track.end_sec, track.lane, track.style])
-		var signature: int = hash([sequence.sections, sequence.events, sequence.modes, sequence.map_authored, _speed, parts, chart.get_effective_duration_sec()])
+		var signature: int = hash([sequence.sections, sequence.events, sequence.modes, sequence.grass_ranges, sequence.map_authored, _speed, parts, chart.get_effective_duration_sec()])
 		if _source != sequence or signature != _geometry_hash:
 			_rebuild(chart)
 			_geometry_hash = signature
@@ -929,7 +946,7 @@ func _rebuild(chart: RefCounted) -> void:
 
 func _legacy_rail_sections(chart: RefCounted, last_tick: int) -> Array[Dictionary]:
 	var sections: Array[Dictionary] = []
-	for lane: int in [-1, 0, 1]:
+	for lane: int in Sequence.LANE_INDICES:
 		var cursor := 0
 		for track: RefCounted in chart.visual_tracks:
 			if track.lane != lane:
@@ -1074,8 +1091,6 @@ func _build_bands(length: float, sections: Array[Dictionary]) -> void:
 		# 补轨甲板前后厚实侧裙，升起吻合时呈现整块预制路基感
 		_box(overlay, Vector3(96.0, 0.72, 0.24), Vector3(0.0, -0.52, -start * _speed), _cliff_strata_mat)
 		_box(overlay, Vector3(96.0, 0.72, 0.24), Vector3(0.0, -0.52, -end * _speed), _cliff_strata_mat)
-		_add_connector_seam_quad(overlay, Vector3(float(section.from) * Sequence.LANE_WIDTH, 0.11, -start * _speed), Color("#ffcf87"))
-		_add_connector_seam_quad(overlay, Vector3(float(section.to) * Sequence.LANE_WIDTH, 0.11, -end * _speed), Color("#68f5c8"))
 		_deck_meshes[tick] = overlay
 		_broken_meshes[tick] = _build_failed_gap(section, sections)
 		_waiting_cliff_meshes[tick] = _build_waiting_cliff(section, sections)
@@ -1112,6 +1127,120 @@ func _build_tunnel(length: float) -> void:
 			if not gravel: gravel = verge.duplicate() as ShaderMaterial
 			gravel.set_shader_parameter("grain",2.0)
 			floor_piece.material_override = gravel
+	# 宽广地下层天花板顶板（覆盖全部 7 条车道及更宽的地下空间）
+	var ceil_plane := PlaneMesh.new()
+	ceil_plane.size = Vector2(128.0, length + 120.0)
+	var ceil_mesh := MeshInstance3D.new()
+	ceil_mesh.name = "UndergroundCeilingSlab"
+	ceil_mesh.mesh = ceil_plane
+	ceil_mesh.position = Vector3(0.0, 8.8, -length * 0.5)
+	ceil_mesh.rotation_degrees = Vector3(180.0, 0.0, 0.0)
+	ceil_mesh.material_override = _ceiling_slab_mat
+	ceil_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rails.add_child(ceil_mesh)
+	floors.append(ceil_mesh)
+
+
+func _ensure_standing_grass_textures() -> void:
+	if not _standing_grass_textures.is_empty():
+		return
+	for id: String in ["grass_stand_1", "grass_stand_2", "grass_stand_3"]:
+		var t: Texture2D = ArtB1.tex(id)
+		if t != null:
+			_standing_grass_textures.append(t)
+	if _standing_grass_textures.is_empty():
+		var fallback: Texture2D = ArtB1.tex("grass")
+		if fallback != null:
+			_standing_grass_textures.append(fallback)
+
+
+func _build_ceiling_block(block: int) -> Node3D:
+	var rig := Node3D.new()
+	rig.name = "CeilingBlock_%d" % block
+	var z_start := -float(block) * BLOCK
+	var z_mid := z_start - BLOCK * 0.5
+	# 4 条纵向地下结构纵梁（形成宽广地下层透视线）
+	for gx: float in [-14.5, -5.2, 5.2, 14.5]:
+		_box(rig, Vector3(0.46, 0.42, BLOCK + 0.12), Vector3(gx, 8.52, z_mid), _ceiling_beam_mat)
+	# 每 16m 一道横向地下顶棚大梁与外侧立柱（远在 7 条车道与草丛外侧）
+	for sub in 2:
+		var rz := z_start - float(sub) * (BLOCK * 0.5) - 4.0
+		_box(rig, Vector3(112.0, 0.72, 0.82), Vector3(0.0, 8.22, rz), _ceiling_beam_mat)
+		for side: float in [-1.0, 1.0]:
+			_box(rig, Vector3(0.95, 8.8, 0.95), Vector3(side * 14.5, 4.3, rz), _ceiling_pillar_mat)
+	return rig
+
+
+func _spawn_standing_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
+	if _monorail_enabled or hi <= lo:
+		return
+	_ensure_standing_grass_textures()
+	if _standing_grass_textures.is_empty():
+		return
+	var ranges: Array[Dictionary] = []
+	if _source != null and _source.grass_ranges is Array and not _source.grass_ranges.is_empty():
+		for gr: Dictionary in _source.grass_ranges:
+			var g_lo := maxf(lo, float(gr.get("start", 0.0)))
+			var g_hi := minf(hi, float(gr.get("end", 0.0)))
+			if g_hi > g_lo + 0.001:
+				ranges.append({
+					"lo": g_lo,
+					"hi": g_hi,
+					"left_gap": Sequence.snap_grass_gap(float(gr.get("left_gap", -3.5))),
+					"right_gap": Sequence.snap_grass_gap(float(gr.get("right_gap", 3.5))),
+					"density": clampf(float(gr.get("density", 1.0)), 0.25, 2.5),
+				})
+	else:
+		# 默认两侧边界立草（严格位于相邻车道间隙，绝不落在车道中心线上，世界坐标固定不随镜头移动）
+		ranges.append({
+			"lo": lo,
+			"hi": hi,
+			"left_gap": -3.5,
+			"right_gap": 3.5,
+			"density": 0.9,
+			"outer_default": true,
+		})
+	for spec: Dictionary in ranges:
+		var g_lo: float = float(spec.lo)
+		var g_hi: float = float(spec.hi)
+		var lg: float = float(spec.left_gap)
+		var rg: float = float(spec.right_gap)
+		var dens: float = float(spec.density)
+		var outer_default: bool = bool(spec.get("outer_default", false))
+		var step_z: float = clampf(2.4 / dens, 0.95, 5.5)
+		var first_idx := ceili(g_lo * _speed / step_z)
+		var last_idx := ceili(g_hi * _speed / step_z)
+		for gap: float in Sequence.GRASS_GAP_POSITIONS:
+			if gap < lg - 0.01 or gap > rg + 0.01:
+				continue
+			if outer_default and absf(gap) < 1.0:
+				continue
+			var world_x := gap * Sequence.LANE_WIDTH
+			var gap_key := roundi(gap * 10.0)
+			for idx in range(first_idx, last_idx):
+				var h := absi(int(idx * 73856093) ^ int(gap_key * 19349663))
+				if outer_default and absf(gap) < 2.0 and (h % 3) != 0:
+					continue
+				var tex: Texture2D = _standing_grass_textures[h % _standing_grass_textures.size()]
+				var z_jitter := (float((h >> 3) % 100) / 100.0 - 0.5) * step_z * 0.42
+				var z_world := -(float(idx) * step_z + z_jitter)
+				var scale_var := 0.82 + float((h >> 10) % 45) * 0.01
+				var target_w := (1.55 if absf(gap) >= 2.4 else 1.18) * scale_var
+				var px := target_w / maxf(1.0, float(tex.get_width()))
+				var sprite_h := float(tex.get_height()) * px
+				var grass := Sprite3D.new()
+				grass.texture = tex
+				grass.pixel_size = px
+				grass.flip_h = ((h >> 16) & 1) == 1
+				grass.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+				grass.shaded = false
+				grass.double_sided = true
+				grass.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+				grass.alpha_scissor_threshold = 0.25
+				grass.position = Vector3(world_x, sprite_h * 0.44 - 0.06, z_world)
+				grass.rotation.y = (float((h >> 17) % 100) / 100.0 - 0.5) * 0.44
+				parent.add_child(grass)
+
 
 func _stream(distance:float):
 	var center := floori(distance/BLOCK)
@@ -1124,6 +1253,9 @@ func _stream(distance:float):
 	for block in range(center-3,center+4):
 		if chunks.has(block): continue
 		chunks[block] = []
+		var ceil_rig := _build_ceiling_block(block)
+		_rails.add_child(ceil_rig)
+		chunks[block].append(ceil_rig)
 		var begin := block*BLOCK/_speed
 		var end := (block+1)*BLOCK/_speed
 		for band:Dictionary in _section_bands:
@@ -1137,28 +1269,20 @@ func _stream(distance:float):
 				var free_chunk := Node3D.new()
 				band.parent.add_child(free_chunk)
 				chunks[block].append(free_chunk)
-				for offset in [-1, 0, 1]:
-					_build_rail(free_chunk, {"corridor": c, "lane": int(c.center) + offset}, lo, hi, false)
-				var grass_tex: Texture2D = ArtB1.tex("grass")
-				if grass_tex != null:
-					var g_px := 2.6 / maxf(1.0, float(grass_tex.get_width()))
-					for i in range(ceili(lo * _speed / 2.0), ceili(hi * _speed / 2.0)):
-						for side in [-1, 1]:
-							var grass := Sprite3D.new()
-							grass.texture = grass_tex
-							grass.flip_h = side > 0
-							grass.pixel_size = g_px
-							grass.position = Vector3(_corridor_x(c, float(c.center), i * 2.0 / _speed) + side * 1.5 * Sequence.LANE_WIDTH, 0.5, -i * 2.0)
-							grass.rotation.y = side * 1.15
-							free_chunk.add_child(grass)
+				for lane_idx: int in Sequence.LANE_INDICES:
+					_build_rail(free_chunk, {"corridor": c, "lane": lane_idx}, lo, hi, false)
+				_spawn_standing_grass_for_chunk(free_chunk, lo, hi)
 				continue
 			var chunk := Node3D.new()
 			band.parent.add_child(chunk)
 			chunks[block].append(chunk)
+			var g_lo := maxf(begin, band.start)
+			var g_hi := minf(end, band.end)
 			for section:Dictionary in map_sections:
 				var a := maxf(begin,maxf(band.start,int(section.start)*Sequence.STEP))
 				var b := minf(end,minf(band.end,Sequence.section_end(section)))
 				if b>a: _build_rail(chunk,section,a,b,false)
+			_spawn_standing_grass_for_chunk(chunk, g_lo, g_hi)
 
 func _rail_right_vector(section: Dictionary, t: float, half_width: float) -> Vector3:
 	var eps := 0.008
@@ -1235,8 +1359,8 @@ func _build_train() -> void:
 	_world.add_child(_train)
 	_train.add_child(suspension)
 	_entity_train_mats = _build_train_faces(suspension, false)
-	_entity_glow_mat = _make_glow_shell_material(Color(0.32, 0.92, 1.0, 0.24))
-	_entity_glow_shell = _make_glow_shell(suspension, _entity_glow_mat)
+	_entity_glow_mat = null
+	_entity_glow_shell = null
 	_rose_stain_root = Node3D.new()
 	_rose_stain_root.name = "RoseStains"
 	suspension.add_child(_rose_stain_root)
@@ -1250,22 +1374,10 @@ func _build_mirror_train() -> void:
 	_world.add_child(_mirror_train_root)
 	_mirror_train_root.add_child(_mirror_suspension)
 	_mirror_train_mats = _build_train_faces(_mirror_suspension, true)
-	_mirror_glow_mat = _make_glow_shell_material(Color(0.42, 0.96, 1.0, 0.28))
-	_mirror_glow_shell = _make_glow_shell(_mirror_suspension, _mirror_glow_mat)
-	_collision_flash_mat = StandardMaterial3D.new()
-	_collision_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_collision_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_collision_flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_collision_flash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_collision_flash_mat.albedo_color = Color(0.92, 0.98, 1.0, 0.0)
-	_collision_flash_mesh = MeshInstance3D.new()
-	var flash_sphere := SphereMesh.new()
-	flash_sphere.radius = 1.25
-	flash_sphere.height = 2.5
-	_collision_flash_mesh.mesh = flash_sphere
-	_collision_flash_mesh.material_override = _collision_flash_mat
-	_collision_flash_mesh.visible = false
-	_world.add_child(_collision_flash_mesh)
+	_mirror_glow_mat = null
+	_mirror_glow_shell = null
+	_collision_flash_mat = null
+	_collision_flash_mesh = null
 
 
 func _build_train_faces(target_parent: Node3D, is_mirror: bool) -> Array[ShaderMaterial]:
@@ -1570,17 +1682,11 @@ func trigger_turn_prediction(
 					var fallback_x := orig_lane_x if t < bridge_start else target_lane_x
 					traj_pts.append(Vector3(fallback_x, 0.0, -t * speed))
 
-	_switch_orig_mesh.mesh = _build_ribbon_mesh(orig_pts, 0.88, 0.105)
-	_switch_target_mesh.mesh = _build_ribbon_mesh(target_pts, 0.90, 0.115)
-	_switch_bridge_mesh.mesh = _build_ribbon_mesh(bridge_pts, 0.86, 0.125)
-	_switch_traj_mesh.mesh = _build_ribbon_mesh(traj_pts, 0.50, 0.16)
-	_switch_start_joint.position = bridge_pts[0] + Vector3.UP * 0.13
-	_switch_end_joint.position = bridge_pts[bridge_pts.size() - 1] + Vector3.UP * 0.13
 	_switch_fx_start_time = t0
 	_switch_fx_duration = SWITCH_FX_DURATION
 	_switch_fx_active = true
-	_switch_fx_root.visible = true
-	_update_switch_fx(t0)
+	# 局内除镜门外删除所有额外光效，仅保留自由段平滑换道插值状态
+	_switch_fx_root.visible = false
 
 
 func _find_upcoming_turn_section(
@@ -1907,11 +2013,11 @@ func _reset_mirror_visuals_inactive() -> void:
 	if _blackout_overlay != null:
 		_blackout_overlay.visible = false
 		_blackout_overlay.color.a = 0.0
-	var glow_on := 1.0 if bool(_mirror_state.get("makeup_glow", false)) else 0.0
+	var glow_on := 0.0
 	_set_train_mats_params(_entity_train_mats, Color(1.0, 1.0, 1.0, 1.0), 1.0, 0.0, glow_on, 0.0)
 	_set_train_mats_params(_mirror_train_mats, Color(0.76, 0.94, 1.0, 0.56), 1.0, 0.0, 0.0, 0.0)
 	if _entity_glow_shell != null:
-		_entity_glow_shell.visible = glow_on > 0.0
+		_entity_glow_shell.visible = false
 	if _mirror_glow_shell != null:
 		_mirror_glow_shell.visible = false
 
@@ -2034,23 +2140,15 @@ func _update_mirror_visuals(time: float, dt: float, location: Vector3, forward: 
 			_mirror_train_root.rotate_object_local(Vector3.RIGHT, -minf(0.72, fall_depth * 0.35))
 			_mirror_train_root.rotate_object_local(Vector3.FORWARD, -minf(0.16, fall_depth * 0.04))
 
-	_set_train_mats_params(_entity_train_mats, entity_tint, entity_alpha, entity_fade, glow_val, entity_flash)
-	_set_train_mats_params(_mirror_train_mats, mirror_tint, mirror_alpha, mirror_fade, glow_val, mirror_flash)
+	_set_train_mats_params(_entity_train_mats, entity_tint, entity_alpha, entity_fade, 0.0, 0.0)
+	_set_train_mats_params(_mirror_train_mats, mirror_tint, mirror_alpha, mirror_fade, 0.0, 0.0)
 
-	var pulse := 0.82 + 0.18 * sin(time * 5.2)
 	if _entity_glow_shell != null:
-		_entity_glow_shell.visible = makeup_glow and entity_fade < 0.75
-		_entity_glow_mat.albedo_color = Color(0.32, 0.92, 1.0, 0.24 * pulse)
+		_entity_glow_shell.visible = false
 	if _mirror_glow_shell != null:
-		_mirror_glow_shell.visible = makeup_glow and _mirror_train_root.visible and mirror_fade < 0.75
-		_mirror_glow_mat.albedo_color = Color(0.45, 0.96, 1.0, 0.28 * pulse)
-
+		_mirror_glow_shell.visible = false
 	if _collision_flash_mesh != null:
-		_collision_flash_mesh.visible = show_collision_flash
-		if show_collision_flash:
-			_collision_flash_mesh.position = Vector3(center_x, location.y + 0.9, location.z - 0.1)
-			_collision_flash_mesh.scale = Vector3.ONE * collision_flash_scale
-			_collision_flash_mat.albedo_color = Color(0.92, 0.98, 1.0, collision_flash_alpha)
+		_collision_flash_mesh.visible = false
 
 	if _blackout_overlay != null:
 		_blackout_overlay.visible = blackout_a > 0.005
@@ -2337,10 +2435,10 @@ func _build_monorail_stage() -> void:
 	beam.material_override = beam_mat
 	_monorail_root.add_child(beam)
 	_monorail_beam = beam
-	# 顶部导轨亮条
+	# 顶部导轨金属条（无发光光效）
 	var strip_mat := StandardMaterial3D.new()
-	strip_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	strip_mat.albedo_color = Color("#8fd2e8")
+	strip_mat.albedo_color = Color("#586b7a")
+	strip_mat.roughness = 0.65
 	_box(_monorail_root, Vector3(0.24, 0.06, 180.0), Vector3(0.0, 0.03, -60.0), strip_mat)
 	_monorail_stations_container = Node3D.new()
 	_monorail_stations_container.name = "DynamicMonorailStations"
@@ -2400,21 +2498,10 @@ func _build_station_prop(
 	_box(st, Vector3(0.16, 2.35, 0.16), Vector3(plat_x + s * 0.75, 1.35, -1.6), canopy_mat)
 	_box(st, Vector3(0.16, 2.35, 0.16), Vector3(plat_x + s * 0.75, 1.35, 1.6), canopy_mat)
 	_box(st, Vector3(2.55, 0.14, 4.8), Vector3(plat_x, 2.55, 0.0), canopy_mat)
-	# 车站指示灯（station_light，可高亮/切换）
+	# 车站指示标识材质（无额外发光球与灯带光效）
 	var light_mat := StandardMaterial3D.new()
-	light_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	light_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	light_mat.roughness = 0.8
 	_apply_station_light_visual(light_mat, lit)
-	var lamp := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.24
-	sphere.height = 0.48
-	lamp.mesh = sphere
-	lamp.position = Vector3(plat_x - s * 0.65, 2.38, 0.0)
-	lamp.material_override = light_mat
-	st.add_child(lamp)
-	# 站台边缘灯带
-	_box(st, Vector3(0.12, 0.08, 4.5), Vector3(plat_x - s * 1.12, 0.38, 0.0), light_mat)
 	# 站台手绘车门贴图（第二大关 PSD 车门内部 + 车门贴图，缺失时自动回退）
 	var door_interior_tex := _load_b2_tex("train_door_interior")
 	var door_panel_tex := _load_b2_tex("train_door_tex")

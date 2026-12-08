@@ -232,7 +232,6 @@ var _first_boarding_pending := false
 var _explicit_boarding := false
 var _guide_finished_this_scene := false
 var _solo_chart: Chart
-var _guide_weed: Chart.TrackPropData
 var _hud_root: Control
 var _skin: Control
 var _legacy_window: TextureRect
@@ -375,7 +374,6 @@ func _update_b1_map_route(preview: bool) -> void:
 
 
 func _reset_train_entry() -> void:
-	_remove_guide_weed()
 	_train_entry = TrainEntry.NONE
 	_solo_chart = null
 	if _entry_fade != null and _entry_fade.is_valid():
@@ -451,7 +449,9 @@ func _tick_train_entry(delta: float) -> bool:
 				_train_entry = TrainEntry.GUIDE
 				_guide_start_button.disabled = false
 				_tutorial_overlay.set_departure_transform(_entry_art.get_global_transform_with_canvas())
-				_tutorial_overlay.start_departure_guide()
+				var button_transform := _guide_start_button.get_global_transform_with_canvas()
+				var start_rect := button_transform * Rect2(Vector2.ZERO, _guide_start_button.size)
+				_tutorial_overlay.start_departure_guide(start_rect)
 			return true
 		TrainEntry.SOLO:
 			_entry_time += delta
@@ -473,62 +473,20 @@ func _tick_train_entry(delta: float) -> bool:
 
 func _launch_after_guide_click() -> void:
 	_guide_start_button.disabled = true
-	if _train_entry == TrainEntry.NONE and _should_show_pre_run_equipment_check():
+	if _train_entry == TrainEntry.GUIDE:
+		_train_entry = TrainEntry.NONE
+		_entry_window.hide()
+		_entry_controls.hide()
+		_reveal_driving_hud()
+	elif _should_show_pre_run_equipment_check():
 		_run_pre_run_equipment_check()
 		return
 	_begin_start_gate_sequence()
-	if _train_entry == TrainEntry.GUIDE:
-		_tick_starting(STARTUP_GATE_DURATION_SEC)
-
-
-func _on_departure_round_changed(index: int) -> void:
-	if index == 2 and _b1_map_panel.get_parent() != _entry_art:
-		_b1_map_panel.reparent(_entry_art, false)
-	if index == 3:
-		_ensure_guide_weed()
-
-
-func _ensure_guide_weed() -> void:
-	if _guide_weed != null:
-		return
-	var now := audio_clock.get_song_time_sec()
-	var collision_time := minf(now + 1.8, audio_clock.get_duration_sec() - 0.05)
-	if collision_time <= now:
-		return
-	for prop in chart.track_props:
-		if prop.time_sec > collision_time:
-			break
-		if prop.time_sec > now and prop.prop_type == "weed" and prop.shatterable and _check_entity_prop_collision(prop):
-			return
-	_guide_weed = Chart.TrackPropData.new()
-	_guide_weed.id = "b1_first_departure_weed"
-	_guide_weed.time_sec = collision_time
-	_guide_weed.lane = current_lane
-	_guide_weed.hit_score_delta = 0
-	var section := chart.rail_sequence.route_section(collision_time, _rail_decisions)
-	if not section.is_empty():
-		_guide_weed.rail_section = chart.rail_sequence.section_id(section)
-	chart.track_props.append(_guide_weed)
-	chart.track_props.sort_custom(func(a: Chart.TrackPropData, b: Chart.TrackPropData) -> bool:
-		return a.time_sec < b.time_sec)
-	world_view.invalidate_orbit_stage()
-
-
-func _remove_guide_weed() -> void:
-	if _guide_weed != null:
-		if chart != null:
-			chart.track_props.erase(_guide_weed)
-		_guide_weed = null
 
 
 func _on_departure_guide_finished() -> void:
 	_guide_finished_this_scene = true
 	Saves.mark_dialogue_seen("tutorial", "b1_departure")
-	_train_entry = TrainEntry.NONE
-	_entry_window.hide()
-	_entry_controls.hide()
-	_b1_map_panel.reparent(_b1_exterior, false)
-	_reveal_driving_hud()
 
 
 func _reveal_driving_hud() -> void:
@@ -972,7 +930,6 @@ func _build_tool_overlays() -> void:
 	_tutorial_overlay.intro_aperture_finished.connect(_on_tutorial_intro_aperture_finished)
 	_tutorial_overlay.auto_action_triggered.connect(_on_tutorial_auto_action_triggered)
 	_tutorial_overlay.departure_requested.connect(_launch_after_guide_click)
-	_tutorial_overlay.departure_round_changed.connect(_on_departure_round_changed)
 	_tutorial_overlay.departure_finished.connect(_on_departure_guide_finished)
 
 
@@ -1222,6 +1179,7 @@ func _build_pause_overlay() -> void:
 	_copy_pause_back_buffer()
 	var page = _paper_canvas(pause_overlay)
 	_pause_overlay_root = page
+	page.gui_input.connect(_on_pause_background_input)
 	_original(page, "res12", 362, 0)
 	_original(page, "pause_ink", 414, 130)
 	_original(page, "res10", 415, 690)
@@ -1258,8 +1216,9 @@ func _build_pause_overlay() -> void:
 	page.hit(page, "＋", Rect2(542, 362, 58, 52), _adjust.bind(5))
 	var begin = page.hit(page, "开始", Rect2(448, 314, 86, 48), _beat, true)
 	begin.add_theme_font_size_override("font_size", 19)
-	page.hit(page, "第三拍点这里", Rect2(410, 675, 167, 57), _tap)
-	count_label = _add_label(page,"Count","",Rect2(486,300,130,110),62,HORIZONTAL_ALIGNMENT_CENTER)
+	count_label = _add_label(pause_overlay, "Count", "", Rect2(), 62, HORIZONTAL_ALIGNMENT_CENTER)
+	count_label.theme = page.theme
+	count_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	exit_confirm = page.overlay()
 	page.paint(exit_confirm,"B61").position = Vector2(243,301)
 	page.hit(exit_confirm,"退出并回到值班室？",Rect2(258,316,305,47),func():pass,true)
@@ -1297,9 +1256,16 @@ func _adjust(delta_ms:int):
 	cfg.set_value("beat","ms",offset_ms)
 	cfg.save("user://offset.cfg")
 
-func _tap():
-	if calibrating:
-		_adjust(Time.get_ticks_msec()-beat_start-1000-offset_ms)
+func _on_pause_background_input(event: InputEvent) -> void:
+	if not calibrating or exit_confirm.visible or (_continue_confirm_root != null and _continue_confirm_root.visible):
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_tap()
+		_pause_overlay_root.accept_event()
+
+
+func _tap() -> void:
+	_adjust(Time.get_ticks_msec() - beat_start - 1000 - offset_ms)
 
 func _beat():
 	if calibrating or countdown or _restarting: return
@@ -1817,6 +1783,8 @@ func _input(_event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if _restarting:
 		return
+	if _tutorial_overlay.is_departure_guide_active() and _train_entry != TrainEntry.GUIDE:
+		_tutorial_overlay.visible = not (pause_overlay.visible or editor_mode_active or _mini_story_active or result_overlay.visible)
 	if editor_mode_active:
 		if editor_preview_playing:
 			var time_sec: float = audio_clock.get_song_time_sec()
@@ -2198,7 +2166,6 @@ func set_chart_editor_open(opened: bool) -> void:
 	set_tuning_panel_open(false)
 	if _slot_custom_panel != null:
 		_slot_custom_panel.visible = false
-	_remove_guide_weed()
 	var current_t: float = audio_clock.get_song_time_sec()
 	audio_clock.set_paused(true)
 	blue_lever.set_input_enabled(false)
@@ -2352,7 +2319,6 @@ func _load_rail_example(use_example: bool) -> void:
 
 
 func _read_chart_file(path: String, message: String, slot_id: int = 0) -> bool:
-	_remove_guide_weed()
 	var loaded := ChartReader.load_from_file(path)
 	if not loaded.ok:
 		chart_editor.set_status_message("载入谱面失败：" + "；".join(loaded.errors))
@@ -2370,7 +2336,7 @@ func _read_chart_file(path: String, message: String, slot_id: int = 0) -> bool:
 	_station_label.text = _station_name()
 	_rail_pending.clear()
 	_rail_decisions.clear()
-	audio_clock.setup(chart.bgm_path, chart.get_effective_duration_sec(), chart.audio_offset_sec)
+	audio_clock.setup(chart.bgm_path, chart.get_effective_duration_sec(), chart.audio_offset_sec + offset_ms * 0.001)
 	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
 	chart_editor.set_status_message(message)
 	_on_editor_chart_changed(chart)
@@ -2467,7 +2433,7 @@ func _select_level(slot: int) -> void:
 			chart.duration_sec = 24.0
 			chart.rail_sequence.make_single_track(chart.duration_sec)
 			_station_label.text = chart.station_name
-			audio_clock.setup(chart.bgm_path, chart.duration_sec, 0.0)
+			audio_clock.setup(chart.bgm_path, chart.duration_sec, chart.audio_offset_sec + offset_ms * 0.001)
 			if chart_editor != null and chart_editor.has_method("set_active_slot"):
 				chart_editor.call("set_active_slot", _active_slot)
 			restart_level()
@@ -2508,7 +2474,7 @@ func _select_level(slot: int) -> void:
 	chart.duration_sec = 24.0
 	chart.rail_sequence.make_single_track(chart.duration_sec)
 	_station_label.text = _station_name()
-	audio_clock.setup(chart.bgm_path, chart.duration_sec, chart.audio_offset_sec)
+	audio_clock.setup(chart.bgm_path, chart.duration_sec, chart.audio_offset_sec + offset_ms * 0.001)
 	restart_level()
 	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
 	_on_editor_chart_changed(chart)
@@ -2909,8 +2875,6 @@ func _resolve_track_props(song_time: float, include_at_time: bool = true) -> voi
 		if hit and prop.prop_type == "weed":
 			world_view.trigger_weed_shatter(prop.id)
 			_play_b1_sfx("weed")
-			if _train_entry == TrainEntry.GUIDE:
-				_tutorial_overlay.notify_weed_hit()
 		elif hit:
 			_play_b1_sfx("element_trigger")
 		var requested_delta: int = prop.hit_score_delta if hit else prop.miss_score_delta
