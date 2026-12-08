@@ -109,7 +109,7 @@ func is_event_allowed_in_current_chart(trig: Dictionary) -> bool:
 	return true
 
 
-func evaluate(song_time_sec: float, replay_allowed: bool = false) -> Array[Dictionary]:
+func evaluate(song_time_sec: float, replay_allowed: bool = false, start_time_sec: float = 0.0) -> Array[Dictionary]:
 	var fired: Array[Dictionary] = []
 	for trig: Dictionary in _triggers:
 		var eid := str(trig.get("id", ""))
@@ -122,7 +122,7 @@ func evaluate(song_time_sec: float, replay_allowed: bool = false) -> Array[Dicti
 		if _should_skip_by_run_options(trig):
 			continue
 		var trigger_time := float(trig.get("trigger_time_sec", INF))
-		if song_time_sec >= trigger_time:
+		if trigger_time >= start_time_sec and song_time_sec >= trigger_time:
 			_fired_ids[eid] = true
 			fired.append(trig)
 			_dispatch_event(trig)

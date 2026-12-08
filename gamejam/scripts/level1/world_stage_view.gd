@@ -18,6 +18,7 @@ const SWITCHMAN_POSITION: Vector2 = Vector2(1052.0, 658.0)
 const SCENERY_OPACITY: Color = Color(1.0, 1.0, 1.0, 0.35)
 const SLEEPER_COUNT: int = 10
 const SLEEPER_COLOR: Color = Color(0.55, 0.50, 0.44, 0.65)
+const TRACK_LANE_WIDTH: float = 2.6
 const TRACK_CENTER_ROWS = _PROCEDURAL_TRACK_SCRIPT.TRACK_CENTER_ROWS
 const CONNECT_DURATION: float = 0.45
 const TURN_TOTAL_SEC: float = 0.62
@@ -38,6 +39,7 @@ var _awaiting_first_running_step: bool = false
 var _last_chart: _CHART_DATA
 var _last_resolved_nodes: Dictionary = {}
 var _last_resolved_props: Dictionary = {}
+var _chart_roses_visible := true
 var _perspective_config := _PERSPECTIVE_MATH.PerspectiveConfig.new()
 var _train_lane: int = 0
 var _turn_phase: String = "idle"
@@ -67,6 +69,11 @@ var _lever_textures: Dictionary[String, Texture2D] = {}
 var _props_layer: Node2D
 var _node_props_root: Node2D
 var _track_props_root: Node2D
+const WEED_TEXTURES := [
+	preload("res://assets/b1/grass_stand_1.png"),
+	preload("res://assets/b1/grass_stand_2.png"),
+	preload("res://assets/b1/grass_stand_3.png"),
+]
 var _prop_textures: Dictionary[String, Texture2D] = {}
 var _node_prop_pool: Dictionary[String, Sprite2D] = {}
 var _track_prop_pool: Dictionary[String, Sprite2D] = {}
@@ -94,6 +101,23 @@ func orbit_stage() -> SubViewportContainer:
 func set_free_lane(lane: int) -> void:
 	if _orbit_stage != null:
 		_orbit_stage.set_free_lane(lane)
+
+
+func set_track_prop_offset(prop_id: String, offset_x: float) -> void:
+	if _orbit_stage != null and _orbit_stage.visible:
+		_orbit_stage.set_track_prop_offset(prop_id, offset_x)
+	elif _built:
+		_refresh_timeline()
+
+
+func set_chart_roses_visible(enabled: bool) -> void:
+	if _chart_roses_visible == enabled:
+		return
+	_chart_roses_visible = enabled
+	if _orbit_stage != null:
+		_orbit_stage.set_chart_roses_visible(enabled)
+	if _built and (_orbit_stage == null or not _orbit_stage.visible):
+		_refresh_timeline()
 
 
 func trigger_orbit_turn_prediction(
@@ -182,6 +206,7 @@ func sync_orbit(chart: _CHART_DATA, time: float, decisions: Dictionary, contacts
 		_orbit_stage = OrbitStage.new()
 		_orbit_stage.name = "OrbitRailStage"
 		add_child(_orbit_stage)
+		_orbit_stage.set_chart_roses_visible(_chart_roses_visible)
 	if _orbit_stage != null:
 		_orbit_stage.set_rendering(active)
 	_bg_layer.visible = not active
@@ -200,6 +225,8 @@ func sync_orbit(chart: _CHART_DATA, time: float, decisions: Dictionary, contacts
 		var dt := clampf(time - _arm_time, 0.0, 0.1)
 		_arm_time = time
 		_arm_blend = move_toward(_arm_blend, side * 3.0, dt * 21.0)
+		_cab_lever.rotation = _arm_blend * 0.02
+		_cab_lever.scale.y = 1.0 - _arm_blend * 0.018
 		if not _arms.is_empty():
 			var index := clampi(roundi(_arm_blend) + 3, 0, _arms.size() - 1)
 			for i in _arms.size():
@@ -300,7 +327,13 @@ func _refresh_timeline() -> void:
 		_show_prop(_node_prop_pool, _node_props_root, node.id, texture, proj["pos"], float(proj["scale"]) * 0.78, z)
 
 	for prop: _CHART_DATA.TrackPropData in _last_chart.track_props:
-		if prop == null or _last_resolved_props.get(prop.id) == "hit":
+		if prop == null:
+			continue
+		if prop.prop_type == "rose" and not _chart_roses_visible:
+			continue
+		var prop_ext: Dictionary = prop.ext if prop.ext is Dictionary else {}
+		var decorative := prop.prop_type == "decor" or bool(prop_ext.get("decorative", false))
+		if not decorative and _last_resolved_props.get(prop.id) == "hit":
 			continue
 		var z := _perspective_config.event_depth(
 			prop.time_sec, _scroll_phase, _PROCEDURAL_TRACK_SCRIPT.BRUSH_LEAD_SEC
@@ -310,8 +343,40 @@ func _refresh_timeline() -> void:
 			continue
 		var depth_scale := _projected_scale(z)
 		var point := _procedural_track_layer.project_lane(z, prop.lane)
+		var lane_center_x := float(prop.lane) * TRACK_LANE_WIDTH
+		var ground_offset_x := 0.0
+		var offset_x: Variant = prop_ext.get("offset_x")
+		if (offset_x is int or offset_x is float) and is_finite(float(offset_x)):
+			ground_offset_x = float(offset_x) - lane_center_x
+		elif prop.prop_type == "weed":
+			var edge_sign := 1.0
+			if prop.lane < 0:
+				edge_sign = -1.0
+			elif prop.lane == 0 and posmod(hash(prop.id), 2) == 0:
+				edge_sign = -1.0
+			ground_offset_x = edge_sign * TRACK_LANE_WIDTH * 0.43
+		if not is_zero_approx(ground_offset_x):
+			var center_projection := _procedural_track_layer.project_lane(z, 0)
+			var one_lane_projection := _procedural_track_layer.project_lane(z, 1)
+			var pixels_per_ground_unit := absf(one_lane_projection.x - center_projection.x) / TRACK_LANE_WIDTH
+			point.x += ground_offset_x * pixels_per_ground_unit
 		point.y -= depth_scale * _perspective_config.prop_scale * (73.0 if prop.prop_type == "bat" else 29.0)
-		_show_prop(_track_prop_pool, _track_props_root, prop.id, texture, point, depth_scale * 0.45, z)
+		if prop.prop_type == "weed":
+			_show_weed_cluster(prop.id, point, depth_scale, z)
+		else:
+			_show_prop(_track_prop_pool, _track_props_root, prop.id, texture, point, depth_scale * 0.45, z)
+
+
+func _show_weed_cluster(id: String, point: Vector2, depth_scale: float, z: float) -> void:
+	var first := posmod(hash(id), WEED_TEXTURES.size())
+	for index in WEED_TEXTURES.size():
+		var art: Texture2D = WEED_TEXTURES[(index + first) % WEED_TEXTURES.size()]
+		var key := "%s/blade%d" % [id, index]
+		var seed := posmod(hash(key), 100)
+		var width := 34.0 + float(seed) * 0.25
+		var offset := Vector2((index - 1) * 16.0, float(seed % 11) - 5.0) * depth_scale
+		_show_prop(_track_prop_pool, _track_props_root, key, art, point + offset, depth_scale * width / art.get_width(), z)
+		_track_prop_pool[key].flip_h = seed % 2 == 0
 
 
 func _show_prop(
@@ -518,7 +583,7 @@ func reset_visuals() -> void:
 			_arms[i].visible = i == 3
 	_clear_turn()
 	if _orbit_stage != null:
-		_orbit_stage.clear_turn_prediction()
+		_orbit_stage.reset_motion()
 		_orbit_stage.sync_mirror_state({"active": false, "makeup_glow": false, "merging": false, "colliding": false, "collision_phase": 0.0})
 		_orbit_stage.clear_rose_stains()
 		_orbit_stage.set_monorail_mode(false)
@@ -626,6 +691,8 @@ func _build_train() -> void:
 
 const B1Art = preload("res://scripts/level1/b1_art.gd")
 var _stage_actor := Node2D.new()
+var _cab_lever := Node2D.new()
+var _cab_lever_art := Node2D.new()
 var _arms: Array[Node2D] = []
 var _arm_time := 0.0
 var _arm_blend := 0.0
@@ -642,14 +709,18 @@ func _piece(parent: Node2D, id: String, x: int, y: int) -> Sprite2D:
 func _build_switchman(layer: Node2D) -> void:
 	layer.position = SWITCHMAN_POSITION
 	layer.add_child(_stage_actor)
-	var blue_block := _piece(_stage_actor, "u102", 780, 516)
-	B1Art.blend_sprite(_stage_actor, blue_block, 1, 1.0)
-	_piece(_stage_actor, "u101", 768, 512)
+	_cab_lever.position = Vector2((815 - 126) * 1.255, (533 - 108) * 1.378) - SWITCHMAN_POSITION
+	_stage_actor.add_child(_cab_lever)
+	_cab_lever_art.position = -_cab_lever.position
+	_cab_lever.add_child(_cab_lever_art)
+	var blue_block := _piece(_cab_lever_art, "u102", 780, 516)
+	B1Art.blend_sprite(_cab_lever_art, blue_block, 1, 1.0)
+	_piece(_cab_lever_art, "u101", 768, 512)
 	var idle := _piece(_stage_actor, "body", 820, 385)
 	crew = idle
 	for spec in [[86, 797, 432, 794, 478], [84, 801, 432, 796, 479], [88, 805, 433, 798, 481], [90, 810, 433, 798, 480], [92, 815, 433, 799, 484], [82, 818, 438, 795, 482], [80, 824, 439, 796, 484]]:
 		var pair := Node2D.new()
-		_stage_actor.add_child(pair)
+		_cab_lever_art.add_child(pair)
 		_arms.append(pair)
 		pair.visible = spec[0] == 90
 		small_handle = _piece(pair, "u" + str(spec[0] + 1), spec[3], spec[4])

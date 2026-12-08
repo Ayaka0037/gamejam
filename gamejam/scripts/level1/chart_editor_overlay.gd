@@ -7,14 +7,14 @@ signal rail_example_requested(use_example: bool)
 signal scrub_time_changed(time_sec: float)
 signal play_state_changed(is_playing: bool)
 signal chart_changed(chart: Chart)
+signal rose_preview_changed()
+signal track_prop_offset_changed(prop_id: String, offset_x: float)
 signal save_requested(chart: Chart)
 signal bgm_imported(stream: AudioStream)
 signal perspective_changed(config: PerspectiveMathLib.PerspectiveConfig)
 signal event_preview_requested(event_data: Dictionary)
-signal guide_preview_requested(lines: String)
 
 const RailAuthoring = preload("res://scripts/level1/rail_authoring_panel.gd")
-const TutorialGuideOverlay = preload("res://scripts/level1/tutorial_guide_overlay.gd")
 var _rail_panel: Control
 var _camera_input: Control
 var _top_view: Control
@@ -132,6 +132,7 @@ const UI_FONT_FALLBACK_PATH: String = "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_PATH: String = "res://assets/fonts/SumrSans.ttf"
 const STATUS_NORMAL_COLOR: Color = Color(0.68, 0.85, 0.92, 0.92)
 const STATUS_ERROR_COLOR: Color = Color(1.0, 0.34, 0.34, 1.0)
+const START_MARKER_COLOR: Color = Color(1.0, 0.78, 0.20, 1.0)
 const CHART_MODE_IDS: PackedStringArray = Chart.VALID_CHART_MODES
 const CHART_MODE_LABELS: PackedStringArray = [
 	"行车 (drive)",
@@ -672,6 +673,28 @@ class TimelineTrackControl extends Control:
 						draw_string(font, Vector2(clampf(ex - 24.0, LABEL_GUTTER + 4.0, rect.size.x - 48.0), node_top + 13.0), tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, line_col)
 					prev_t = t_sec
 
+		if chart_ref != null and is_finite(chart_ref.start_time_sec):
+			var start_t: float = clampf(chart_ref.start_time_sec, 0.0, safe_duration)
+			var start_x: float = _time_to_x(start_t)
+			if start_x >= LABEL_GUTTER and start_x <= rect.size.x:
+				draw_rect(Rect2(start_x - 3.0, ruler_h, 6.0, rect.size.y - ruler_h - 2.0),
+					Color(START_MARKER_COLOR, 0.14), true)
+				draw_line(Vector2(start_x, 0.0), Vector2(start_x, rect.size.y),
+					START_MARKER_COLOR, 2.6)
+				if font != null:
+					var start_label: String = "开始 %.3fs" % start_t
+					var label_w: float = font.get_string_size(
+						start_label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x + 10.0
+					var label_x: float = clampf(start_x - label_w * 0.5,
+						LABEL_GUTTER + 2.0, maxf(LABEL_GUTTER + 2.0, rect.size.x - label_w - 2.0))
+					draw_rect(Rect2(label_x, 1.0, label_w, ruler_h - 2.0),
+						Color(0.08, 0.06, 0.03, 0.96), true)
+					draw_rect(Rect2(label_x, 1.0, label_w, ruler_h - 2.0),
+						START_MARKER_COLOR, false, 1.0)
+					draw_string(font, Vector2(label_x + 5.0, ruler_h - 4.0),
+						start_label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size,
+						Color(1.0, 0.94, 0.72, 1.0))
+
 		# Live drag brush preview
 		if _dragging_brush:
 			var bx0: float = _time_to_x(minf(_brush_anchor_sec, _brush_cursor_sec))
@@ -864,15 +887,12 @@ var _routes_btn: Button
 var _mode_btn: Button
 var _events_btn: Button
 var _camera_btn: Button
-var _guide_btn: Button
-var _guide_panel: PanelContainer
-var _guide_text: TextEdit
-var _guide_status_label: Label
 var _bind_save_btn: Button
 var _bottom_panel: PanelContainer
 var _advanced_legacy_btn: Button
 var _timeline_track: TimelineTrackControl
 var _timeline_slider: HSlider
+var _start_time_spin: SpinBox
 var _bgm_dialog: FileDialog
 
 var _tab_buttons: Array[Button] = []
@@ -909,6 +929,8 @@ var _apply_prop_button: Button
 var _prop_type_option: OptionButton
 var _prop_lane_option: OptionButton
 var _prop_hit_spin: SpinBox
+var _prop_offset_spin: SpinBox
+var show_preview_roses := true
 var _prop_miss_spin: SpinBox
 var _prop_shatterable_check: CheckBox
 var _prop_mirror_dir_label: Label
@@ -1033,8 +1055,6 @@ func set_editor_active(active: bool) -> void:
 	if not active:
 		_is_playing = false
 		set_perspective_tool_open(false)
-		if _guide_panel != null:
-			_guide_panel.visible = false
 	visible = active
 	_on_visibility_changed()
 	_refresh_ui()
@@ -1103,6 +1123,7 @@ func import_bgm_and_generate_chart(bgm_path: String, speed_mps: float = -1.0) ->
 
 	var duration: float = stream.get_length()
 	_chart.bgm_path = path
+	_chart.start_time_sec = 0.0
 	_chart.duration_sec = duration
 	_chart.nodes.clear()
 	_chart.segments.clear()
@@ -1389,7 +1410,7 @@ func add_track_prop_at_current_time(
 	if _chart == null:
 		return null
 	var p_type: String = prop_type if prop_type in TRACK_PROP_IDS else _selected_prop_type
-	var p_lane: int = clampi(lane, -1, 1) if lane >= -1 and lane <= 1 else _selected_prop_lane
+	var p_lane: int = lane if lane in RailAuthoring.Sequence.LANE_INDICES else _selected_prop_lane
 	var hit_delta: int = _selected_prop_hit_score if prop_type.is_empty() else Chart.default_prop_hit_score(p_type)
 	var miss_delta: int = _selected_prop_miss_score if prop_type.is_empty() else 0
 	if hit_score_delta != null:
@@ -1406,6 +1427,10 @@ func add_track_prop_at_current_time(
 	prop.id = _next_id("prop_", used_ids)
 	prop.time_sec = t_val
 	prop.lane = p_lane
+	if _prop_offset_spin != null and _selected_prop_id.is_empty():
+		_prop_offset_spin.apply()
+		if not is_zero_approx(_prop_offset_spin.value):
+			prop.ext["offset_x"] = _prop_offset_spin.value
 	prop.prop_type = p_type
 	prop.hit_score_delta = hit_delta
 	prop.miss_score_delta = miss_delta
@@ -1421,7 +1446,7 @@ func add_track_prop_at_current_time(
 	var prop_name := str(TRACK_PROP_SHORT_LABELS.get(p_type, p_type))
 	_status_is_error = false
 	_status_message = "已添加轨道部件 %s (%s @ %s %.2fs 撞:%+d)" % [
-		prop.id, prop_name, LANE_LABELS[p_lane + 1], t_val, hit_delta
+		prop.id, prop_name, RailAuthoring.Sequence.lane_label(p_lane), t_val, hit_delta
 	]
 	_refresh_ui()
 	chart_changed.emit(_chart)
@@ -1628,7 +1653,6 @@ func _build_ui() -> void:
 
 	_build_top_toolbar()
 	_build_perspective_panel()
-	_build_guide_panel()
 	_build_bottom_dock()
 	_top_view = RailTopView.new()
 	_top_view.editor = true
@@ -1775,11 +1799,7 @@ func _build_top_toolbar() -> void:
 	_camera_btn = _make_button("运镜", Color("#514875"), 40.0)
 	_camera_btn.pressed.connect(func() -> void: _rail_panel.show_page(2))
 	row.add_child(_camera_btn)
-	_guide_btn = _make_button("首次引导", Color("#3e5c4a"), 66.0)
-	_guide_btn.name = "FirstGuideButton"
-	_guide_btn.tooltip_text = "编辑与预览首次出车引导对白"
-	_guide_btn.pressed.connect(_toggle_guide_panel)
-	row.add_child(_guide_btn)
+
 
 	_status_label = _make_label("Space播放 | ←/→微调 | Q左/E右 | 1~4槽", 12, STATUS_NORMAL_COLOR)
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1794,10 +1814,7 @@ func _build_top_toolbar() -> void:
 
 	var save_btn := _make_button("存读", Color(0.12, 0.52, 0.38, 0.98), 46.0)
 	save_btn.tooltip_text = "谱面存读"
-	save_btn.pressed.connect(func() -> void:
-		if _chart != null:
-			_validate_mirror_doors_and_report()
-		save_requested.emit(_chart))
+	save_btn.pressed.connect(_on_save_pressed)
 	row.add_child(save_btn)
 
 	var close_btn := _make_button("退出", Color(0.62, 0.20, 0.24, 0.98), 46.0)
@@ -1883,105 +1900,6 @@ func _add_persp_slider(parent: VBoxContainer, label_txt: String, field: String, 
 	_persp_sliders[field] = {"slider": sl, "label": val_l}
 
 
-func _build_guide_panel() -> void:
-	_guide_panel = PanelContainer.new()
-	_guide_panel.name = "FirstGuideEditorPanel"
-	_guide_panel.position = Vector2(14.0, TOP_BAR_HEIGHT + 12.0)
-	_guide_panel.custom_minimum_size = Vector2(440.0, 310.0)
-	_guide_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_guide_panel.visible = false
-	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.05, 0.11, 0.16, 0.96)
-	st.border_color = Color(0.45, 0.82, 0.68, 0.92)
-	st.set_border_width_all(2)
-	st.set_corner_radius_all(6)
-	_guide_panel.add_theme_stylebox_override("panel", st)
-	add_child(_guide_panel)
-
-	var pad := MarginContainer.new()
-	pad.add_theme_constant_override("margin_left", 12)
-	pad.add_theme_constant_override("margin_right", 12)
-	pad.add_theme_constant_override("margin_top", 10)
-	pad.add_theme_constant_override("margin_bottom", 10)
-	_guide_panel.add_child(pad)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
-	pad.add_child(vbox)
-
-	vbox.add_child(_make_label("首次引导 · 每行一句（与歌曲、谱面无关）", 13, Color(0.60, 0.90, 0.84, 1.0)))
-
-	_guide_text = TextEdit.new()
-	_guide_text.name = "FirstGuideTextEdit"
-	_guide_text.custom_minimum_size = Vector2(416.0, 200.0)
-	_guide_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_guide_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_guide_text.text = TutorialGuideOverlay.load_guide_lines()
-	vbox.add_child(_guide_text)
-
-	_guide_status_label = _make_label("按顺序编辑出车对白。现有节点的立绘和指针随对白保留。", 12, Color(0.95, 0.85, 0.56, 1.0))
-	_guide_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vbox.add_child(_guide_status_label)
-
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(btn_row)
-
-	var preview_btn := _make_button("预览入场", Color(0.20, 0.50, 0.62, 0.96), 88.0)
-	preview_btn.name = "PreviewGuideButton"
-	preview_btn.pressed.connect(_on_preview_guide_pressed)
-	btn_row.add_child(preview_btn)
-
-	var save_btn := _make_button("保存引导", Color(0.16, 0.54, 0.38, 0.96), 88.0)
-	save_btn.name = "SaveGuideButton"
-	save_btn.pressed.connect(_on_save_guide_pressed)
-	btn_row.add_child(save_btn)
-
-	var close_btn := _make_button("关闭", Color(0.32, 0.36, 0.44, 0.96), 64.0)
-	close_btn.pressed.connect(func() -> void:
-		if _guide_panel != null:
-			_guide_panel.visible = false)
-	btn_row.add_child(close_btn)
-
-
-func _toggle_guide_panel() -> void:
-	if _guide_panel == null:
-		return
-	var next_open := not _guide_panel.visible
-	if next_open:
-		set_perspective_tool_open(false)
-		_guide_text.text = TutorialGuideOverlay.load_guide_lines()
-		_guide_status_label.text = "按顺序编辑出车对白。现有节点的立绘和指针随对白保留。"
-	_guide_panel.visible = next_open
-
-
-func _on_save_guide_pressed() -> void:
-	if _guide_text == null or _guide_status_label == null:
-		return
-	var raw := _guide_text.text.strip_edges()
-	if raw.is_empty():
-		_guide_status_label.text = "请至少保留一句对白。"
-		return
-	var err := TutorialGuideOverlay.save_guide_lines(raw)
-	if err == OK:
-		_guide_status_label.text = "已保存首次出车引导。"
-		set_status_message("已保存首次出车引导。", false)
-	else:
-		_guide_status_label.text = "未保存，请检查目录权限。"
-		set_status_message("首次出车引导保存失败。", true)
-
-
-func _on_preview_guide_pressed() -> void:
-	if _guide_text == null or _guide_status_label == null:
-		return
-	var lines := _guide_text.text.strip_edges()
-	if lines.is_empty():
-		_guide_status_label.text = "请输入要预览的对白。"
-		return
-	_guide_panel.visible = false
-	guide_preview_requested.emit(lines)
-
-
 func _build_bottom_dock() -> void:
 	_bottom_panel = PanelContainer.new()
 	_bottom_panel.name = "BottomDock"
@@ -2042,6 +1960,44 @@ func _build_bottom_dock() -> void:
 	_timeline_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline_slider.value_changed.connect(_on_slider_value_changed)
 	slider_row.add_child(_timeline_slider)
+
+	var roses := CheckButton.new()
+	roses.name = "RosePreview"
+	roses.text = "预览：显示玫瑰"
+	roses.button_pressed = show_preview_roses
+	roses.toggled.connect(func(enabled: bool) -> void:
+		show_preview_roses = enabled
+		roses.text = "预览：显示玫瑰" if enabled else "预览：隐藏玫瑰（无道具）"
+		rose_preview_changed.emit())
+	slider_row.add_child(roses)
+
+	slider_row.add_child(_make_label("起点", 12, Color(1.0, 0.88, 0.48, 1.0)))
+	_start_time_spin = SpinBox.new()
+	_start_time_spin.name = "ChartStartTimeSpin"
+	_start_time_spin.min_value = 0.0
+	_start_time_spin.max_value = _duration_sec
+	_start_time_spin.step = PRECISE_TIME_STEP_SEC
+	_start_time_spin.custom_arrow_step = TIME_STEP_SEC
+	_start_time_spin.allow_greater = false
+	_start_time_spin.rounded = false
+	_start_time_spin.custom_minimum_size = Vector2(86.0, 24.0)
+	_start_time_spin.tooltip_text = "谱面起点（秒）。可直接输入毫秒，上下箭头按 0.01 秒微调。"
+	_start_time_spin.value_changed.connect(_on_start_time_changed)
+	slider_row.add_child(_start_time_spin)
+
+	var set_start_btn := Button.new()
+	set_start_btn.text = "取播放头"
+	set_start_btn.tooltip_text = "将谱面起点设为当前播放头位置"
+	set_start_btn.custom_minimum_size = Vector2(68.0, 24.0)
+	set_start_btn.pressed.connect(_set_start_time_from_playhead)
+	slider_row.add_child(set_start_btn)
+
+	var clear_start_btn := Button.new()
+	clear_start_btn.text = "清零"
+	clear_start_btn.tooltip_text = "将谱面起点恢复为 0 秒"
+	clear_start_btn.custom_minimum_size = Vector2(44.0, 24.0)
+	clear_start_btn.pressed.connect(_clear_start_time)
+	slider_row.add_child(clear_start_btn)
 
 	var zoom_out_btn := Button.new()
 	zoom_out_btn.text = "−"
@@ -2263,10 +2219,10 @@ func _build_bottom_dock() -> void:
 	)
 	prop_row.add_child(_prop_type_option)
 
-	_prop_lane_option = _make_option(LANE_LABELS, 90.0)
+	_prop_lane_option = _make_option(RailAuthoring.Sequence.LANE_NAMES, 90.0)
 	_prop_lane_option.name = "TrackPropLane"
-	_prop_lane_option.select(1)
-	_prop_lane_option.item_selected.connect(func(i: int) -> void: _selected_prop_lane = LANE_VALUES[i])
+	_prop_lane_option.select(-RailAuthoring.Sequence.MIN_LANE)
+	_prop_lane_option.item_selected.connect(func(i: int) -> void: _selected_prop_lane = i + RailAuthoring.Sequence.MIN_LANE)
 	prop_row.add_child(_prop_lane_option)
 
 	prop_row.add_child(_make_label("时间(s)", 12, Color(0.84, 0.94, 0.88)))
@@ -2318,6 +2274,22 @@ func _build_bottom_dock() -> void:
 	var prop_ext_row := HBoxContainer.new()
 	prop_ext_row.add_theme_constant_override("separation", 8)
 	prop_box.add_child(prop_ext_row)
+
+	prop_ext_row.add_child(_make_label("横向偏移", 12, Color(0.84, 0.94, 0.88)))
+	_prop_offset_spin = SpinBox.new()
+	_prop_offset_spin.name = "TrackPropOffsetX"
+	_prop_offset_spin.min_value = -12.0
+	_prop_offset_spin.max_value = 12.0
+	_prop_offset_spin.allow_lesser = true
+	_prop_offset_spin.allow_greater = true
+	_prop_offset_spin.step = 0.1
+	_prop_offset_spin.tooltip_text = "相对中线的世界横坐标（米），左负右正。"
+	_prop_offset_spin.value_changed.connect(func(value: float) -> void:
+		var prop := _find_prop_by_id(_selected_prop_id)
+		if prop != null:
+			prop.ext["offset_x"] = value
+			track_prop_offset_changed.emit(prop.id, value))
+	prop_ext_row.add_child(_prop_offset_spin)
 
 	_prop_shatterable_check = CheckBox.new()
 	_prop_shatterable_check.focus_mode = Control.FOCUS_NONE
@@ -2829,6 +2801,11 @@ func _update_prop_type_controls() -> void:
 	if _prop_shatterable_check == null:
 		return
 	var is_weed := _selected_prop_type == "weed"
+	_prop_hit_spin.editable = not is_weed
+	_prop_miss_spin.editable = not is_weed
+	if is_weed:
+		_prop_hit_spin.value = 0
+		_prop_miss_spin.value = 0
 	var is_split := _selected_prop_type == "mirror_split"
 	var is_ret := _selected_prop_type == "mirror_return"
 	var is_mirror := is_split or is_ret
@@ -3139,29 +3116,10 @@ func _on_timeline_home_turn_selected(index: int, time_sec: float) -> void:
 	set_current_time(time_sec, true)
 
 
-func _validate_mirror_doors_and_report() -> bool:
-	if _chart == null:
-		return true
-	var mirror_issues: PackedStringArray = _chart.validate_mirror_doors()
-	if not mirror_issues.is_empty():
-		set_status_message("镜子门校验错误：" + mirror_issues[0], true)
-		return false
-	return true
-
-
 func _on_bind_save_pressed() -> void:
 	if _chart == null:
 		return
-	var pending_err := commit_pending_chart_edits()
-	if not pending_err.is_empty():
-		set_status_message(pending_err, true)
-		return
-	if not _validate_mirror_doors_and_report():
-		return
-	var rail_issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
-	if not rail_issues.is_empty():
-		set_status_message(rail_issues[0], true)
-		return
+	commit_pending_chart_edits()
 	if _active_slot > 0:
 		for ev: Dictionary in _chart.bound_events:
 			ev["chart_slot"] = _active_slot
@@ -3187,6 +3145,8 @@ func _refresh_ui() -> void:
 
 	_timeline_slider.max_value = _duration_sec
 	_timeline_slider.value = _current_time
+	_start_time_spin.max_value = minf(maxf(_duration_sec, 0.0), Chart.MAX_START_TIME_SEC)
+	_set_time_field(_start_time_spin, _chart.start_time_sec if _chart != null else 0.0)
 
 	_timeline_track.chart_ref = _chart
 	_refresh_rail_markers()
@@ -3332,14 +3292,6 @@ func _toggle_play() -> void:
 func _request_close() -> void:
 	if not _editor_active:
 		return
-	if _chart != null:
-		if not _validate_mirror_doors_and_report():
-			return
-		var issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
-		if not issues.is_empty():
-			set_status_message(issues[0], true)
-			return
-	set_editor_active(false)
 	editor_closed.emit()
 
 
@@ -3428,6 +3380,37 @@ func _on_bpm_changed(new_bpm: float) -> void:
 	chart_changed.emit(_chart)
 
 
+func _on_start_time_changed(new_start_time: float) -> void:
+	if _updating_ui or _chart == null:
+		return
+	_apply_start_time(new_start_time, "谱面起点已更新")
+
+
+func _set_start_time_from_playhead() -> void:
+	if _chart == null:
+		return
+	_apply_start_time(_current_time, "已按当前播放头设置谱面起点")
+
+
+func _clear_start_time() -> void:
+	if _chart == null:
+		return
+	_apply_start_time(0.0, "谱面起点已清零")
+
+
+func _apply_start_time(value: float, message: String) -> void:
+	var upper: float = minf(maxf(_duration_sec, 0.0), Chart.MAX_START_TIME_SEC)
+	var safe_value: float = clampf(value if is_finite(value) else 0.0, 0.0, upper)
+	_chart.start_time_sec = clampf(snappedf(safe_value, PRECISE_TIME_STEP_SEC), 0.0, upper)
+	_updating_ui = true
+	_start_time_spin.max_value = upper
+	_start_time_spin.set_value_no_signal(_chart.start_time_sec)
+	_updating_ui = false
+	set_status_message("%s（%.3fs）" % [message, _chart.start_time_sec])
+	_timeline_track.queue_redraw()
+	chart_changed.emit(_chart)
+
+
 func _on_slider_value_changed(new_value: float) -> void:
 	if _updating_ui:
 		return
@@ -3449,7 +3432,10 @@ func _refresh_rail_markers() -> void:
 		for index in sequence.events.size():
 			var group: Dictionary = sequence.events[index]
 			for field: String in ["show_tick","pick_tick","break_tick"]:
-				markers.append({"kind":"event","index":index,"time":int(group[field]) * sequence.STEP,
+				var tick := int(group.get(field, -1))
+				if tick < 0:
+					continue
+				markers.append({"kind":"event","index":index,"time":tick * sequence.STEP,
 					"y":46.0,"color":Color("#ffba83"),"key":"event:%s:%s" % [index, field]})
 		if sequence.route_authored:
 			for note: Chart.ChartNodeData in _chart.route_notes(sequence.planned_connections()):
@@ -3540,7 +3526,9 @@ func _refresh_prop_editor() -> void:
 	_selected_prop_pair_id = selected.pair_id if selected != null else ""
 	_selected_prop_station_light = selected.station_light if selected != null else false
 	_prop_type_option.select(maxi(0, TRACK_PROP_IDS.find(_selected_prop_type)))
-	_prop_lane_option.select(_selected_prop_lane + 1)
+	_prop_lane_option.select(clampi(_selected_prop_lane, RailAuthoring.Sequence.MIN_LANE, RailAuthoring.Sequence.MAX_LANE) - RailAuthoring.Sequence.MIN_LANE)
+	var offset: Variant = selected.ext.get("offset_x", 0.0) if selected != null else 0.0
+	_prop_offset_spin.set_value_no_signal(float(offset) if (offset is float or offset is int) and is_finite(float(offset)) else 0.0)
 	_prop_hit_spin.set_value_no_signal(_selected_prop_hit_score)
 	_prop_miss_spin.set_value_no_signal(_selected_prop_miss_score)
 	if _prop_shatterable_check != null:
@@ -3555,12 +3543,14 @@ func _refresh_prop_editor() -> void:
 	_set_time_field(_prop_time_spin, selected.time_sec if selected != null else _current_time)
 
 
-func commit_pending_chart_edits() -> String:
+func commit_pending_chart_edits() -> void:
 	if _bpm_spin.get_line_edit().has_focus():
 		_bpm_spin.apply()
+	if _start_time_spin.get_line_edit().has_focus():
+		_start_time_spin.apply()
 	if _active_tab_index == 3 and _find_prop_by_id(_selected_prop_id) != null:
 		_store_selected_prop_fields()
-	return _rail_panel.commit_pending_edits()
+	_rail_panel.commit_pending_edits()
 
 
 func _apply_track_prop_fields() -> void:
@@ -3578,6 +3568,8 @@ func _store_selected_prop_fields() -> Chart.TrackPropData:
 	if prop == null:
 		return null
 	_prop_time_spin.apply()
+	if _prop_offset_spin.get_line_edit().has_focus():
+		_prop_offset_spin.apply()
 	_prop_hit_spin.apply()
 	_prop_miss_spin.apply()
 	prop.time_sec = _read_time_field(_prop_time_spin, prop.time_sec)
@@ -3634,15 +3626,7 @@ func _pick_bgm_speed() -> void:
 func _on_save_pressed() -> void:
 	if _chart == null:
 		return
-	if not _validate_mirror_doors_and_report():
-		return
-	var rail_issues: PackedStringArray = _chart.validate_rail_sequence(_duration_sec)
-	if not rail_issues.is_empty():
-		set_status_message(rail_issues[0], true)
-		return
-	if _chart.nodes.is_empty() and _chart.duration_sec <= 0.0 and _chart.rail_sequence.is_empty():
-		set_status_message("无法保存空谱面，请添加元件或先导入 BGM。", true)
-		return
+	commit_pending_chart_edits()
 	_chart.perspective = _perspective_config.to_dict()
 	_chart.sort_nodes_and_segments()
 	_status_is_error = false

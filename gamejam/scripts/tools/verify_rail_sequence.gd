@@ -50,10 +50,14 @@ func _run() -> void:
 	var panel = editor._rail_panel
 	var custom := instance.get_chart()
 	panel._event = {"show_tick":34}
-	_expect(not instance._write_chart_slot(custom, 1), "不完整的事件草稿阻止覆盖")
-	_expect(FileAccess.get_file_as_string(path) == old_file, "覆盖失败保留原存档")
-	panel._event = custom.rail_sequence.events[0].duplicate(true)
-	panel._event_index = 0
+	_expect(instance._write_chart_slot(custom, 1), "不完整的选轨组可以覆盖旧谱面")
+	var draft := Loader.load_from_file(path)
+	_expect(FileAccess.get_file_as_string(path) != old_file and draft.ok
+		and draft.data.rail_sequence.events.size() == 2 and draft.data.rail_sequence.active_events().size() == 1
+		and not draft.warnings.is_empty(), "草稿可读回，局内只启用完整选轨组")
+	var complete: Dictionary = custom.rail_sequence.active_events()[0]
+	panel._event = complete.duplicate(true)
+	panel._event_index = custom.rail_sequence.events.find(complete)
 	panel._event.puzzle = false
 	panel.select_mode(1)
 	panel._mode_end.value = 3.0
@@ -65,7 +69,7 @@ func _run() -> void:
 	_expect(instance._read_chart_file(path, "读取覆盖的第 1 关"), "第 1 关在编辑器可读回")
 	var reloaded := instance.get_chart()
 	_expect(reloaded.rail_sequence.sections.size() == custom.rail_sequence.sections.size()
-		and not bool(reloaded.rail_sequence.events[0].puzzle)
+		and not bool(reloaded.rail_sequence.active_events()[0].puzzle)
 		and is_equal_approx(float(reloaded.rail_sequence.modes[0].end), 3.0)
 		and is_equal_approx(float(reloaded.rail_sequence.cameras[1].yaw), 9.0),
 		"重读后轨道、选轨草稿、段落草稿和镜头草稿都已写入")

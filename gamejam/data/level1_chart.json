@@ -23,27 +23,89 @@
     "scoreboard_anchor": "top_right_below_combo"
   },
   "segments": [
-    {"id": "seg_01", "start_sec": 10.5, "end_sec": 12.8, "track_type": "cliff", "metronome_enabled": false},
-    {"id": "seg_02", "start_sec": 12.8, "end_sec": 15.2, "track_type": "repair", "metronome_enabled": false},
-    {"id": "seg_03", "start_sec": 16.5, "end_sec": 18.5, "track_type": "cliff", "metronome_enabled": false}
+    {
+      "id": "seg_01",
+      "start_sec": 10.5,
+      "end_sec": 12.8,
+      "track_type": "cliff",
+      "metronome_enabled": false
+    },
+    {
+      "id": "seg_02",
+      "start_sec": 12.8,
+      "end_sec": 15.2,
+      "track_type": "repair",
+      "metronome_enabled": false
+    },
+    {
+      "id": "seg_03",
+      "start_sec": 16.5,
+      "end_sec": 18.5,
+      "track_type": "cliff",
+      "metronome_enabled": false
+    }
   ],
   "visual_tracks": [
-    {"id": "vseg_01", "start_sec": 0.0, "end_sec": 24.0, "lane": 0, "style": "straight"},
-    {"id": "vseg_02", "start_sec": 3.0, "end_sec": 8.0, "lane": -1, "style": "straight"},
-    {"id": "vseg_03", "start_sec": 8.0, "end_sec": 16.0, "lane": 1, "style": "straight"},
-    {"id": "vseg_04", "start_sec": 15.5, "end_sec": 22.0, "lane": -1, "style": "straight"}
+    {
+      "id": "vseg_01",
+      "start_sec": 0.0,
+      "end_sec": 24.0,
+      "lane": 0,
+      "style": "straight"
+    },
+    {
+      "id": "vseg_02",
+      "start_sec": 3.0,
+      "end_sec": 8.0,
+      "lane": -1,
+      "style": "straight"
+    },
+    {
+      "id": "vseg_03",
+      "start_sec": 8.0,
+      "end_sec": 16.0,
+      "lane": 1,
+      "style": "straight"
+    },
+    {
+      "id": "vseg_04",
+      "start_sec": 15.5,
+      "end_sec": 22.0,
+      "lane": -1,
+      "style": "straight"
+    }
   ],
   "metronome_segments": [
-    {"id": "mseg_01", "start_sec": 9.5, "end_sec": 15.2, "linked_segment_id": "seg_02"},
-    {"id": "mseg_02", "start_sec": 15.5, "end_sec": 18.5, "linked_segment_id": "seg_03"}
+    {
+      "id": "mseg_01",
+      "start_sec": 9.5,
+      "end_sec": 15.2,
+      "linked_segment_id": "seg_02"
+    },
+    {
+      "id": "mseg_02",
+      "start_sec": 15.5,
+      "end_sec": 18.5,
+      "linked_segment_id": "seg_03"
+    }
   ],
   "track_props": [
-    {"id": "prop_01", "time_sec": 2.6, "lane": 0, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0},
-    {"id": "prop_02", "time_sec": 5.4, "lane": -1, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0},
-    {"id": "prop_03", "time_sec": 5.4, "lane": 0, "prop_type": "bat", "hit_score_delta": -50, "miss_score_delta": 0},
-    {"id": "prop_04", "time_sec": 10.2, "lane": 1, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0},
-    {"id": "prop_05", "time_sec": 13.6, "lane": 1, "prop_type": "bat", "hit_score_delta": -50, "miss_score_delta": 0},
-    {"id": "prop_06", "time_sec": 19.2, "lane": 0, "prop_type": "weed", "hit_score_delta": 50, "miss_score_delta": 0}
+    {
+      "id": "prop_03",
+      "time_sec": 5.4,
+      "lane": 0,
+      "prop_type": "bat",
+      "hit_score_delta": -50,
+      "miss_score_delta": 0
+    },
+    {
+      "id": "prop_05",
+      "time_sec": 13.6,
+      "lane": 1,
+      "prop_type": "bat",
+      "hit_score_delta": -50,
+      "miss_score_delta": 0
+    }
   ],
   "nodes": [
     {

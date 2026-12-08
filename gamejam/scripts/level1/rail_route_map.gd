@@ -82,9 +82,7 @@ func _draw() -> void:
 			draw_rect(rect, Color(0.24, 0.72, 0.44, 0.22))
 			draw_rect(rect, Color(0.42, 0.88, 0.58, 0.55), false, 1.0)
 	var gaps := {}
-	for event: Dictionary in sequence.events:
-		if not event.has("break_tick"):
-			continue
+	for event: Dictionary in sequence.active_events():
 		var gap: Dictionary = sequence.break_section(event)
 		if not gap.is_empty():
 			gaps[gap] = int(event.break_tick)

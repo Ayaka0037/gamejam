@@ -63,6 +63,8 @@ const VALID_DROPOFF_NODE_TYPES: PackedStringArray = [
 	"blackout",
 ]
 
+const MAX_START_TIME_SEC: float = 86400.0
+
 
 class ChartTiming extends RefCounted:
 	var judge_window_sec: float = 0.28
@@ -126,7 +128,7 @@ class TrackPropData extends RefCounted:
 	var time_sec: float = 0.0
 	var lane: int = 0 # -1 = left, 0 = center, 1 = right
 	var prop_type: String = "weed"
-	var hit_score_delta: int = 50
+	var hit_score_delta: int = 0
 	var miss_score_delta: int = 0
 	var rail_section: String = ""
 	var shatterable: bool = true
@@ -143,6 +145,7 @@ var station_name: String = "花园路B1↑"
 var chart_mode: String = "drive"
 var bgm_path: String = "res://assets/audio/bgm/level1_bgm.ogg"
 var audio_offset_sec: float = 0.0
+var start_time_sec: float = 0.0
 var duration_sec: float = 0.0 # T9: >0 时显式指定与 BGM 等长的谱面时长
 var bpm: float = 120.0
 var judgment_mode: String = "dual_match_direction_and_slot"
@@ -172,62 +175,75 @@ func get_prop_rail_section(prop: TrackPropData) -> Dictionary:
 	return {}
 
 
-func validate_mirror_doors() -> PackedStringArray:
-	var issues := PackedStringArray()
+func mirror_intervals() -> Array[Dictionary]:
+	var intervals: Array[Dictionary] = []
 	var doors: Array[TrackPropData] = []
 	for prop: TrackPropData in track_props:
-		if prop != null and prop.prop_type in ["mirror_split", "mirror_return"]:
+		if prop != null and prop.prop_type in ["mirror_split", "mirror_return", "mirror_return_opaque", "mirror_return_translucent"]:
 			doors.append(prop)
-	if doors.is_empty():
-		return issues
-	doors.sort_custom(func(a: TrackPropData, b: TrackPropData) -> bool:
-		if is_equal_approx(a.time_sec, b.time_sec):
-			if a.prop_type != b.prop_type:
-				return a.prop_type == "mirror_split"
-			return a.id < b.id
-		return a.time_sec < b.time_sec
-	)
-	if doors.size() % 2 != 0:
-		issues.append("镜子门总数必须为偶数（当前共 %d 个）" % doors.size())
-	var in_mirror := false
-	var last_split: TrackPropData = null
-	for door: TrackPropData in doors:
-		if door.mirror_dir not in VALID_MIRROR_DIRS:
-			issues.append("镜子门 %s（%.3f 秒）的 mirror_dir 必须为 left 或 right" % [door.id, door.time_sec])
-		if door.mirror_accept not in VALID_MIRROR_ACCEPTS:
-			issues.append("镜子门 %s（%.3f 秒）的 mirror_accept 必须为 entity 或 mirror" % [door.id, door.time_sec])
-		if door.prop_type == "mirror_split":
-			if in_mirror:
-				issues.append("镜子门顺序错误：%.3f 秒的分裂门前存在未回归的分裂门" % door.time_sec)
-			else:
-				in_mirror = true
-				last_split = door
-		elif door.prop_type == "mirror_return":
-			if not in_mirror:
-				issues.append("镜子门顺序错误：%.3f 秒的回归门前缺少分裂门" % door.time_sec)
-			else:
-				if last_split != null and door.time_sec <= last_split.time_sec:
-					issues.append("镜子门时间错误：回归门（%.3f 秒）必须晚于分裂门（%.3f 秒）" % [door.time_sec, last_split.time_sec])
-				in_mirror = false
-				last_split = null
-	if in_mirror and last_split != null:
-		issues.append("镜子门未闭合：%.3f 秒的分裂门缺少配对回归门" % last_split.time_sec)
+	doors.sort_custom(func(a: TrackPropData, b: TrackPropData) -> bool: return a.time_sec < b.time_sec)
+	var used_returns := {}
+	for split: TrackPropData in doors:
+		if split.prop_type != "mirror_split":
+			continue
+		var closing: TrackPropData = null
+		for door: TrackPropData in doors:
+			if door.time_sec <= split.time_sec or used_returns.has(door):
+				continue
+			if door.prop_type == "mirror_split":
+				if split.pair_id.is_empty():
+					break
+				continue
+			if door.pair_id == split.pair_id:
+				closing = door
+				used_returns[door] = true
+				break
+		intervals.append({"split": split, "return": closing})
+	return intervals
+
+
+func validate_mirror_doors() -> PackedStringArray:
+	var issues := PackedStringArray()
+	var paired_returns := {}
+	var previous_end := -1.0
+	for interval: Dictionary in mirror_intervals():
+		var split: TrackPropData = interval.split
+		var closing: TrackPropData = interval["return"]
+		if split.mirror_dir not in VALID_MIRROR_DIRS:
+			issues.append("镜子门 %s（%.3f 秒）的分裂方向无效" % [split.id, split.time_sec])
+		if split.time_sec < previous_end:
+			issues.append("镜子门 %.3f 秒的分裂区间与上一段重叠" % split.time_sec)
+		if closing != null:
+			paired_returns[closing] = true
+			previous_end = maxf(previous_end, closing.time_sec)
+		elif not bool(split.ext.get("open_at_finish", false)):
+			issues.append("镜子门未闭合：%.3f 秒的分裂门缺少配对回归门" % split.time_sec)
+		else:
+			previous_end = INF
+	for door: TrackPropData in track_props:
+		if door != null and door.prop_type in ["mirror_return", "mirror_return_opaque", "mirror_return_translucent"]:
+			if not paired_returns.has(door):
+				issues.append("镜子门未配对：%.3f 秒的回归门缺少分裂门" % door.time_sec)
+			if door.mirror_accept not in VALID_MIRROR_ACCEPTS:
+				issues.append("镜子门 %s（%.3f 秒）的回归接收对象无效" % [door.id, door.time_sec])
 	return issues
 
 
 func validate_rail_sequence(duration: float) -> PackedStringArray:
 	var issues := rail_sequence.validation(duration)
 	for prop: TrackPropData in track_props:
-		if not prop.rail_section.is_empty() and get_prop_rail_section(prop).is_empty():
+		if prop != null and not prop.rail_section.is_empty() and get_prop_rail_section(prop).is_empty():
 			issues.append("部件 %.3f 秒 的绑定轨段失效，请重新绑定。" % prop.time_sec)
 	issues.append_array(validate_mirror_doors())
 	return issues
 
 
 func route_notes(decisions: Dictionary) -> Array[ChartNodeData]:
-	if not rail_sequence.route_authored:
+	if not rail_sequence.route_authored and not rail_sequence.has_guide_hints:
 		return nodes
 	var notes: Array[ChartNodeData] = []
+	if not rail_sequence.route_authored:
+		notes.assign(nodes)
 	var grouped := {}
 	for event: Dictionary in rail_sequence.active_events():
 		var section := rail_sequence.pick_section(event)
@@ -237,7 +253,7 @@ func route_notes(decisions: Dictionary) -> Array[ChartNodeData]:
 		var section: Dictionary = entry.section
 		var direction := rail_sequence.turn_direction(section)
 		var id := rail_sequence.section_id(section)
-		if direction.is_empty() or grouped.has(id):
+		if direction.is_empty() or grouped.has(id) or (not rail_sequence.route_authored and section.get("guide_hint") != true):
 			continue
 		var note := ChartNodeData.new()
 		note.id = "route:" + id
@@ -245,7 +261,12 @@ func route_notes(decisions: Dictionary) -> Array[ChartNodeData]:
 		note.direction = direction
 		note.part_id = "track_junction"
 		note.target_slot = 1
+		note.lead_time_sec = float(section.get("guide_lead_sec", -1.0))
+		if section.get("guide_hint", false):
+			note.ext["guide_hint"] = true
 		notes.append(note)
+	if not rail_sequence.route_authored and notes.size() != nodes.size():
+		notes.sort_custom(func(a: ChartNodeData, b: ChartNodeData) -> bool: return a.time_sec < b.time_sec)
 	return notes
 
 
@@ -269,9 +290,7 @@ static func default_prop_hit_score(prop_type: String) -> int:
 			return -75
 		"cat":
 			return 50
-		"weed":
-			return 50
-		"mirror_split", "mirror_return", "station", "decor":
+		"weed", "mirror_split", "mirror_return", "station", "decor":
 			return 0
 		_:
 			return 50

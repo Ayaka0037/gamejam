@@ -11,6 +11,9 @@ const CLIFF_SINK_DEPTH := 3.8
 const DECK_LIFT_SPEED := 2.8
 const MIRROR_DOOR_FX_DURATION := 0.85
 const MAX_ROSE_STAINS := 48
+const SIDE_GRASS_BASE_X := 10.4
+const SIDE_GRASS_ROW_STEP := 1.75
+const SIDE_GRASS_SPACING := 3.1
 
 var _view: SubViewport
 var _world: Node3D
@@ -57,13 +60,16 @@ var _ceiling_slab_mat := StandardMaterial3D.new()
 var _ceiling_beam_mat := StandardMaterial3D.new()
 var _ceiling_pillar_mat := StandardMaterial3D.new()
 var _standing_grass_textures: Array[Texture2D] = []
-var _rail_ballast_mat: ShaderMaterial
 var _rail_ink_mat: StandardMaterial3D
 var _section_bands: Array[Dictionary] = []
 var _broken_meshes: Dictionary = {}
 var _prop_nodes: Dictionary = {}
 var _prop_gaps: Dictionary = {}
 var _prop_base_y: Dictionary = {}
+var _prop_decorative: Dictionary = {}
+var _chart_rose_prop_ids: Dictionary = {}
+var _chart_roses_visible := true
+var _prop_visibility: Dictionary = {}
 var _mirror_door_nodes: Dictionary = {}
 var _mirror_door_fx: Dictionary = {}
 var _cat_nodes: Dictionary = {}
@@ -248,26 +254,7 @@ func _process(delta: float) -> void:
 
 
 func _init_stage_shaders() -> void:
-	# 轨道红棕底层真正的 sRGB 线性加深（Linear Burn: clamp(dst + src - 1.0, 0, 1)）Shader
-	var ballast_shader := Shader.new()
-	ballast_shader.code = """
-shader_type spatial;
-render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
-uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear;
-uniform vec3 burn_color_srgb = vec3(0.42, 0.18, 0.16);
-uniform float intensity = 0.72;
-void fragment() {
-	float edge = 1.0 - smoothstep(0.22, 0.50, abs(UV.x - 0.5));
-	vec3 dst_lin = texture(screen_tex, SCREEN_UV).rgb;
-	vec3 dst_srgb = pow(max(dst_lin, vec3(0.0)), vec3(1.0 / 2.2));
-	vec3 burned_srgb = clamp(dst_srgb + burn_color_srgb - vec3(1.0), vec3(0.0), vec3(1.0));
-	ALBEDO = pow(burned_srgb, vec3(2.2));
-	ALPHA = clamp(edge * intensity, 0.0, 1.0);
-}
-"""
-	_rail_ballast_mat = ShaderMaterial.new()
-	_rail_ballast_mat.shader = ballast_shader
-	_rail_ballast_mat.render_priority = 1
+	# Rail-only ink material. No separate underlay mesh is generated.
 	_rail_ink_mat = ink("rail")
 	_rail_ink_mat.albedo_color = Color(0.95, 0.89, 0.86, 1.0)
 
@@ -326,8 +313,30 @@ func set_free_lane(lane: int) -> void:
 	_free_lane = lane
 
 
+func set_track_prop_offset(prop_id: String, offset_x: float) -> void:
+	var prop: Node3D = _prop_nodes.get(prop_id)
+	if is_instance_valid(prop):
+		prop.position.x = offset_x
+		if prop.has_meta("offset_x"):
+			prop.set_meta("offset_x", offset_x)
+
+
+func set_chart_roses_visible(enabled: bool) -> void:
+	_chart_roses_visible = enabled
+	for prop_id: Variant in _chart_rose_prop_ids:
+		var prop: Node3D = _prop_nodes.get(prop_id)
+		if is_instance_valid(prop):
+			prop.visible = enabled and bool(_prop_visibility.get(prop_id, false))
+
+
 func invalidate() -> void:
 	_dirty = true
+
+
+func reset_motion() -> void:
+	_last_time = -1.0
+	_camera_follow_initialized = false
+	clear_turn_prediction()
 
 
 func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dictionary, preview: bool, preview_lane: int, override_pose: Vector3, perspective: RefCounted, override_pan: Vector2) -> void:
@@ -336,7 +345,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 	if _dirty or _source != sequence:
 		var parts: Array = []
 		for prop: RefCounted in chart.track_props:
-			parts.append([prop.id, prop.time_sec, prop.lane, prop.prop_type, prop.rail_section])
+			parts.append([prop.id, prop.time_sec, prop.lane, prop.prop_type, prop.rail_section, prop.ext])
 		for cue: RefCounted in chart.nodes:
 			parts.append([cue.id, cue.time_sec, cue.direction, cue.part_id])
 		for track: RefCounted in chart.visual_tracks:
@@ -379,7 +388,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 		_lateral = location.x
 		_switch_fx_free_transition = false
 	if sequence.sections.is_empty() or traversing_freely:
-		if preview or time <= 0.0 or time < _last_time:
+		if preview or _last_time < 0.0 or time <= 0.0 or time < _last_time:
 			_lateral = location.x
 			_switch_fx_free_transition = false
 		elif _switch_fx_active and _switch_fx_free_transition and time >= _switch_fx_bridge_start:
@@ -543,8 +552,13 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 			continue
 		var in_range: bool = absf(prop.position.z - location.z) < 96.0
 		var gap_ok: bool = not _prop_gaps.has(prop_id) or str(decisions.get(_prop_gaps[prop_id], "")) != "miss"
-		prop.visible = in_range and contacts.get(prop_id, "") != "hit" and gap_ok
-		if _prop_gaps.has(prop_id) and _prop_base_y.has(prop_id):
+		var decorative := bool(_prop_decorative.get(prop_id, false))
+		var prop_visible: bool = in_range and (decorative or (contacts.get(prop_id, "") not in ["hit", "skipped"] and gap_ok))
+		_prop_visibility[prop_id] = prop_visible
+		if _chart_rose_prop_ids.has(prop_id):
+			prop_visible = prop_visible and _chart_roses_visible
+		prop.visible = prop_visible
+		if not decorative and _prop_gaps.has(prop_id) and _prop_base_y.has(prop_id):
 			var gap_node: Node3D = _gap_meshes.get(_prop_gaps[prop_id])
 			if gap_node != null:
 				prop.position.y = float(_prop_base_y[prop_id]) + gap_node.position.y
@@ -559,20 +573,17 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 func sync_gardening_roses(enabled: bool, roses: Array[Dictionary], resolved_rose_ids: Dictionary) -> void:
 	if _roses == null:
 		return
+	_roses.visible = enabled
 	if not enabled:
-		if not _rose_nodes.is_empty() or not _roadside_roses.is_empty():
-			_clear_roses()
-		_roses.visible = false
 		return
-	_roses.visible = true
 	var sig := "%d:%d" % [roses.size(), roundi(_speed * 10.0)]
 	if sig != _roses_signature:
-		_roses_signature = sig
 		_rebuild_roses(roses)
+		_roses_signature = sig
 	for rose_id: Variant in _rose_nodes:
 		var node: Node3D = _rose_nodes[rose_id]
 		if is_instance_valid(node):
-			node.visible = resolved_rose_ids.get(rose_id, "") != "hit"
+			node.visible = resolved_rose_ids.get(rose_id, "") not in ["hit", "skipped"]
 
 
 func _clear_roses() -> void:
@@ -849,6 +860,9 @@ func _rebuild(chart: RefCounted) -> void:
 	_prop_nodes.clear()
 	_prop_gaps.clear()
 	_prop_base_y.clear()
+	_prop_decorative.clear()
+	_chart_rose_prop_ids.clear()
+	_prop_visibility.clear()
 	_mirror_door_nodes.clear()
 	_mirror_door_fx.clear()
 	_cat_nodes.clear()
@@ -877,6 +891,14 @@ func _rebuild(chart: RefCounted) -> void:
 				_prop_gaps[prop.id] = band.gap
 				break
 		var ptype := str(prop.prop_type)
+		var ext: Dictionary = prop.ext if prop.ext is Dictionary else {}
+		var decorative := ptype == "decor" or bool(ext.get("decorative", false))
+		_prop_decorative[prop.id] = decorative
+		var offset_x_value: Variant = ext.get("offset_x")
+		var has_offset_x := (offset_x_value is int or offset_x_value is float) \
+			and is_finite(float(offset_x_value))
+		if has_offset_x:
+			point.x = float(offset_x_value)
 		var built_node: Node3D
 		if ptype == "mirror_split":
 			point.y = 0.0
@@ -901,20 +923,13 @@ func _rebuild(chart: RefCounted) -> void:
 			rose_sp.position = point
 			_props.add_child(rose_sp)
 			built_node = rose_sp
+			_chart_rose_prop_ids[prop.id] = true
 		elif ptype == "weed":
-			var weed_tex: Texture2D = ArtB1.tex("grass")
-			if weed_tex != null:
-				point.y = 0.45
-				var weed_sp := Sprite3D.new()
-				weed_sp.texture = weed_tex
-				weed_sp.pixel_size = 1.15 / maxf(1.0, float(weed_tex.get_width()))
-				weed_sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-				weed_sp.position = point
-				_props.add_child(weed_sp)
-				built_node = weed_sp
-			else:
-				point.y = 0.32
-				built_node = _sprite("res://assets/paint/raw77.png", point, 0.67)
+			if not has_offset_x:
+				var lane := float(prop.lane)
+				var edge_sign := -1.0 if lane < 0.0 else (1.0 if lane > 0.0 else _stable_side(prop.id))
+				point.x += edge_sign * Sequence.LANE_WIDTH * 0.43
+			built_node = _build_weed_cluster(prop.id, point, ext, decorative)
 		elif ptype == "decor":
 			var decor_tex: Texture2D = ArtB1.tex("20")
 			if decor_tex != null:
@@ -1115,8 +1130,6 @@ func _build_tunnel(length: float) -> void:
 	if not verge.shader:
 		verge.shader = preload("res://scripts/level1/verge.gdshader")
 		verge.set_shader_parameter("outline",preload("res://assets/rig/verge.png"))
-		verge.set_shader_parameter("left_blades",preload("res://assets/rig/l.png"))
-		verge.set_shader_parameter("right_blades",preload("res://assets/rig/r.png"))
 		verge.set_shader_parameter("earth",preload("res://assets/paint/ground.png"))
 	for band: Dictionary in _section_bands:
 		if (band.end-band.start)*_speed<=0.01: continue
@@ -1152,6 +1165,107 @@ func _ensure_standing_grass_textures() -> void:
 		var fallback: Texture2D = ArtB1.tex("grass")
 		if fallback != null:
 			_standing_grass_textures.append(fallback)
+
+
+func _stable_key(text: String) -> int:
+	var value := 2166136261
+	for index in text.length():
+		value = int((value ^ int(text.unicode_at(index))) * 16777619) & 0x7fffffff
+	return value
+
+
+func _stable_side(text: String) -> float:
+	return -1.0 if (_stable_key(text) & 1) == 0 else 1.0
+
+
+func _spawn_grass_cluster(
+	parent: Node3D,
+	location: Vector3,
+	seed_value: int,
+	target_width: float,
+	sprite_count: int = 2
+) -> Node3D:
+	if parent == null or _standing_grass_textures.is_empty():
+		return null
+	var cluster := Node3D.new()
+	cluster.name = "GrassCluster_%d" % (seed_value & 0xffffff)
+	cluster.position = Vector3(location.x, 0.0, location.z)
+	cluster.set_meta("world_seed", seed_value)
+	parent.add_child(cluster)
+	var count := maxi(1, mini(sprite_count, _standing_grass_textures.size()))
+	for sprite_index in count:
+		var texture_index := (seed_value + sprite_index * 5) % _standing_grass_textures.size()
+		var texture: Texture2D = _standing_grass_textures[texture_index]
+		if texture == null:
+			continue
+		var sprite_seed := _stable_key("%d:%d" % [seed_value, sprite_index])
+		var width_mul := 0.82 + float(sprite_seed % 37) / 100.0
+		var blade_width := target_width * width_mul
+		var pixel_size := blade_width / maxf(1.0, float(texture.get_width()))
+		var sprite_height := float(texture.get_height()) * pixel_size
+		var spread := target_width * 0.24
+		var offset_x := (float((sprite_seed >> 5) % 101) / 100.0 - 0.5) * spread
+		var offset_z := (float((sprite_seed >> 11) % 101) / 100.0 - 0.5) * 0.26
+		var blade := Sprite3D.new()
+		blade.name = "Blade_%d" % sprite_index
+		blade.texture = texture
+		blade.pixel_size = pixel_size
+		blade.flip_h = ((sprite_seed >> 17) & 1) == 1
+		blade.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		blade.shaded = false
+		blade.double_sided = true
+		blade.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		blade.alpha_scissor_threshold = 0.25
+		blade.position = Vector3(offset_x, sprite_height * 0.44 - 0.06, offset_z)
+		blade.rotation.y = (float((sprite_seed >> 19) % 100) / 100.0 - 0.5) * 0.52
+		cluster.add_child(blade)
+	return cluster
+
+
+func _build_weed_cluster(
+	prop_id: String,
+	point: Vector3,
+	_ext: Dictionary,
+	decorative: bool
+) -> Node3D:
+	var seed_value := _stable_key(prop_id)
+	var target_width := 0.94 + float(seed_value % 31) * 0.018
+	var root := _spawn_grass_cluster(_props, point, seed_value, target_width, 3)
+	if root == null:
+		return _sprite("res://assets/paint/raw77.png", point, 0.67)
+	root.name = "WeedCluster_" + prop_id.validate_node_name()
+	root.set_meta("decorative", decorative)
+	root.set_meta("offset_x", point.x)
+	return root
+
+
+func _spawn_background_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
+	if _monorail_enabled or hi <= lo:
+		return
+	_ensure_standing_grass_textures()
+	if _standing_grass_textures.is_empty():
+		return
+	var lo_distance := maxf(lo, 0.0) * _speed
+	var hi_distance := maxf(hi, 0.0) * _speed
+	var first_index := ceili(lo_distance / SIDE_GRASS_SPACING)
+	var last_index := ceili(hi_distance / SIDE_GRASS_SPACING)
+	for world_index in range(first_index, last_index):
+		for side: float in [-1.0, 1.0]:
+			for row in 3:
+				var row_seed := _stable_key("%d:%d:%d" % [world_index, int(side), row])
+				var z_jitter := (float((row_seed >> 7) % 100) / 100.0 - 0.5) * SIDE_GRASS_SPACING * 0.58
+				var x_jitter := (float((row_seed >> 13) % 100) / 100.0 - 0.5) * 1.1
+				var world_x := side * (SIDE_GRASS_BASE_X + float(row) * SIDE_GRASS_ROW_STEP + x_jitter)
+				var z_world := -(float(world_index) * SIDE_GRASS_SPACING + z_jitter)
+				var target_width := 1.22 + float(row_seed % 43) * 0.012
+				var sprite_count := 2 + row_seed % 2
+				_spawn_grass_cluster(
+					parent,
+					Vector3(world_x, 0.0, z_world),
+					row_seed,
+					target_width,
+					sprite_count
+				)
 
 
 func _build_ceiling_block(block: int) -> Node3D:
@@ -1221,25 +1335,11 @@ func _spawn_standing_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> vo
 				var h := absi(int(idx * 73856093) ^ int(gap_key * 19349663))
 				if outer_default and absf(gap) < 2.0 and (h % 3) != 0:
 					continue
-				var tex: Texture2D = _standing_grass_textures[h % _standing_grass_textures.size()]
 				var z_jitter := (float((h >> 3) % 100) / 100.0 - 0.5) * step_z * 0.42
 				var z_world := -(float(idx) * step_z + z_jitter)
 				var scale_var := 0.82 + float((h >> 10) % 45) * 0.01
 				var target_w := (1.55 if absf(gap) >= 2.4 else 1.18) * scale_var
-				var px := target_w / maxf(1.0, float(tex.get_width()))
-				var sprite_h := float(tex.get_height()) * px
-				var grass := Sprite3D.new()
-				grass.texture = tex
-				grass.pixel_size = px
-				grass.flip_h = ((h >> 16) & 1) == 1
-				grass.billboard = BaseMaterial3D.BILLBOARD_DISABLED
-				grass.shaded = false
-				grass.double_sided = true
-				grass.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-				grass.alpha_scissor_threshold = 0.25
-				grass.position = Vector3(world_x, sprite_h * 0.44 - 0.06, z_world)
-				grass.rotation.y = (float((h >> 17) % 100) / 100.0 - 0.5) * 0.44
-				parent.add_child(grass)
+				_spawn_grass_cluster(parent, Vector3(world_x, 0.0, z_world), h, target_w, 2)
 
 
 func _stream(distance:float):
@@ -1272,6 +1372,7 @@ func _stream(distance:float):
 				for lane_idx: int in Sequence.LANE_INDICES:
 					_build_rail(free_chunk, {"corridor": c, "lane": lane_idx}, lo, hi, false)
 				_spawn_standing_grass_for_chunk(free_chunk, lo, hi)
+				_spawn_background_grass_for_chunk(free_chunk, lo, hi)
 				continue
 			var chunk := Node3D.new()
 			band.parent.add_child(chunk)
@@ -1283,6 +1384,7 @@ func _stream(distance:float):
 				var b := minf(end,minf(band.end,Sequence.section_end(section)))
 				if b>a: _build_rail(chunk,section,a,b,false)
 			_spawn_standing_grass_for_chunk(chunk, g_lo, g_hi)
+			_spawn_background_grass_for_chunk(chunk, g_lo, g_hi)
 
 func _rail_right_vector(section: Dictionary, t: float, half_width: float) -> Vector3:
 	var eps := 0.008
@@ -1305,8 +1407,6 @@ func _build_rail(parent: Node3D, section: Dictionary, start: float, end: float, 
 	var count := maxi(1, ceili((end - start) / 0.08))
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var ballast_surface := SurfaceTool.new()
-	ballast_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for index in count:
 		var t := lerpf(start, end, float(index) / count)
 		var u := lerpf(start, end, float(index + 1) / count)
@@ -1314,24 +1414,11 @@ func _build_rail(parent: Node3D, section: Dictionary, start: float, end: float, 
 		var b := _world_point(section, u) + Vector3.UP * 0.08
 		var right_a := _rail_right_vector(section, t, 0.83)
 		var right_b := _rail_right_vector(section, u, 0.83)
-		var ballast_a := right_a * 1.34
-		var ballast_b := right_b * 1.34
-		var ba := Vector3(a.x, 0.015, a.z)
-		var bb := Vector3(b.x, 0.015, b.z)
 		for k in [0, 1, 2, 2, 1, 3]:
 			var sign_x := -1.0 if k % 2 == 0 else 1.0
 			var uv_v := -(t if k < 2 else u) * _speed / 8.3
 			surface.set_uv(Vector2(k % 2, uv_v))
 			surface.add_vertex(a + right_a * sign_x if k < 2 else b + right_b * sign_x)
-			ballast_surface.set_uv(Vector2(k % 2, uv_v))
-			ballast_surface.add_vertex(ba + ballast_a * sign_x if k < 2 else bb + ballast_b * sign_x)
-	var ballast_mesh := MeshInstance3D.new()
-	ballast_mesh.mesh = ballast_surface.commit()
-	ballast_mesh.material_override = _rail_ballast_mat
-	ballast_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if buried:
-		ballast_mesh.position.y = -0.12
-	parent.add_child(ballast_mesh)
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = surface.commit()
 	mesh.material_override = _rail_ink_mat if _rail_ink_mat != null else ink("rail")
@@ -1805,6 +1892,8 @@ func sync_mirror_state(state: Dictionary) -> void:
 
 
 func trigger_mirror_door_fx(prop_id: String) -> void:
+	if bool(_prop_decorative.get(prop_id, false)):
+		return
 	if not _mirror_door_nodes.has(prop_id):
 		return
 	var entry: Dictionary = _mirror_door_nodes[prop_id]
@@ -2275,6 +2364,8 @@ func _build_cat_prop(prop_id: String, point: Vector3) -> Node3D:
 
 
 func trigger_cat_flee(prop_id: String, flee_dir: float = 1.0) -> void:
+	if bool(_prop_decorative.get(prop_id, false)):
+		return
 	if not _cat_states.has(prop_id):
 		return
 	var st: Dictionary = _cat_states[prop_id]
@@ -2331,17 +2422,17 @@ func _update_cats(delta: float) -> void:
 
 
 func trigger_weed_shatter(prop_id: String) -> void:
+	if bool(_prop_decorative.get(prop_id, false)):
+		return
 	var origin := _train.position + Vector3(0.0, 0.35, -0.3) if _train != null else Vector3.ZERO
 	if _prop_nodes.has(prop_id):
 		var prop: Node3D = _prop_nodes[prop_id]
 		if is_instance_valid(prop):
-			origin = prop.position
+			origin = prop.global_position
 			prop.visible = false
 	if _fx_layer == null:
 		return
-	var leaf_tex: Texture2D = ArtB1.tex("grass")
-	if leaf_tex == null and ResourceLoader.exists("res://assets/paint/raw77.png"):
-		leaf_tex = load("res://assets/paint/raw77.png")
+	_ensure_standing_grass_textures()
 	for i in range(9):
 		var shard := MeshInstance3D.new()
 		var quad := QuadMesh.new()
@@ -2352,6 +2443,9 @@ func trigger_weed_shatter(prop_id: String) -> void:
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var leaf_tex: Texture2D
+		if not _standing_grass_textures.is_empty():
+			leaf_tex = _standing_grass_textures[i % _standing_grass_textures.size()]
 		if leaf_tex != null:
 			mat.albedo_texture = leaf_tex
 			mat.albedo_color = Color(0.88, 1.0, 0.85, 1.0)

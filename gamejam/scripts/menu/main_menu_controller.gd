@@ -3,6 +3,7 @@ extends "res://scripts/psd_room_art.gd"
 const Progress = preload("res://scripts/core/progress_store.gd")
 const StoryEditorOverlay = preload("res://scripts/menu/story_editor_overlay.gd")
 const SettingsPanelScript = preload("res://scripts/menu/settings_panel.gd")
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const ROOM := "res://scenes/duty_room.tscn"
 const V2_DIR := "res://assets/paint_v2/"
 var background: TextureRect
@@ -28,6 +29,10 @@ var _foliage_time := 0.0
 var _glow_tweens: Dictionary = {}
 
 func _ready() -> void:
+	get_tree().node_added.connect(_bind_button_sound)
+	for node in find_children("*", "BaseButton", true, false):
+		_bind_button_sound(node)
+	Sfx.play(self, "light_fx", true)
 	apply_font()
 	background = art(self,"menu22",SCREEN)
 	var glow_rects: Array[Rect2] = [
@@ -321,8 +326,22 @@ func _build_credits_page() -> Control:
 	b2_title.modulate.a = 0.88
 	_v2_art(page, "credits_options", Rect2(519, 399, 277, 96))
 	hit(page, "我已知晓", Rect2(519, 399, 277, 48), page.hide)
-	hit(page, "分不清退出游戏", Rect2(519, 447, 277, 48), func(): get_tree().quit())
+	hit(page, "分不清退出游戏", Rect2(519, 447, 277, 48), _quit_with_sound)
 	return page
+
+
+func _bind_button_sound(node: Node) -> void:
+	if node is BaseButton and is_ancestor_of(node) and not node.pressed.is_connected(_play_button_sound):
+		node.pressed.connect(_play_button_sound)
+
+
+func _play_button_sound() -> void:
+	Sfx.play(self, "rose")
+
+
+func _quit_with_sound() -> void:
+	await get_tree().create_timer(0.75).timeout
+	get_tree().quit()
 
 
 func dismiss():

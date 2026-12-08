@@ -34,34 +34,51 @@ static func load_from_file(path: String) -> LoadResult:
 static func parse_dict(raw: Variant) -> LoadResult:
 	var result: LoadResult = LoadResult.new()
 	if not raw is Dictionary:
-		result.errors.append("谱面根结构必须是对象")
-		return result
+		result.warnings.append("谱面根结构必须是对象")
 
-	var fields: Dictionary = raw
+	var fields: Dictionary = raw if raw is Dictionary else {}
 	var chart: Chart = Chart.new()
 	chart.schema_version = _integer(fields, "schema_version", "", result)
 	if chart.schema_version != 1:
-		result.errors.append("schema_version 必须为 1")
-	chart.level_id = _nonempty_string(fields, "level_id", "", result)
-	chart.station_name = _nonempty_string(fields, "station_name", "", result)
+		result.warnings.append("schema_version 必须为 1")
+		chart.schema_version = 1
+	var level_id := _nonempty_string(fields, "level_id", "", result)
+	if not level_id.is_empty():
+		chart.level_id = level_id
+	var station_name := _nonempty_string(fields, "station_name", "", result)
+	if not station_name.is_empty():
+		chart.station_name = station_name
 	if fields.has("chart_mode"):
 		chart.chart_mode = _nonempty_string(fields, "chart_mode", "", result)
 		if not chart.chart_mode.is_empty() and chart.chart_mode not in Chart.VALID_CHART_MODES:
-			result.errors.append("chart_mode 必须为 %s 之一" % "/".join(Chart.VALID_CHART_MODES))
-	else:
+			result.warnings.append("chart_mode 必须为 %s 之一" % "/".join(Chart.VALID_CHART_MODES))
+	if chart.chart_mode not in Chart.VALID_CHART_MODES:
 		chart.chart_mode = "drive"
 	chart.bgm_path = _nonempty_string(fields, "bgm_path", "", result)
 	if not _is_valid_bgm_path(chart.bgm_path):
-		result.errors.append("bgm_path 必须是有效音频路径")
-	chart.audio_offset_sec = _number(fields, "audio_offset_sec", "", result)
+		result.warnings.append("bgm_path 必须是有效音频路径")
+		chart.bgm_path = ""
+	chart.audio_offset_sec = _number(fields, "audio_offset_sec", "", result, 0.0)
 	if fields.has("duration_sec"):
 		var dur: float = _number(fields, "duration_sec", "", result)
 		if is_finite(dur) and dur < 0.0:
-			result.errors.append("duration_sec 必须大于或等于 0")
+			result.warnings.append("duration_sec 必须大于或等于 0")
 		chart.duration_sec = maxf(dur, 0.0) if is_finite(dur) else 0.0
+	if fields.has("start_time_sec"):
+		chart.start_time_sec = _number(fields, "start_time_sec", "", result)
+		if is_finite(chart.start_time_sec):
+			if chart.start_time_sec < 0.0:
+				result.warnings.append("start_time_sec 必须大于或等于 0")
+			elif chart.start_time_sec > Chart.MAX_START_TIME_SEC:
+				result.warnings.append("start_time_sec 不能超过 %.0f 秒" % Chart.MAX_START_TIME_SEC)
+			elif chart.duration_sec > 0.0 and chart.start_time_sec > chart.duration_sec:
+				result.warnings.append("start_time_sec 不能超过谱面时长")
+	chart.start_time_sec = _clamp_time(chart.start_time_sec, Chart.MAX_START_TIME_SEC)
+	chart.start_time_sec = _clamp_time(chart.start_time_sec, chart.duration_sec)
 	chart.judgment_mode = _nonempty_string(fields, "judgment_mode", "", result)
 	if chart.judgment_mode != JUDGMENT_MODE:
-		result.errors.append("judgment_mode 必须为 %s" % JUDGMENT_MODE)
+		result.warnings.append("judgment_mode 必须为 %s" % JUDGMENT_MODE)
+		chart.judgment_mode = JUDGMENT_MODE
 
 	_parse_timing(fields.get("timing"), chart.timing, result)
 	_parse_bpm(fields, chart, result)
@@ -85,16 +102,14 @@ static func parse_dict(raw: Variant) -> LoadResult:
 	if fields.has("home_turns"):
 		_parse_home_turns(fields.get("home_turns"), chart, result)
 	if fields.has("rail_sequence"):
-		if chart.rail_sequence.from_dict(fields.rail_sequence):
-			result.errors.append_array(chart.validate_rail_sequence(chart.get_effective_duration_sec()))
-		else:
-			result.errors.append("rail_sequence 格式无效")
-	else:
-		result.errors.append_array(chart.validate_mirror_doors())
-	if result.errors.is_empty():
-		chart.sort_track_props()
-		result.ok = true
-		result.data = chart
+		var rail_warnings: Array[String] = []
+		if not chart.rail_sequence.from_dict(fields.rail_sequence, rail_warnings, chart.duration_sec):
+			result.warnings.append("rail_sequence 格式无效")
+		result.warnings.append_array(PackedStringArray(rail_warnings))
+	chart.sort_nodes_and_segments()
+	result.warnings.append_array(chart.validate_rail_sequence(chart.get_effective_duration_sec()))
+	result.ok = true
+	result.data = chart
 	return result
 
 
@@ -118,6 +133,8 @@ static func to_dict(chart: Chart) -> Dictionary:
 	}
 	var nodes_array: Array[Dictionary] = []
 	for node: Chart.ChartNodeData in chart.nodes:
+		if node == null:
+			continue
 		var node_dict: Dictionary = {
 			"id": node.id,
 			"time_sec": node.time_sec,
@@ -137,6 +154,8 @@ static func to_dict(chart: Chart) -> Dictionary:
 
 	var segments_array: Array[Dictionary] = []
 	for segment: Chart.TrackSegmentData in chart.segments:
+		if segment == null:
+			continue
 		segments_array.append({
 			"id": segment.id,
 			"start_sec": segment.start_sec,
@@ -147,6 +166,8 @@ static func to_dict(chart: Chart) -> Dictionary:
 
 	var visual_tracks_array: Array[Dictionary] = []
 	for vseg: Chart.VisualTrackSegmentData in chart.visual_tracks:
+		if vseg == null:
+			continue
 		visual_tracks_array.append({
 			"id": vseg.id,
 			"start_sec": vseg.start_sec,
@@ -157,6 +178,8 @@ static func to_dict(chart: Chart) -> Dictionary:
 
 	var metro_array: Array[Dictionary] = []
 	for mseg: Chart.MetronomeSegmentData in chart.metronome_segments:
+		if mseg == null:
+			continue
 		var md: Dictionary = {
 			"id": mseg.id,
 			"start_sec": mseg.start_sec,
@@ -169,6 +192,8 @@ static func to_dict(chart: Chart) -> Dictionary:
 
 	var props_array: Array[Dictionary] = []
 	for prop: Chart.TrackPropData in chart.track_props:
+		if prop == null:
+			continue
 		var prop_fields := {
 			"id": prop.id,
 			"time_sec": prop.time_sec,
@@ -200,6 +225,7 @@ static func to_dict(chart: Chart) -> Dictionary:
 		"chart_mode": chart.chart_mode,
 		"bgm_path": chart.bgm_path,
 		"audio_offset_sec": chart.audio_offset_sec,
+		"start_time_sec": chart.start_time_sec,
 		"bpm": chart.bpm,
 		"judgment_mode": chart.judgment_mode,
 		"timing": timing_dict,
@@ -217,34 +243,24 @@ static func to_dict(chart: Chart) -> Dictionary:
 		payload["metronome_segments"] = metro_array
 	payload["track_props"] = props_array
 	if not chart.bound_events.is_empty():
-		var ev_array: Array[Dictionary] = []
-		for ev: Dictionary in chart.bound_events:
-			ev_array.append(Chart.normalize_bound_event(ev))
-		payload["bound_events"] = ev_array
+		payload["bound_events"] = chart.bound_events.duplicate(true)
 	if not chart.dropoff_nodes.is_empty():
-		var dn_array: Array[Dictionary] = []
-		for dn: Dictionary in chart.dropoff_nodes:
-			dn_array.append(Chart.normalize_dropoff_node(dn))
-		payload["dropoff_nodes"] = dn_array
+		payload["dropoff_nodes"] = chart.dropoff_nodes.duplicate(true)
 	if not chart.home_turns.is_empty():
-		var ht_array: Array[Dictionary] = []
-		for ht: Dictionary in chart.home_turns:
-			ht_array.append(Chart.normalize_home_turn(ht))
-		payload["home_turns"] = ht_array
+		payload["home_turns"] = chart.home_turns.duplicate(true)
 	if not chart.rail_sequence.is_empty():
 		payload["rail_sequence"] = chart.rail_sequence.to_dict()
 	return payload
 
 
-static func save_to_file(chart: Chart, path: String) -> Error:
+static func save_to_file(chart: Chart, path: String, warnings: Array[String] = []) -> Error:
 	if chart == null or path.strip_edges().is_empty():
 		return ERR_INVALID_PARAMETER
-	if not chart.validate_rail_sequence(chart.get_effective_duration_sec()).is_empty():
-		return ERR_INVALID_DATA
-	chart.sort_nodes_and_segments()
 	var serialized := JSON.stringify(to_dict(chart), "  ", false, true) + "\n"
-	if not parse_dict(JSON.parse_string(serialized)).ok:
+	var json := JSON.new()
+	if json.parse(serialized) != OK:
 		return ERR_INVALID_DATA
+	warnings.append_array(Array(parse_dict(json.data).warnings))
 	var temporary := "%s.%d-%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
@@ -271,7 +287,7 @@ static func _parse_bpm(fields: Dictionary, chart: Chart, result: LoadResult) -> 
 	if fields.has("bpm"):
 		var bpm_value: float = _number(fields, "bpm", "", result)
 		if is_finite(bpm_value) and bpm_value <= 0.0:
-			result.errors.append("bpm 必须大于 0")
+			result.warnings.append("bpm 必须大于 0")
 		chart.bpm = bpm_value if is_finite(bpm_value) and bpm_value > 0.0 else 120.0
 	elif is_finite(chart.timing.slot_step_sec) and chart.timing.slot_step_sec > 0.0:
 		chart.bpm = 60.0 / chart.timing.slot_step_sec
@@ -281,87 +297,98 @@ static func _parse_bpm(fields: Dictionary, chart: Chart, result: LoadResult) -> 
 
 static func _parse_timing(raw: Variant, timing: Chart.ChartTiming, result: LoadResult) -> void:
 	if not raw is Dictionary:
-		result.errors.append("timing 必须是对象")
+		result.warnings.append("timing 必须是对象")
 		return
 	var fields: Dictionary = raw
 	for key: String in ["judge_window_sec", "note_lead_time_sec", "slot_step_sec"]:
 		var value: float = _number(fields, key, "timing.", result)
 		if value <= 0.0:
-			result.errors.append("timing.%s 必须大于 0" % key)
-		timing.set(key, value)
+			result.warnings.append("timing.%s 必须大于 0" % key)
+		if is_finite(value) and value > 0.0:
+			timing.set(key, value)
 	for key: String in ["cliff_fall_duration_sec", "blackout_duration_sec", "recover_duration_sec"]:
 		var value: float = _number(fields, key, "timing.", result)
 		if value < 0.0:
-			result.errors.append("timing.%s 必须大于或等于 0" % key)
-		timing.set(key, value)
+			result.warnings.append("timing.%s 必须大于或等于 0" % key)
+		if is_finite(value) and value >= 0.0:
+			timing.set(key, value)
 
 
 static func _parse_scoring(raw: Variant, scoring: Chart.ChartScoring, result: LoadResult) -> void:
 	if not raw is Dictionary:
-		result.errors.append("scoring 必须是对象")
+		result.warnings.append("scoring 必须是对象")
 		return
 	var fields: Dictionary = raw
-	scoring.default_score_add = _nonnegative_int(fields, "default_score_add", "scoring.", result)
-	scoring.default_score_sub = _nonnegative_int(fields, "default_score_sub", "scoring.", result)
-	scoring.reset_combo_on_miss = _boolean(fields, "reset_combo_on_miss", "scoring.", result)
+	scoring.default_score_add = _nonnegative_int(fields, "default_score_add", "scoring.", result, scoring.default_score_add)
+	scoring.default_score_sub = _nonnegative_int(fields, "default_score_sub", "scoring.", result, scoring.default_score_sub)
+	scoring.reset_combo_on_miss = _boolean(fields, "reset_combo_on_miss", "scoring.", result, true)
 	scoring.allow_negative_score = _boolean(fields, "allow_negative_score", "scoring.", result)
 	scoring.scoreboard_anchor = _nonempty_string(fields, "scoreboard_anchor", "scoring.", result)
 	if scoring.scoreboard_anchor != SCOREBOARD_ANCHOR:
-		result.errors.append("scoring.scoreboard_anchor 必须为 %s" % SCOREBOARD_ANCHOR)
+		result.warnings.append("scoring.scoreboard_anchor 必须为 %s" % SCOREBOARD_ANCHOR)
+		scoring.scoreboard_anchor = SCOREBOARD_ANCHOR
 
 
 static func _parse_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("nodes 必须是数组")
+		result.warnings.append("nodes 必须是数组")
 		return
 	var nodes: Array = raw
 	if nodes.is_empty():
 		if chart.duration_sec > 0.0 or chart.chart_mode != "drive":
 			return
-		result.errors.append("nodes 必须是非空数组（或设置 duration_sec > 0 的空白制谱模板）")
+		result.warnings.append("nodes 必须是非空数组（或设置 duration_sec > 0 的空白制谱模板）")
 		return
 	var ids: Dictionary[String, bool] = {}
 	var previous_time_sec: float = 0.0
 	for index: int in range(nodes.size()):
 		var prefix: String = "nodes[%d]." % index
 		if not nodes[index] is Dictionary:
-			result.errors.append("nodes[%d] 必须是对象" % index)
+			result.warnings.append("nodes[%d] 必须是对象" % index)
 			continue
 
 		var fields: Dictionary = nodes[index]
 		var node: Chart.ChartNodeData = Chart.ChartNodeData.new()
 		node.id = _nonempty_string(fields, "id", prefix, result)
-		if ids.has(node.id):
-			result.errors.append("%sid 重复：%s" % [prefix, node.id])
-		ids[node.id] = true
+		node.id = _unique_id(node.id, "node", index, ids, result)
 
 		node.time_sec = _number(fields, "time_sec", prefix, result)
 		if is_finite(node.time_sec):
 			if node.time_sec <= 0.0 or node.time_sec <= previous_time_sec:
-				result.errors.append("%stime_sec 必须大于 0 且严格递增" % prefix)
+				result.warnings.append("%stime_sec 必须大于 0 且严格递增" % prefix)
 			previous_time_sec = node.time_sec
+		if chart.duration_sec > 0.0 and node.time_sec > chart.duration_sec:
+			result.warnings.append("%stime_sec 超出谱面时长" % prefix)
+		node.time_sec = _clamp_time(node.time_sec, chart.duration_sec)
 
 		node.direction = _nonempty_string(fields, "direction", prefix, result)
 		if node.direction not in ["left", "right"]:
-			result.errors.append("%sdirection 必须为 left 或 right" % prefix)
+			result.warnings.append("%sdirection 必须为 left 或 right" % prefix)
+			node.direction = "left"
 		node.target_slot = _integer(fields, "target_slot", prefix, result)
 		if node.target_slot < 1 or node.target_slot > 4:
-			result.errors.append("%starget_slot 必须为 1..4 的整数" % prefix)
+			result.warnings.append("%starget_slot 必须为 1..4 的整数" % prefix)
 
-		node.part_id = _nonempty_string(fields, "part_id", prefix, result)
-		if Chart.is_startup_gate_part(node.part_id):
-			result.errors.append("%spart_id 黄色栏子仅用于开场发车闸门" % prefix)
-		node.effect_type = _nonempty_string(fields, "effect_type", prefix, result)
+		node.target_slot = clampi(node.target_slot, 1, 4)
+		var part := _nonempty_string(fields, "part_id", prefix, result)
+		if Chart.is_startup_gate_part(part):
+			result.warnings.append("%spart_id 黄色栏子仅用于开场发车闸门，已使用默认部件" % prefix)
+		elif not part.is_empty():
+			node.part_id = part
+		var effect := _nonempty_string(fields, "effect_type", prefix, result)
+		if not effect.is_empty():
+			node.effect_type = effect
 		if fields.has("ext"):
 			if fields["ext"] is Dictionary:
 				node.ext = (fields["ext"] as Dictionary).duplicate(true)
 			else:
-				result.errors.append("%sext 必须是对象" % prefix)
+				result.warnings.append("%sext 必须是对象" % prefix)
 
 		if fields.has("lead_time_sec"):
 			node.lead_time_sec = _number(fields, "lead_time_sec", prefix, result)
-			if node.lead_time_sec <= 0.0:
-				result.errors.append("%slead_time_sec 必须大于 0" % prefix)
+			if not is_finite(node.lead_time_sec) or node.lead_time_sec <= 0.0:
+				node.lead_time_sec = -1.0
+				result.warnings.append("%slead_time_sec 必须大于 0" % prefix)
 		if fields.has("score_add"):
 			node.score_add = _nonnegative_int(fields, "score_add", prefix, result)
 		if fields.has("score_sub"):
@@ -371,14 +398,14 @@ static func _parse_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void
 
 static func _parse_segments(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("segments 必须是数组")
+		result.warnings.append("segments 必须是数组")
 		return
 	var raw_segments: Array = raw
 	var ids: Dictionary[String, bool] = {}
 	for index: int in range(raw_segments.size()):
 		var prefix: String = "segments[%d]." % index
 		if not raw_segments[index] is Dictionary:
-			result.errors.append("segments[%d] 必须是对象" % index)
+			result.warnings.append("segments[%d] 必须是对象" % index)
 			continue
 
 		var fields: Dictionary = raw_segments[index]
@@ -386,20 +413,20 @@ static func _parse_segments(raw: Variant, chart: Chart, result: LoadResult) -> v
 		segment.id = _nonempty_string(fields, "id", prefix, result)
 		if not segment.id.is_empty():
 			if ids.has(segment.id):
-				result.errors.append("%sid 重复：%s" % [prefix, segment.id])
+				result.warnings.append("%sid 重复：%s" % [prefix, segment.id])
 			ids[segment.id] = true
 
 		segment.start_sec = _number(fields, "start_sec", prefix, result)
 		if is_finite(segment.start_sec) and segment.start_sec < 0.0:
-			result.errors.append("%sstart_sec 必须大于或等于 0" % prefix)
+			result.warnings.append("%sstart_sec 必须大于或等于 0" % prefix)
 
 		segment.end_sec = _number(fields, "end_sec", prefix, result)
 		if is_finite(segment.start_sec) and is_finite(segment.end_sec) and segment.end_sec <= segment.start_sec:
-			result.errors.append("%send_sec 必须大于 start_sec" % prefix)
+			result.warnings.append("%send_sec 必须大于 start_sec" % prefix)
 
 		segment.track_type = _nonempty_string(fields, "track_type", prefix, result)
 		if not segment.track_type.is_empty() and segment.track_type not in Chart.VALID_TRACK_TYPES:
-			result.errors.append("%strack_type 必须为 %s 之一" % [
+			result.warnings.append("%strack_type 必须为 %s 之一" % [
 				prefix, "/".join(Chart.VALID_TRACK_TYPES)
 			])
 
@@ -407,12 +434,15 @@ static func _parse_segments(raw: Variant, chart: Chart, result: LoadResult) -> v
 			segment.metronome_enabled = _boolean(fields, "metronome_enabled", prefix, result)
 		else:
 			segment.metronome_enabled = false
-		chart.segments.append(segment)
+		if segment.track_type not in Chart.VALID_TRACK_TYPES:
+			segment.track_type = "straight"
+		if _normalize_interval(segment, chart.duration_sec, prefix, result):
+			chart.segments.append(segment)
 
 
 static func _parse_visual_tracks(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("visual_tracks 必须是数组")
+		result.warnings.append("visual_tracks 必须是数组")
 		return
 	chart.visual_tracks_authored = true
 	var raw_list: Array = raw
@@ -420,99 +450,102 @@ static func _parse_visual_tracks(raw: Variant, chart: Chart, result: LoadResult)
 	for index: int in range(raw_list.size()):
 		var prefix: String = "visual_tracks[%d]." % index
 		if not raw_list[index] is Dictionary:
-			result.errors.append("visual_tracks[%d] 必须是对象" % index)
+			result.warnings.append("visual_tracks[%d] 必须是对象" % index)
 			continue
 		var fields: Dictionary = raw_list[index]
 		var seg: Chart.VisualTrackSegmentData = Chart.VisualTrackSegmentData.new()
 		seg.id = _nonempty_string(fields, "id", prefix, result)
 		if not seg.id.is_empty():
 			if ids.has(seg.id):
-				result.errors.append("%sid 重复：%s" % [prefix, seg.id])
+				result.warnings.append("%sid 重复：%s" % [prefix, seg.id])
 			ids[seg.id] = true
 		seg.start_sec = _number(fields, "start_sec", prefix, result)
 		seg.end_sec = _number(fields, "end_sec", prefix, result)
 		if is_finite(seg.start_sec) and seg.start_sec < 0.0:
-			result.errors.append("%sstart_sec 必须大于或等于 0" % prefix)
+			result.warnings.append("%sstart_sec 必须大于或等于 0" % prefix)
 		if is_finite(seg.start_sec) and is_finite(seg.end_sec) and seg.end_sec <= seg.start_sec:
-			result.errors.append("%send_sec 必须大于 start_sec" % prefix)
+			result.warnings.append("%send_sec 必须大于 start_sec" % prefix)
 		seg.lane = _integer(fields, "lane", prefix, result)
 		if seg.lane < -1 or seg.lane > 1:
-			result.errors.append("%slane 必须为 -1/0/1" % prefix)
+			result.warnings.append("%slane 必须为 -1/0/1" % prefix)
 		seg.style = str(fields.get("style", "straight")).strip_edges().to_lower()
 		if seg.style not in Chart.VALID_VISUAL_TRACK_STYLES:
 			seg.style = "straight"
-		chart.visual_tracks.append(seg)
+		seg.lane = clampi(seg.lane, -1, 1)
+		if _normalize_interval(seg, chart.duration_sec, prefix, result):
+			chart.visual_tracks.append(seg)
 
 
 static func _parse_metronome_segments(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("metronome_segments 必须是数组")
+		result.warnings.append("metronome_segments 必须是数组")
 		return
 	var raw_list: Array = raw
 	var ids: Dictionary[String, bool] = {}
 	for index: int in range(raw_list.size()):
 		var prefix: String = "metronome_segments[%d]." % index
 		if not raw_list[index] is Dictionary:
-			result.errors.append("metronome_segments[%d] 必须是对象" % index)
+			result.warnings.append("metronome_segments[%d] 必须是对象" % index)
 			continue
 		var fields: Dictionary = raw_list[index]
 		var seg: Chart.MetronomeSegmentData = Chart.MetronomeSegmentData.new()
 		seg.id = _nonempty_string(fields, "id", prefix, result)
 		if not seg.id.is_empty():
 			if ids.has(seg.id):
-				result.errors.append("%sid 重复：%s" % [prefix, seg.id])
+				result.warnings.append("%sid 重复：%s" % [prefix, seg.id])
 			ids[seg.id] = true
 		seg.start_sec = _number(fields, "start_sec", prefix, result)
 		seg.end_sec = _number(fields, "end_sec", prefix, result)
 		if is_finite(seg.start_sec) and seg.start_sec < 0.0:
-			result.errors.append("%sstart_sec 必须大于或等于 0" % prefix)
+			result.warnings.append("%sstart_sec 必须大于或等于 0" % prefix)
 		if is_finite(seg.start_sec) and is_finite(seg.end_sec) and seg.end_sec <= seg.start_sec:
-			result.errors.append("%send_sec 必须大于 start_sec" % prefix)
+			result.warnings.append("%send_sec 必须大于 start_sec" % prefix)
 		seg.linked_segment_id = str(fields.get("linked_segment_id", ""))
 		if fields.has("bpm"):
-			seg.bpm = maxf(0.0, _number(fields, "bpm", prefix, result))
-		chart.metronome_segments.append(seg)
+			seg.bpm = maxf(0.0, _number(fields, "bpm", prefix, result, 0.0))
+		if _normalize_interval(seg, chart.duration_sec, prefix, result):
+			chart.metronome_segments.append(seg)
 
 
 static func _parse_track_props(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("track_props 必须是数组")
+		result.warnings.append("track_props 必须是数组")
 		return
 	var raw_list: Array = raw
 	var ids: Dictionary[String, bool] = {}
 	for index: int in range(raw_list.size()):
 		var prefix: String = "track_props[%d]." % index
 		if not raw_list[index] is Dictionary:
-			result.errors.append("track_props[%d] 必须是对象" % index)
+			result.warnings.append("track_props[%d] 必须是对象" % index)
 			continue
 		var fields: Dictionary = raw_list[index]
 		var prop: Chart.TrackPropData = Chart.TrackPropData.new()
 		prop.id = _nonempty_string(fields, "id", prefix, result)
-		if not prop.id.is_empty():
-			if ids.has(prop.id):
-				result.errors.append("%sid 重复：%s" % [prefix, prop.id])
-			ids[prop.id] = true
+		prop.id = _unique_id(prop.id, "prop", index, ids, result)
 		prop.time_sec = _number(fields, "time_sec", prefix, result)
 		if is_finite(prop.time_sec):
 			if prop.time_sec <= 0.0:
-				result.errors.append("%stime_sec 必须大于 0" % prefix)
+				result.warnings.append("%stime_sec 必须大于 0" % prefix)
 			elif chart.duration_sec > 0.0 and prop.time_sec > chart.duration_sec:
-				result.errors.append("%stime_sec 超出谱面时长" % prefix)
-		prop.lane = _integer(fields, "lane", prefix, result)
-		if prop.lane < -1 or prop.lane > 1:
-			result.errors.append("%slane 必须为 -1/0/1" % prefix)
+				result.warnings.append("%stime_sec 超出谱面时长" % prefix)
+		prop.time_sec = _clamp_time(prop.time_sec, chart.duration_sec)
+		prop.lane = _integer(fields, "lane", prefix, result, 0)
+		if absf(float(prop.lane)) > chart.rail_sequence.MAX_LANE:
+			result.warnings.append("%slane 超出车道范围" % prefix)
+			prop.lane = clampi(prop.lane, chart.rail_sequence.MIN_LANE, chart.rail_sequence.MAX_LANE)
 		prop.rail_section = str(fields.get("rail_section", ""))
 		prop.prop_type = _nonempty_string(fields, "prop_type", prefix, result)
-		if not prop.prop_type.is_empty() and prop.prop_type not in Chart.VALID_TRACK_PROP_TYPES:
-			result.errors.append("%sprop_type 必须为 %s 之一" % [
+		if prop.prop_type not in Chart.VALID_TRACK_PROP_TYPES and prop.prop_type not in ["mirror_return_opaque", "mirror_return_translucent"]:
+			result.warnings.append("%sprop_type 必须为 %s 之一" % [
 				prefix, "/".join(Chart.VALID_TRACK_PROP_TYPES)
 			])
+			continue
 		if fields.has("hit_score_delta"):
-			prop.hit_score_delta = _integer(fields, "hit_score_delta", prefix, result)
+			prop.hit_score_delta = _integer(fields, "hit_score_delta", prefix, result, Chart.default_prop_hit_score(prop.prop_type))
 		else:
 			prop.hit_score_delta = Chart.default_prop_hit_score(prop.prop_type)
 		if fields.has("miss_score_delta"):
-			prop.miss_score_delta = _integer(fields, "miss_score_delta", prefix, result)
+			prop.miss_score_delta = _integer(fields, "miss_score_delta", prefix, result, 0)
 		else:
 			prop.miss_score_delta = 0
 		if fields.has("shatterable"):
@@ -522,14 +555,18 @@ static func _parse_track_props(raw: Variant, chart: Chart, result: LoadResult) -
 		if fields.has("mirror_dir"):
 			prop.mirror_dir = _nonempty_string(fields, "mirror_dir", prefix, result).to_lower()
 			if not prop.mirror_dir.is_empty() and prop.mirror_dir not in Chart.VALID_MIRROR_DIRS:
-				result.errors.append("%smirror_dir 必须为 left 或 right" % prefix)
+				result.warnings.append("%smirror_dir 必须为 left 或 right" % prefix)
 		else:
 			prop.mirror_dir = "left"
 		if fields.has("mirror_accept"):
 			prop.mirror_accept = _nonempty_string(fields, "mirror_accept", prefix, result).to_lower()
 			if not prop.mirror_accept.is_empty() and prop.mirror_accept not in Chart.VALID_MIRROR_ACCEPTS:
-				result.errors.append("%smirror_accept 必须为 entity 或 mirror" % prefix)
+				result.warnings.append("%smirror_accept 必须为 entity 或 mirror" % prefix)
 		else:
+			prop.mirror_accept = "entity"
+		if prop.mirror_dir not in Chart.VALID_MIRROR_DIRS:
+			prop.mirror_dir = "left"
+		if prop.mirror_accept not in Chart.VALID_MIRROR_ACCEPTS:
 			prop.mirror_accept = "entity"
 		if fields.has("pair_id"):
 			prop.pair_id = str(fields.get("pair_id", "")).strip_edges()
@@ -539,38 +576,35 @@ static func _parse_track_props(raw: Variant, chart: Chart, result: LoadResult) -
 			if fields["ext"] is Dictionary:
 				prop.ext = (fields["ext"] as Dictionary).duplicate(true)
 			else:
-				result.errors.append("%sext 必须是对象" % prefix)
+				result.warnings.append("%sext 必须是对象" % prefix)
 		chart.track_props.append(prop)
 
 
 static func _parse_bound_events(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("bound_events 必须是数组")
+		result.warnings.append("bound_events 必须是数组")
 		return
 	var raw_list: Array = raw
 	var ids: Dictionary[String, bool] = {}
 	for index: int in range(raw_list.size()):
 		var prefix: String = "bound_events[%d]." % index
 		if not raw_list[index] is Dictionary:
-			result.errors.append("bound_events[%d] 必须是对象" % index)
+			result.warnings.append("bound_events[%d] 必须是对象" % index)
 			continue
 		var fields: Dictionary = raw_list[index]
 		var ev_id: String = _nonempty_string(fields, "id", prefix, result)
-		if not ev_id.is_empty():
-			if ids.has(ev_id):
-				result.errors.append("%sid 重复：%s" % [prefix, ev_id])
-			ids[ev_id] = true
+		ev_id = _unique_id(ev_id, "event", index, ids, result)
 		var trigger_time: float = _number(fields, "trigger_time_sec", prefix, result)
 		if is_finite(trigger_time) and trigger_time < 0.0:
-			result.errors.append("%strigger_time_sec 必须大于或等于 0" % prefix)
+			result.warnings.append("%strigger_time_sec 必须大于或等于 0" % prefix)
 		var duration_sec: float = 0.0
 		if fields.has("duration_sec"):
 			duration_sec = _number(fields, "duration_sec", prefix, result)
 			if is_finite(duration_sec) and duration_sec < 0.0:
-				result.errors.append("%sduration_sec 必须大于或等于 0" % prefix)
+				result.warnings.append("%sduration_sec 必须大于或等于 0" % prefix)
 		var return_mode: String = str(fields.get("end_return_mode", "continue")).strip_edges()
 		if return_mode not in Chart.VALID_EVENT_RETURN_MODES:
-			result.errors.append("%send_return_mode 必须为 %s 之一" % [
+			result.warnings.append("%send_return_mode 必须为 %s 之一" % [
 				prefix, "/".join(Chart.VALID_EVENT_RETURN_MODES)
 			])
 		var chart_slot: int = 0
@@ -582,69 +616,82 @@ static func _parse_bound_events(raw: Variant, chart: Chart, result: LoadResult) 
 		]:
 			if fields.has(bool_key):
 				_boolean(fields, bool_key, prefix, result)
-		var normalized := Chart.normalize_bound_event(fields, ev_id)
-		normalized["chart_slot"] = maxi(0, chart_slot)
+		var safe := fields.duplicate()
+		safe["id"] = ev_id
+		safe["trigger_time_sec"] = _clamp_time(trigger_time, chart.duration_sec)
+		safe["duration_sec"] = _clamp_time(duration_sec, 0.0)
+		if chart.duration_sec > 0.0:
+			var remaining := maxf(0.0, chart.duration_sec - float(safe.trigger_time_sec))
+			if trigger_time > chart.duration_sec or safe.duration_sec > remaining:
+				result.warnings.append("%s事件超出谱面时长" % prefix)
+			safe.duration_sec = minf(safe.duration_sec, remaining)
+		safe["chart_slot"] = maxi(0, chart_slot)
+		var normalized := Chart.normalize_bound_event(safe, ev_id)
 		chart.bound_events.append(normalized)
 
 
 static func _parse_dropoff_nodes(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("dropoff_nodes 必须是数组")
+		result.warnings.append("dropoff_nodes 必须是数组")
 		return
 	var raw_list: Array = raw
 	var ids: Dictionary[String, bool] = {}
 	for index: int in range(raw_list.size()):
 		var prefix: String = "dropoff_nodes[%d]." % index
 		if not raw_list[index] is Dictionary:
-			result.errors.append("dropoff_nodes[%d] 必须是对象" % index)
+			result.warnings.append("dropoff_nodes[%d] 必须是对象" % index)
 			continue
 		var fields: Dictionary = raw_list[index]
 		var node_id: String = _nonempty_string(fields, "id", prefix, result)
-		if not node_id.is_empty():
-			if ids.has(node_id):
-				result.errors.append("%sid 重复：%s" % [prefix, node_id])
-			ids[node_id] = true
+		node_id = _unique_id(node_id, "dropoff", index, ids, result)
 		var cue_beat: float = _number(fields, "cue_beat", prefix, result)
 		if is_finite(cue_beat) and cue_beat < 0.0:
-			result.errors.append("%scue_beat 必须大于或等于 0" % prefix)
+			result.warnings.append("%scue_beat 必须大于或等于 0" % prefix)
 		var target_beat: float = _number(fields, "target_beat", prefix, result)
 		if is_finite(cue_beat) and is_finite(target_beat) and target_beat < cue_beat:
-			result.errors.append("%starget_beat 必须大于或等于 cue_beat" % prefix)
+			result.warnings.append("%starget_beat 必须大于或等于 cue_beat" % prefix)
 		var direction: String = _nonempty_string(fields, "direction", prefix, result).to_lower()
 		if not direction.is_empty() and direction not in ["left", "right"]:
-			result.errors.append("%sdirection 必须为 left 或 right" % prefix)
+			result.warnings.append("%sdirection 必须为 left 或 right" % prefix)
 		if fields.has("station_light"):
 			_boolean(fields, "station_light", prefix, result)
-		chart.dropoff_nodes.append(Chart.normalize_dropoff_node(fields, node_id))
+		var safe := fields.duplicate()
+		var beat_limit := chart.duration_sec / chart.get_beat_sec()
+		safe["id"] = node_id
+		safe["cue_beat"] = _clamp_time(cue_beat, beat_limit)
+		safe["target_beat"] = _clamp_time(target_beat, beat_limit)
+		safe["duration_sec"] = _number(fields, "duration_sec", prefix, result, 0.0) if fields.has("duration_sec") else (1.0 if fields.get("node_type") == "blackout" else 0.0)
+		safe["platform_number"] = _integer(fields, "platform_number", prefix, result, 0) if fields.has("platform_number") else 0
+		chart.dropoff_nodes.append(Chart.normalize_dropoff_node(safe, node_id))
 
 
 static func _parse_home_turns(raw: Variant, chart: Chart, result: LoadResult) -> void:
 	if not raw is Array:
-		result.errors.append("home_turns 必须是数组")
+		result.warnings.append("home_turns 必须是数组")
 		return
 	var raw_list: Array = raw
 	var ids: Dictionary[String, bool] = {}
 	for index: int in range(raw_list.size()):
 		var prefix: String = "home_turns[%d]." % index
 		if not raw_list[index] is Dictionary:
-			result.errors.append("home_turns[%d] 必须是对象" % index)
+			result.warnings.append("home_turns[%d] 必须是对象" % index)
 			continue
 		var fields: Dictionary = raw_list[index]
 		var turn_id: String = _nonempty_string(fields, "id", prefix, result)
-		if not turn_id.is_empty():
-			if ids.has(turn_id):
-				result.errors.append("%sid 重复：%s" % [prefix, turn_id])
-			ids[turn_id] = true
+		turn_id = _unique_id(turn_id, "turn", index, ids, result)
 		var time_sec: float = _number(fields, "time_sec", prefix, result)
 		if is_finite(time_sec) and time_sec < 0.0:
-			result.errors.append("%stime_sec 必须大于或等于 0" % prefix)
+			result.warnings.append("%stime_sec 必须大于或等于 0" % prefix)
 		if fields.has("actor"):
 			var actor: String = _nonempty_string(fields, "actor", prefix, result).to_lower()
 			if not actor.is_empty() and actor not in Chart.VALID_HOME_TURN_ACTORS:
-				result.errors.append("%sactor 必须为 protagonist 或 player" % prefix)
+				result.warnings.append("%sactor 必须为 protagonist 或 player" % prefix)
 		if fields.has("locked_end"):
 			_boolean(fields, "locked_end", prefix, result)
-		chart.home_turns.append(Chart.normalize_home_turn(fields, turn_id))
+		var safe := fields.duplicate()
+		safe["id"] = turn_id
+		safe["time_sec"] = _clamp_time(time_sec, chart.duration_sec)
+		chart.home_turns.append(Chart.normalize_home_turn(safe, turn_id))
 
 
 static func _nonempty_string(
@@ -653,41 +700,66 @@ static func _nonempty_string(
 	var value: Variant = fields.get(key)
 	if value is String and not (value as String).strip_edges().is_empty():
 		return value
-	result.errors.append("%s%s 必须是非空字符串" % [prefix, key])
+	result.warnings.append("%s%s 必须是非空字符串" % [prefix, key])
 	return ""
 
 
-static func _number(fields: Dictionary, key: String, prefix: String, result: LoadResult) -> float:
+static func _number(fields: Dictionary, key: String, prefix: String, result: LoadResult, fallback: float = NAN) -> float:
 	var value: Variant = fields.get(key)
 	if (value is float or value is int) and is_finite(float(value)):
 		return float(value)
-	result.errors.append("%s%s 必须是有限数值" % [prefix, key])
-	return NAN
+	result.warnings.append("%s%s 必须是有限数值" % [prefix, key])
+	return fallback
 
 
-static func _integer(fields: Dictionary, key: String, prefix: String, result: LoadResult) -> int:
+static func _integer(fields: Dictionary, key: String, prefix: String, result: LoadResult, fallback: int = -1) -> int:
 	var value: Variant = fields.get(key)
 	if value is int:
 		return value
 	if value is float and value >= -9223372036854775808.0 \
 			and value < 9223372036854775808.0 and value == floorf(value):
 		return int(value)
-	result.errors.append("%s%s 必须是整数" % [prefix, key])
-	return -1
+	result.warnings.append("%s%s 必须是整数" % [prefix, key])
+	return fallback
 
 
 static func _nonnegative_int(
-	fields: Dictionary, key: String, prefix: String, result: LoadResult
+	fields: Dictionary, key: String, prefix: String, result: LoadResult, fallback: int = -1
 ) -> int:
 	var value: int = _integer(fields, key, prefix, result)
 	if value < 0:
-		result.errors.append("%s%s 必须大于或等于 0" % [prefix, key])
+		result.warnings.append("%s%s 必须大于或等于 0" % [prefix, key])
 	return value
 
 
-static func _boolean(fields: Dictionary, key: String, prefix: String, result: LoadResult) -> bool:
+static func _boolean(fields: Dictionary, key: String, prefix: String, result: LoadResult, fallback: bool = false) -> bool:
 	var value: Variant = fields.get(key)
 	if value is bool:
 		return value
-	result.errors.append("%s%s 必须是布尔值" % [prefix, key])
-	return false
+	result.warnings.append("%s%s 必须是布尔值" % [prefix, key])
+	return fallback
+
+
+static func _clamp_time(value: float, duration: float) -> float:
+	if not is_finite(value):
+		return 0.0
+	return clampf(value, 0.0, duration if duration > 0.0 else INF)
+
+
+static func _normalize_interval(segment: RefCounted, duration: float, prefix: String, result: LoadResult) -> bool:
+	if duration > 0.0 and segment.end_sec > duration:
+		result.warnings.append("%s轨道区间超出谱面时长" % prefix)
+	segment.start_sec = _clamp_time(segment.start_sec, duration)
+	segment.end_sec = _clamp_time(segment.end_sec, duration)
+	return segment.end_sec > segment.start_sec
+
+
+static func _unique_id(id: String, kind: String, index: int, used: Dictionary[String, bool], result: LoadResult) -> String:
+	if used.has(id):
+		result.warnings.append("%s[%d].id 重复：%s" % [kind, index, id])
+	if id.is_empty() or used.has(id):
+		id = "%s_%d" % [kind, index + 1]
+		while used.has(id):
+			id += "_"
+	used[id] = true
+	return id

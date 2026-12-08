@@ -5,7 +5,7 @@ signal mood_changed(mood: String)
 signal node_changed(node: Dictionary)
 
 const Progress = preload("res://scripts/core/progress_store.gd")
-const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const CHARACTERS_PER_SECOND := 32.0
 const DIALOGUE_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const DIALOGUE_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
@@ -44,8 +44,7 @@ var _history_scroll: ScrollContainer
 var _history_entries: VBoxContainer
 var _dialogue_panel: Panel
 var _dev_skip_hint: Label
-var _sfx_players: Dictionary = {}
-var _sfx_streams: Dictionary = {}
+var _typing_sfx: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -54,6 +53,10 @@ func _ready() -> void:
 	_apply_dialogue_font()
 	_load_reply_bubble_frames()
 	_build_ui()
+	visibility_changed.connect(func() -> void:
+		if not is_visible_in_tree():
+			_stop_typing_sfx()
+	)
 	set_process(false)
 
 
@@ -103,6 +106,7 @@ func _apply_dialogue_font() -> void:
 
 
 func open_episode(episode: Dictionary, animate: bool, phone_call: bool = true) -> void:
+	_stop_typing_sfx()
 	_episode = episode
 	animations_enabled = animate
 	auto_enabled = false
@@ -144,14 +148,11 @@ func advance() -> void:
 	if typing:
 		_finish_line()
 	elif not pages.is_empty():
-		_play_sfx("book_page2")
 		_next_page()
 	elif not _node.has("choices"):
 		if _node.has("next"):
-			_play_sfx("book_page2")
 			_show_node(_node["next"])
 		else:
-			_play_sfx("book_page2")
 			_end(_node.get("action", _episode["default_end_action"]))
 
 
@@ -276,9 +277,12 @@ func _next_page():
 	typing = animations_enabled
 	if not typing:
 		_finish_line()
+	else:
+		_start_typing_sfx()
 
 
 func _finish_line() -> void:
+	_stop_typing_sfx()
 	typing = false
 	_body.visible_characters = -1
 	_auto_time = 0.0
@@ -300,7 +304,7 @@ func _finish_line() -> void:
 
 
 func _choose(choice: Dictionary) -> void:
-	_play_sfx("book_page2")
+	_play_ui_click()
 	history.append({"speaker": "选择", "text": choice["label"]})
 	grab_focus()
 	_show_node(choice["next"])
@@ -309,6 +313,7 @@ func _choose(choice: Dictionary) -> void:
 func _end(action: String, completed: bool = true) -> void:
 	if not visible:
 		return
+	_stop_typing_sfx()
 	set_process(false)
 	hide()
 	_body.text = ""
@@ -321,6 +326,10 @@ func _end(action: String, completed: bool = true) -> void:
 func _toggle_history() -> void:
 	grab_focus()
 	_history_panel.visible = not _history_panel.visible
+	if _history_panel.visible:
+		_stop_typing_sfx()
+	elif typing:
+		_start_typing_sfx()
 	_choice_scroll.visible = not _history_panel.visible and not typing and _node.has("choices")
 	if not _history_panel.visible:
 		return
@@ -340,6 +349,7 @@ func _toggle_history() -> void:
 
 
 func _set_auto(enabled: bool) -> void:
+	_play_ui_click()
 	auto_enabled = enabled
 	_auto_time = 0.0
 	grab_focus()
@@ -350,6 +360,7 @@ func _on_panel_input(event: InputEvent) -> void:
 		accept_event()
 		grab_focus()
 		advance()
+		_play_ui_click()
 
 
 func _build_ui() -> void:
@@ -378,11 +389,19 @@ func _build_ui() -> void:
 	_auto = _button(dialogue_panel, "AutoButton", "自动", Rect2(340, 115, 0, 0))
 	_auto.toggle_mode = true
 	_auto.toggled.connect(_set_auto)
-	_button(dialogue_panel, "LogButton", "记录", Rect2(340, 115, 0, 0)).pressed.connect(_toggle_history)
-	_button(dialogue_panel, "SkipButton", "跳过", Rect2(340, 115, 0, 0)).pressed.connect(
-		func() -> void: _end(_episode["default_end_action"]))
+	_button(dialogue_panel, "LogButton", "记录", Rect2(340, 115, 0, 0)).pressed.connect(func() -> void:
+		_play_ui_click()
+		_toggle_history()
+	)
+	_button(dialogue_panel, "SkipButton", "跳过", Rect2(340, 115, 0, 0)).pressed.connect(func() -> void:
+		_play_ui_click()
+		skip_episode()
+	)
 	_close = _button(dialogue_panel, "CloseButton", "挂断", Rect2(340, 115, 0, 0))
-	_close.pressed.connect(hang_up)
+	_close.pressed.connect(func() -> void:
+		_play_ui_click()
+		hang_up()
+	)
 
 	_choice_scroll = _scroll(self, "ChoiceScroll", Rect2(380, 350, 580, 135))
 	_choices = VBoxContainer.new()
@@ -394,7 +413,10 @@ func _build_ui() -> void:
 
 	_history_panel = _panel("HistoryPanel", Rect2(250, 178, 823, 452), Color("#1d2a2afc"))
 	_history_title = _label(_history_panel, "HistoryTitle", "", Rect2(30, 20, 300, 46), 25)
-	_button(_history_panel, "CloseHistoryButton", "关闭记录", Rect2(659, 22, 135, 42)).pressed.connect(_toggle_history)
+	_button(_history_panel, "CloseHistoryButton", "关闭记录", Rect2(659, 22, 135, 42)).pressed.connect(func() -> void:
+		_play_ui_click()
+		_toggle_history()
+	)
 	_history_scroll = _scroll(_history_panel, "HistoryScroll", Rect2(31, 80, 760, 342))
 	_history_entries = VBoxContainer.new()
 	_history_entries.name = "HistoryEntries"
@@ -486,37 +508,20 @@ static func skin_button(button: Button) -> void:
 	button.add_theme_stylebox_override("focus", panel_skin(Color.TRANSPARENT, Color("#e8d4a0")))
 
 
-func _play_sfx(sfx_id: String, volume_db: float = -6.0) -> void:
-	if not is_inside_tree():
-		return
-	var stream: AudioStream = null
-	if _sfx_streams.has(sfx_id):
-		stream = _sfx_streams[sfx_id]
-	else:
-		var path := "res://assets/audio/sfx/%s.wav" % sfx_id
-		stream = AudioClockScript.load_audio_from_any_path(path)
-		if stream == null and ResourceLoader.exists(path, "AudioStream"):
-			stream = ResourceLoader.load(path, "AudioStream") as AudioStream
-		_sfx_streams[sfx_id] = stream
-	if stream == null:
-		return
-	var player: AudioStreamPlayer = _sfx_players.get(sfx_id)
-	if player == null or not is_instance_valid(player):
-		player = AudioStreamPlayer.new()
-		player.name = "DialogueSfx_%s" % sfx_id
-		add_child(player)
-		_sfx_players[sfx_id] = player
-	if AudioServer.get_bus_index("SFX") >= 0:
-		player.bus = "SFX"
-	player.stream = stream
-	player.volume_db = volume_db
-	player.play()
+func _play_ui_click() -> void:
+	Sfx.play(self, "ui_click_soft", false, 1.0, -6.0)
+
+
+func _start_typing_sfx() -> void:
+	_stop_typing_sfx()
+	_typing_sfx = Sfx.play(self, "dialogue_type", true, 1.5, -9.0)
+
+
+func _stop_typing_sfx() -> void:
+	if _typing_sfx != null:
+		Sfx.stop(_typing_sfx)
+	_typing_sfx = null
 
 
 func _exit_tree() -> void:
-	for player in _sfx_players.values():
-		if is_instance_valid(player):
-			player.stop()
-			player.stream = null
-	_sfx_players.clear()
-	_sfx_streams.clear()
+	_stop_typing_sfx()

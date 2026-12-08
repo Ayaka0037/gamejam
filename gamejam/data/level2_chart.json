@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "level_id": "level_2_monorail_dropoff",
-  "station_name": "单轨送客 · B2",
-  "chart_mode": "monorail_dropoff",
+  "level_id": "level_2_b2",
+  "station_name": "花园路 B2",
+  "chart_mode": "drive",
   "bgm_path": "res://assets/audio/bgm/level2_bgm.mp3",
   "audio_offset_sec": 0.0,
-  "duration_sec": 32.0,
+  "duration_sec": 76.5,
   "bpm": 120.0,
   "judgment_mode": "dual_match_direction_and_slot",
   "timing": {
@@ -27,173 +27,360 @@
     {
       "id": "seg_01",
       "start_sec": 0.0,
-      "end_sec": 32.0,
+      "end_sec": 76.5,
       "track_type": "straight",
       "metronome_enabled": false
     }
   ],
   "nodes": [],
   "track_props": [],
-  "dropoff_nodes": [
-    {
-      "id": "drop_01",
-      "node_type": "dropoff",
-      "passenger": "蓝衣乘客",
-      "station": "南侧站台",
-      "cue_beat": 2.0,
-      "target_beat": 4.0,
-      "direction": "left",
-      "expression": "happy",
-      "dialogue": "一号灯亮起，第一位乘客安全下车。",
-      "station_light": true,
-      "platform_number": 1,
-      "car_light_id": "car_1",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "dir_01",
-      "node_type": "backward",
-      "passenger": "",
-      "station": "",
-      "cue_beat": 6.0,
-      "target_beat": 8.0,
-      "direction": "left",
-      "expression": "",
-      "dialogue": "",
-      "station_light": false,
-      "platform_number": 0,
-      "car_light_id": "",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "drop_02",
-      "node_type": "dropoff",
-      "passenger": "帽檐乘客",
-      "station": "东侧站台",
-      "cue_beat": 10.0,
-      "target_beat": 12.0,
-      "direction": "right",
-      "expression": "surprise",
-      "dialogue": "倒车折返顺利停靠二号灯。",
-      "station_light": true,
-      "platform_number": 2,
-      "car_light_id": "car_2",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "dir_02",
-      "node_type": "forward",
-      "passenger": "",
-      "station": "",
-      "cue_beat": 14.0,
-      "target_beat": 16.0,
-      "direction": "right",
-      "expression": "",
-      "dialogue": "",
-      "station_light": false,
-      "platform_number": 0,
-      "car_light_id": "",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "drop_03",
-      "node_type": "dropoff",
-      "passenger": "夜班乘客",
-      "station": "北侧站台",
-      "cue_beat": 18.0,
-      "target_beat": 20.0,
-      "direction": "left",
-      "expression": "happy",
-      "dialogue": "三号灯点亮，准备进入黑屏转场。",
-      "station_light": true,
-      "platform_number": 3,
-      "car_light_id": "car_3",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "blk_01",
-      "node_type": "blackout",
-      "passenger": "",
-      "station": "",
-      "cue_beat": 24.0,
-      "target_beat": 24.0,
-      "direction": "left",
-      "expression": "",
-      "dialogue": "",
-      "station_light": false,
-      "platform_number": 0,
-      "car_light_id": "",
-      "duration_sec": 1.2,
-      "segment_light_order": "1,2,3"
-    },
-    {
-      "id": "drop_04",
-      "node_type": "dropoff",
-      "passenger": "新段乘客A",
-      "station": "中转站台",
-      "cue_beat": 28.0,
-      "target_beat": 30.0,
-      "direction": "right",
-      "expression": "happy",
-      "dialogue": "新段落一号灯重新点亮。",
-      "station_light": true,
-      "platform_number": 1,
-      "car_light_id": "car_1",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "dir_03",
-      "node_type": "backward",
-      "passenger": "",
-      "station": "",
-      "cue_beat": 32.0,
-      "target_beat": 34.0,
-      "direction": "left",
-      "expression": "",
-      "dialogue": "",
-      "station_light": false,
-      "platform_number": 0,
-      "car_light_id": "",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "drop_05",
-      "node_type": "dropoff",
-      "passenger": "新段乘客B",
-      "station": "终点站台",
-      "cue_beat": 36.0,
-      "target_beat": 38.0,
-      "direction": "left",
-      "expression": "normal",
-      "dialogue": "二号灯亮起，本段送客完成。",
-      "station_light": true,
-      "platform_number": 2,
-      "car_light_id": "car_2",
-      "duration_sec": 0.0,
-      "segment_light_order": ""
-    },
-    {
-      "id": "blk_02",
-      "node_type": "blackout",
-      "passenger": "",
-      "station": "",
-      "cue_beat": 44.0,
-      "target_beat": 44.0,
-      "direction": "left",
-      "expression": "",
-      "dialogue": "",
-      "station_light": false,
-      "platform_number": 0,
-      "car_light_id": "",
-      "duration_sec": 1.0,
-      "segment_light_order": "1,2"
-    }
-  ]
+  "rail_sequence": {
+    "map_authored": true,
+    "route_authored": true,
+    "sections": [
+      {
+        "start": 0,
+        "end": 20,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 20,
+        "end": 26,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 26,
+        "end": 40,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 40,
+        "end": 46,
+        "from": -1,
+        "to": -2,
+        "shape": "left"
+      },
+      {
+        "start": 46,
+        "end": 60,
+        "from": -2,
+        "to": -2,
+        "shape": "straight"
+      },
+      {
+        "start": 60,
+        "end": 66,
+        "from": -2,
+        "to": -1,
+        "shape": "right"
+      },
+      {
+        "start": 66,
+        "end": 80,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 80,
+        "end": 86,
+        "from": -1,
+        "to": 0,
+        "shape": "right"
+      },
+      {
+        "start": 86,
+        "end": 100,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 100,
+        "end": 106,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 106,
+        "end": 150,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 150,
+        "end": 156,
+        "from": -1,
+        "to": 0,
+        "shape": "right"
+      },
+      {
+        "start": 156,
+        "end": 170,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 170,
+        "end": 176,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 176,
+        "end": 190,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 190,
+        "end": 196,
+        "from": -1,
+        "to": -2,
+        "shape": "left"
+      },
+      {
+        "start": 196,
+        "end": 260,
+        "from": -2,
+        "to": -2,
+        "shape": "straight"
+      },
+      {
+        "start": 260,
+        "end": 266,
+        "from": -2,
+        "to": -1,
+        "shape": "right"
+      },
+      {
+        "start": 266,
+        "end": 280,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 280,
+        "end": 286,
+        "from": -1,
+        "to": 0,
+        "shape": "right"
+      },
+      {
+        "start": 286,
+        "end": 300,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 300,
+        "end": 306,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 306,
+        "end": 320,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 320,
+        "end": 326,
+        "from": -1,
+        "to": -2,
+        "shape": "left"
+      },
+      {
+        "start": 326,
+        "end": 340,
+        "from": -2,
+        "to": -2,
+        "shape": "straight"
+      },
+      {
+        "start": 340,
+        "end": 346,
+        "from": -2,
+        "to": -1,
+        "shape": "right"
+      },
+      {
+        "start": 346,
+        "end": 390,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 390,
+        "end": 396,
+        "from": -1,
+        "to": -2,
+        "shape": "left"
+      },
+      {
+        "start": 396,
+        "end": 410,
+        "from": -2,
+        "to": -2,
+        "shape": "straight"
+      },
+      {
+        "start": 410,
+        "end": 416,
+        "from": -2,
+        "to": -1,
+        "shape": "right"
+      },
+      {
+        "start": 416,
+        "end": 430,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 430,
+        "end": 436,
+        "from": -1,
+        "to": 0,
+        "shape": "right"
+      },
+      {
+        "start": 436,
+        "end": 500,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 500,
+        "end": 506,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 506,
+        "end": 520,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 520,
+        "end": 526,
+        "from": -1,
+        "to": -2,
+        "shape": "left"
+      },
+      {
+        "start": 526,
+        "end": 540,
+        "from": -2,
+        "to": -2,
+        "shape": "straight"
+      },
+      {
+        "start": 540,
+        "end": 546,
+        "from": -2,
+        "to": -1,
+        "shape": "right"
+      },
+      {
+        "start": 546,
+        "end": 560,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 560,
+        "end": 566,
+        "from": -1,
+        "to": 0,
+        "shape": "right"
+      },
+      {
+        "start": 566,
+        "end": 580,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 580,
+        "end": 586,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 586,
+        "end": 630,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 630,
+        "end": 636,
+        "from": -1,
+        "to": 0,
+        "shape": "right"
+      },
+      {
+        "start": 636,
+        "end": 650,
+        "from": 0,
+        "to": 0,
+        "shape": "straight"
+      },
+      {
+        "start": 650,
+        "end": 656,
+        "from": 0,
+        "to": -1,
+        "shape": "left"
+      },
+      {
+        "start": 656,
+        "end": 670,
+        "from": -1,
+        "to": -1,
+        "shape": "straight"
+      },
+      {
+        "start": 670,
+        "end": 676,
+        "from": -1,
+        "to": -2,
+        "shape": "left"
+      },
+      {
+        "start": 676,
+        "end": 765,
+        "from": -2,
+        "to": -2,
+        "shape": "straight"
+      }
+    ]
+  }
 }

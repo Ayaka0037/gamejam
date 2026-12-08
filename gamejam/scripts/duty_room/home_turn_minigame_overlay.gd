@@ -8,6 +8,7 @@ signal session_finished(result: Dictionary)
 
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const ProgressStoreScript = preload("res://scripts/core/progress_store.gd")
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
 
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
@@ -95,6 +96,7 @@ var _bubble_anim_time: float = 0.0
 var _bubble_frame_idx: int = -1
 var _active_dialogue_text: String = ""
 var _dialogue_visible_chars: float = 0.0
+var _dialogue_type_sfx: AudioStreamPlayer
 
 # 仅开发者/制作模式可见的制作器入口
 var _dev_editor_btn: Button
@@ -102,6 +104,8 @@ var _dev_editor_btn: Button
 # 运行时回合与交互状态
 var _initialized: bool = false
 var _session_active: bool = false
+const ResultTransition = preload("res://scripts/core/result_transition.gd")
+var _result_blackout: ResultTransition
 var _total_duration_sec: float = 48.0
 var _bpm: float = 120.0
 var _bgm_path: String = DEFAULT_BGM_PATH
@@ -191,6 +195,10 @@ func _ensure_initialized() -> void:
 	_setup_audio_clock()
 	_load_reply_bubble_frames()
 	_build_psd_stage_and_dialogue()
+	_result_blackout = ResultTransition.new()
+	_result_blackout.name = "ResultBlackout"
+	_result_blackout.z_index = 100
+	add_child(_result_blackout)
 	hide()
 	set_process(false)
 
@@ -310,13 +318,18 @@ func _build_psd_stage_and_dialogue() -> void:
 	_dev_editor_btn.size = Vector2(168.0, 32.0)
 	_dev_editor_btn.focus_mode = Control.FOCUS_NONE
 	_dev_editor_btn.add_theme_font_size_override("font_size", 14)
-	_dev_editor_btn.pressed.connect(toggle_timeline_editor)
+	_dev_editor_btn.pressed.connect(func() -> void:
+		_play_ui_click()
+		toggle_timeline_editor()
+	)
 	_dev_editor_btn.visible = false
 	add_child(_dev_editor_btn)
 
 
 func start_session(chart_data: Variant = null, audio_stream: AudioStream = null) -> void:
 	_ensure_initialized()
+	_result_blackout.cancel()
+	_stop_dialogue_type_sfx()
 	_session_active = false
 	_current_turn_index = -1
 	_completed_in_turn = 0
@@ -385,6 +398,9 @@ func _reset_session_timing() -> void:
 
 
 func stop_session() -> void:
+	if _result_blackout != null:
+		_result_blackout.cancel()
+	_stop_dialogue_type_sfx()
 	_session_active = false
 	_reset_session_timing()
 	_editor_playing = false
@@ -396,7 +412,7 @@ func stop_session() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or _result_blackout.visible:
 		return
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -422,7 +438,8 @@ func _process(delta: float) -> void:
 		_final_dialogue_wait_timer += delta
 		if final_line_revealed:
 			_final_dialogue_hold_timer += delta
-		if _final_dialogue_hold_timer >= FINAL_LINE_HOLD_SEC or _final_dialogue_wait_timer >= FINAL_LINE_TIMEOUT_SEC:
+		var line_done := _final_dialogue_hold_timer >= FINAL_LINE_HOLD_SEC or _final_dialogue_wait_timer >= FINAL_LINE_TIMEOUT_SEC
+		if line_done and _audio_clock.get_song_time_sec() >= _total_duration_sec:
 			_finish_session_now()
 		return
 
@@ -480,7 +497,7 @@ func _normalize_mode(raw: String) -> String:
 			return "click"
 
 
-func _enter_turn(turn_index: int, play_handoff_cue: bool) -> void:
+func _enter_turn(turn_index: int, _play_handoff_cue: bool) -> void:
 	if turn_index < 0 or turn_index >= _turns.size():
 		return
 	_current_turn_index = turn_index
@@ -492,9 +509,6 @@ func _enter_turn(turn_index: int, play_handoff_cue: bool) -> void:
 	_turn_locked_early = false
 	_dragging_sofa = false
 	_active_mode = _normalize_mode(str(turn.get("mode", "click")))
-
-	if play_handoff_cue:
-		_audio_clock.play_sfx("prop_good" if actor == "player" else "start")
 
 	if _stage_canvas != null:
 		_stage_canvas.queue_redraw()
@@ -520,7 +534,6 @@ func _update_protagonist_demo(local_t: float, span: float) -> void:
 		_completed_in_turn = _protagonist_next_demo_step + 1
 		_protagonist_next_demo_step += 1
 		_advance_mode_visual_step()
-		_audio_clock.play_sfx("lever")
 
 
 func _advance_mode_visual_step() -> void:
@@ -542,6 +555,7 @@ func _handle_stage_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			var mb := event as InputEventMouseButton
 			if mb.pressed:
+				_play_ui_click()
 				_dragging_sofa = true
 				_drag_start_pos = mb.position
 				_drag_current_pos = mb.position
@@ -560,6 +574,7 @@ func _handle_stage_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			_play_ui_click()
 			_complete_player_step()
 			accept_event()
 
@@ -570,7 +585,6 @@ func _complete_player_step() -> void:
 	_completed_in_turn += 1
 	_player_completed_steps += 1
 	_advance_mode_visual_step()
-	_audio_clock.play_sfx("hit")
 	if _completed_in_turn >= _current_turn_steps:
 		_turn_locked_early = true
 		_dragging_sofa = false
@@ -586,14 +600,12 @@ func _process_timeline_cues(song_time: float) -> void:
 			continue
 		if song_time >= float(cue.get("time_sec", 0.0)):
 			_fired_cue_ids[cid] = true
-			var sfx_name := str(cue.get("sfx", ""))
-			if not sfx_name.is_empty():
-				_audio_clock.play_sfx(sfx_name)
 
 
 func _finish_session_now() -> void:
 	if not _session_active:
 		return
+	_stop_dialogue_type_sfx()
 	_session_active = false
 	_reset_session_timing()
 	set_process(false)
@@ -616,8 +628,9 @@ func _finish_session_now() -> void:
 		"duration_sec": _total_duration_sec,
 		"turns_count": _turns.size(),
 	}
-	hide()
-	session_finished.emit(result)
+	_result_blackout.present(func() -> void:
+		hide()
+		session_finished.emit(result))
 
 
 # ==============================================================================
@@ -660,11 +673,14 @@ func _show_dialogue(cue: Dictionary) -> void:
 		if p_tex != null:
 			_dialogue_portrait.texture = p_tex
 	if target_text != _active_dialogue_text:
+		_stop_dialogue_type_sfx()
 		_active_dialogue_text = target_text
 		_dialogue_visible_chars = 0.0
 		if _dialogue_body_label != null:
 			_dialogue_body_label.text = target_text
 			_dialogue_body_label.visible_characters = 0
+		if not target_text.is_empty():
+			_start_dialogue_type_sfx()
 
 
 func _fallback_dialogue_for_current_turn() -> String:
@@ -689,6 +705,7 @@ func _update_dialogue_bubble_anim(delta: float) -> void:
 	if _dialogue_body_label != null and not _active_dialogue_text.is_empty():
 		_dialogue_visible_chars += delta * 36.0
 		if int(_dialogue_visible_chars) >= _active_dialogue_text.length():
+			_stop_dialogue_type_sfx()
 			_dialogue_body_label.visible_characters = -1
 		else:
 			_dialogue_body_label.visible_characters = int(_dialogue_visible_chars)
@@ -871,7 +888,10 @@ func _ensure_editor_ui() -> void:
 	_editor_snap_btn.text = "吸附0.5s"
 	_editor_snap_btn.button_pressed = _editor_snap_enabled
 	_editor_snap_btn.add_theme_font_size_override("font_size", 13)
-	_editor_snap_btn.toggled.connect(func(v: bool) -> void: _editor_snap_enabled = v)
+	_editor_snap_btn.toggled.connect(func(v: bool) -> void:
+		_play_ui_click()
+		_editor_snap_enabled = v
+	)
 	top.add_child(_editor_snap_btn)
 
 	var del_btn := _make_editor_btn("删除选中", Color("#6b3333"))
@@ -965,6 +985,7 @@ func _ensure_editor_ui() -> void:
 			p_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			p_btn.expand_icon = true
 		p_btn.set_meta("portrait_path", p_path)
+		p_btn.pressed.connect(_play_ui_click)
 		p_btn.pressed.connect(_on_editor_portrait_picked.bind(p_path))
 		p_grid.add_child(p_btn)
 		_prop_portrait_buttons.append(p_btn)
@@ -1009,7 +1030,7 @@ func _ensure_editor_ui() -> void:
 	_prop_cue_type_btn.pressed.connect(_on_cycle_cue_type)
 	_prop_cue_box.add_child(_prop_cue_type_btn)
 
-	_prop_cue_sfx_btn = _make_editor_btn("音效：hit", Color("#36594f"))
+	_prop_cue_sfx_btn = _make_editor_btn("音效：ui_click_soft", Color("#36594f"))
 	_prop_cue_sfx_btn.pressed.connect(_on_cycle_cue_sfx)
 	_prop_cue_box.add_child(_prop_cue_sfx_btn)
 
@@ -1035,6 +1056,7 @@ func _make_editor_btn(caption: String, bg_col: Color) -> Button:
 	sb.content_margin_top = 4.0
 	sb.content_margin_bottom = 4.0
 	btn.add_theme_stylebox_override("normal", sb)
+	btn.pressed.connect(_play_ui_click)
 	return btn
 
 
@@ -1111,7 +1133,7 @@ func _on_editor_add_item(track: int, at_sec: float) -> void:
 			"id": "cue_%d" % (_editor_cues.size() + 1),
 			"time_sec": t,
 			"type": "sfx",
-			"sfx": "hit",
+			"sfx": "ui_click_soft",
 			"text": "节拍提示",
 		}
 		_editor_cues.append(cue)
@@ -1198,8 +1220,8 @@ func _on_cycle_cue_type() -> void:
 func _on_cycle_cue_sfx() -> void:
 	if _editor_sel_track != 2 or _editor_sel_idx < 0 or _editor_sel_idx >= _editor_cues.size():
 		return
-	var sfx_list := ["hit", "lever", "start", "prop_good"]
-	var cur := str(_editor_cues[_editor_sel_idx].get("sfx", "hit"))
+	var sfx_list := ["ui_click_soft", "sfx_result_popup", "sfx_lever_switch", "light_fx", "start"]
+	var cur := str(_editor_cues[_editor_sel_idx].get("sfx", "ui_click_soft"))
 	_editor_cues[_editor_sel_idx]["sfx"] = sfx_list[(sfx_list.find(cur) + 1) % sfx_list.size()]
 	_sync_editor_inspector()
 
@@ -1263,7 +1285,7 @@ func _sync_editor_inspector() -> void:
 	elif _prop_cue_box.visible:
 		var c: Dictionary = _editor_cues[_editor_sel_idx]
 		_prop_cue_type_btn.text = "类型：%s" % str(c.get("type", "sfx"))
-		_prop_cue_sfx_btn.text = "音效：%s" % str(c.get("sfx", "hit"))
+		_prop_cue_sfx_btn.text = "音效：%s" % str(c.get("sfx", "ui_click_soft"))
 
 
 func _refresh_editor_canvas() -> void:
@@ -1567,7 +1589,7 @@ func _parse_timeline_cues(raw: Variant) -> Array[Dictionary]:
 			"id": str(d.get("id", "cue_%d" % (i + 1))),
 			"time_sec": maxf(0.0, float(d.get("time_sec", 0.0))),
 			"type": str(d.get("type", "sfx")),
-			"sfx": str(d.get("sfx", "hit")),
+			"sfx": str(d.get("sfx", "ui_click_soft")),
 			"text": str(d.get("text", "")),
 		})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time_sec"]) < float(b["time_sec"]))
@@ -1598,3 +1620,22 @@ func _load_any_tex(res_path: String) -> Texture2D:
 				tex = ImageTexture.create_from_image(img)
 	_portrait_cache[res_path] = tex
 	return tex
+
+
+func _play_ui_click() -> void:
+	Sfx.play(self, "ui_click_soft", false, 1.0, -6.0)
+
+
+func _start_dialogue_type_sfx() -> void:
+	_stop_dialogue_type_sfx()
+	_dialogue_type_sfx = Sfx.play(self, "dialogue_type", true, 1.5, -9.0)
+
+
+func _stop_dialogue_type_sfx() -> void:
+	if _dialogue_type_sfx != null:
+		Sfx.stop(_dialogue_type_sfx)
+	_dialogue_type_sfx = null
+
+
+func _exit_tree() -> void:
+	_stop_dialogue_type_sfx()

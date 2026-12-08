@@ -119,13 +119,13 @@ func _check_chart() -> Chart:
 	second["direction"] = "up"
 	second["target_slot"] = 5
 	var invalid: ChartReader.LoadResult = ChartReader.parse_dict(raw)
-	_check(not invalid.ok and invalid.data == null, "拒绝非法谱面字典")
+	_check(invalid.ok and invalid.data != null, "读取含局部异常节点的谱面")
 	for field: String in ["time_sec", "direction", "target_slot"]:
-		_check(_contains_error(invalid.errors, "nodes[1]." + field), "谱面报错定位 %s" % field)
+		_check(_contains_error(invalid.warnings, "nodes[1]." + field), "谱面提示定位 %s" % field)
 
 	second["target_slot"] = 1.5
 	invalid = ChartReader.parse_dict(raw)
-	_check(_contains_error(invalid.errors, "nodes[1].target_slot 必须是整数"), "拒绝分数槽位")
+	_check(invalid.ok and _contains_error(invalid.warnings, "nodes[1].target_slot 必须是整数"), "提示分数槽位并使用默认槽位")
 	return chart
 
 

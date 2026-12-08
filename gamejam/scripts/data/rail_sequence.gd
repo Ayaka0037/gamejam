@@ -32,107 +32,61 @@ var modes: Array[Dictionary] = []
 var grass_ranges: Array[Dictionary] = []
 var slots_per_beat := 1.0
 var _route_cache: Dictionary = {}
+var has_guide_hints := false
 
 
-func from_dict(raw: Variant) -> bool:
+func from_dict(raw: Variant, warnings: Array[String] = [], duration: float = 0.0) -> bool:
 	if not raw is Dictionary:
 		return false
-	for field: String in ["sections", "events", "cameras"]:
+	for field: String in ["sections", "events", "cameras", "modes"]:
 		var values: Variant = raw.get(field, [])
 		if not values is Array:
-			return false
-		var required: Array = []
-		match field:
-			"sections": required = ["start", "end", "from", "to"]
-			"events": required = ["show_tick", "pick_tick", "break_tick", "pick_lane", "break_lane"]
-			"cameras": required = ["time", "yaw", "pitch", "fov"]
-		for entry: Variant in values:
-			if not entry is Dictionary:
-				return false
-			for key: String in required:
-				var value: Variant = entry.get(key)
-				if not (value is int or value is float) or not is_finite(float(value)):
-					return false
-			if field == "events" and entry.has("cycle_sec"):
-				var period: Variant = entry.cycle_sec
-				if not (period is int or period is float) or not is_finite(float(period)) or period<0.4 or period>60.0:
-					return false
-			if field == "cameras":
-				for axis: String in ["pan_x", "pan_y"]:
-					var offset: Variant = entry.get(axis, 0.0)
-					if not (offset is int or offset is float) or not is_finite(float(offset)):
-						return false
-				var curves: Variant = entry.get("curves", {})
-				if not curves is Dictionary:
-					return false
-				for curve: Variant in curves.values():
-					if not curve is Dictionary:
-						return false
-					for handle: String in ["x1", "y1", "x2", "y2"]:
-						var value: Variant = curve.get(handle, 0)
-						if not (value is int or value is float) or not is_finite(float(value)):
-							return false
-				if entry.has("sprite_ops"):
-					var ops: Variant = entry.get("sprite_ops")
-					if not ops is Dictionary:
-						return false
-					if ops.has("offset"):
-						var off: Variant = ops.get("offset")
-						if not off is Array or off.size() != 2:
-							return false
-						for coord: Variant in off:
-							if not (coord is int or coord is float) or not is_finite(float(coord)):
-								return false
-			get(field).append(entry.duplicate(true))
+			warnings.append("%s 应为数组，已跳过。" % field)
+			continue
+		for index in values.size():
+			var entry: Variant = values[index]
+			var item := _parse_entry(field, entry, duration) if entry is Dictionary else {}
+			if item.is_empty():
+				warnings.append("%s[%d] 无效，已跳过。" % [field, index])
+				continue
+			if item != entry:
+				warnings.append("%s[%d] 已补齐缺省字段或调整越界值。" % [field, index])
+			get(field).append(item)
 	map_authored = raw.get("map_authored", not sections.is_empty()) == true
-	var movement: Variant = raw.get("speed_mps", SPEED)
-	if not (movement is int or movement is float) or not is_finite(float(movement)):
-		return false
-	speed_mps = clampf(float(movement), MIN_SPEED, MAX_SPEED)
+	speed_mps = clampf(_number(raw.get("speed_mps"), SPEED), MIN_SPEED, MAX_SPEED)
 	route_authored = raw.get("route_authored", false) == true
-	var start_lane: Variant = raw.get("route_start_lane", 0)
-	if not (start_lane is int or start_lane is float) or absf(float(start_lane)) > float(MAX_LANE):
-		return false
-	route_start_lane = int(start_lane)
+	route_start_lane = int(clampf(_number(raw.get("route_start_lane"), 0), MIN_LANE, MAX_LANE))
 	var choices: Variant = raw.get("route_choices", {})
-	if not choices is Dictionary:
-		return false
-	for key: Variant in choices:
-		if not key is String or not choices[key] is String:
-			return false
-	route_choices = choices.duplicate()
-	var intervals: Variant = raw.get("modes", [])
-	if not intervals is Array:
-		return false
-	for interval: Variant in intervals:
-		if not interval is Dictionary or interval.get("kind") not in ["free", "guided", "puzzle"]:
-			return false
-		var begin: Variant = interval.get("start")
-		var end: Variant = interval.get("end")
-		if not (begin is int or begin is float) or not (end is int or end is float):
-			return false
-		modes.append(interval.duplicate(true))
+	if choices is Dictionary:
+		for key: Variant in choices:
+			if key is String and choices[key] is String:
+				route_choices[key] = choices[key]
+			else:
+				warnings.append("路线引用格式无效，已跳过。")
+	else:
+		warnings.append("路线引用应为对象，已跳过。")
 	var raw_grass: Variant = raw.get("grass_ranges", [])
 	if not raw_grass is Array:
-		return false
+		warnings.append("杂草范围应为数组，已跳过。")
+		raw_grass = []
 	grass_ranges.clear()
 	for gr: Variant in raw_grass:
 		if not gr is Dictionary:
-			return false
-		var g_start: Variant = gr.get("start")
-		var g_end: Variant = gr.get("end")
-		if not (g_start is int or g_start is float) or not (g_end is int or g_end is float):
-			return false
-		if not is_finite(float(g_start)) or not is_finite(float(g_end)):
-			return false
-		var lg := snap_grass_gap(float(gr.get("left_gap", -3.5)))
-		var rg := snap_grass_gap(float(gr.get("right_gap", 3.5)))
+			warnings.append("无效的杂草范围，已跳过。")
+			continue
+		var g_start := _number(gr.get("start"), NAN)
+		var g_end := _number(gr.get("end"), NAN)
+		if not is_finite(g_start) or not is_finite(g_end):
+			warnings.append("无效的杂草范围时间，已跳过。")
+			continue
+		var lg := snap_grass_gap(_number(gr.get("left_gap"), -3.5))
+		var rg := snap_grass_gap(_number(gr.get("right_gap"), 3.5))
 		if rg < lg:
 			var tmp := lg
 			lg = rg
 			rg = tmp
-		var dens := clampf(float(gr.get("density", 1.0)), 0.25, 2.5)
-		var ref_lane := clampi(int(gr.get("camera_ref_lane", 0)), MIN_LANE, MAX_LANE)
+		var dens := clampf(_number(gr.get("density"), 1.0), 0.25, 2.5)
+		var ref_lane := int(clampf(_number(gr.get("camera_ref_lane"), 0), MIN_LANE, MAX_LANE))
 		grass_ranges.append({
 			"start": float(g_start),
 			"end": float(g_end),
@@ -147,12 +101,97 @@ func from_dict(raw: Variant) -> bool:
 			if not event.has("puzzle"):
 				event.puzzle = true
 	hide_chart = false
-	var speed: Variant = raw.get("slots_per_beat", 1.0)
-	if not (speed is int or speed is float) or not is_finite(float(speed)):
-		return false
-	slots_per_beat = clampf(float(speed), 0.25, 8.0)
+	slots_per_beat = clampf(_number(raw.get("slots_per_beat"), 1.0), 0.25, 8.0)
 	sort()
 	return true
+
+
+static func _number(value: Variant, fallback: float) -> float:
+	return float(value) if (value is int or value is float) and is_finite(float(value)) else fallback
+
+
+static func _parse_entry(field: String, entry: Dictionary, duration: float) -> Dictionary:
+	var item := entry.duplicate(true)
+	var limit := duration if duration > 0.0 else INF
+	match field:
+		"sections":
+			var start := _number(item.get("start"), -1)
+			var end := _number(item.get("end"), -1)
+			var from := _number(item.get("from"), 0)
+			var to := _number(item.get("to"), from)
+			if end <= 0 or maxf(0, start) >= end or start * STEP >= limit \
+					or absf(from) > MAX_LANE or absf(to) > MAX_LANE:
+				return {}
+			var exact := minf(_number(item.get("exact_end"), end * STEP), limit)
+			if exact <= maxf(0, start) * STEP:
+				return {}
+			item.start = int(maxf(0, start))
+			item.end = ceili(minf(end, limit / STEP) - 0.000001)
+			if item.has("exact_end") or exact < end * STEP:
+				item.exact_end = exact if absf(exact - item.end * STEP) < STEP else item.end * STEP
+			item.from = int(from)
+			item.to = int(to)
+			var default_shape := "left" if to < from else ("right" if to > from else "straight")
+			var shape: Variant = item.get("shape", default_shape)
+			if shape not in SHAPES or (shape == "straight" and from != to):
+				return {}
+			item.shape = shape
+			if item.has("guide_lead_sec"):
+				item.guide_lead_sec = _number(item.guide_lead_sec, -1)
+		"events":
+			for key: String in ["show_tick", "pick_tick", "break_tick"]:
+				item[key] = int(_number(item.get(key), -1))
+				if float(item[key]) * STEP > limit:
+					item[key] = -1
+			for key: String in ["show_lane", "pick_lane", "break_lane"]:
+				if key != "show_lane" or item.has(key):
+					item[key] = int(clampf(_number(item.get(key), 0), MIN_LANE, MAX_LANE))
+			if item.has("cycle_sec"):
+				item.cycle_sec = clampf(_number(item.cycle_sec, 2.0), 0.4, 60.0)
+			if item.has("piece"):
+				item.piece = int(clampf(_number(item.piece, 1), 1, 4))
+			if item.has("puzzle"):
+				item.puzzle = item.puzzle == true
+		"cameras":
+			for key: String in ["time", "yaw", "pitch", "fov"]:
+				item[key] = _number(item.get(key), NAN)
+				if not is_finite(item[key]):
+					return {}
+			item.time = clampf(item.time, 0, limit)
+			item.pitch = clampf(item.pitch, -85, 85)
+			item.fov = clampf(item.fov, 15, 100)
+			for axis: String in ["pan_x", "pan_y"]:
+				if item.has(axis):
+					item[axis] = _number(item[axis], 0)
+			if item.has("curves") and not item.curves is Dictionary:
+				item.erase("curves")
+			var curves: Dictionary = item.get("curves", {})
+			for channel: Variant in curves.keys():
+				if not curves[channel] is Dictionary:
+					curves.erase(channel)
+					continue
+				for handle: String in ["x1", "y1", "x2", "y2"]:
+					if curves[channel].has(handle):
+						curves[channel][handle] = _number(curves[channel][handle], 0)
+			if item.has("sprite_ops"):
+				if not item.sprite_ops is Dictionary:
+					item.erase("sprite_ops")
+				else:
+					var ops: Dictionary = item.sprite_ops
+					if ops.has("visible"):
+						ops.visible = int(clampf(_number(ops.visible, -1), -1, 1))
+					if ops.has("offset"):
+						var offset: Variant = ops.offset
+						if not offset is Array or offset.size() != 2:
+							ops.erase("offset")
+						else:
+							ops.offset = [_number(offset[0], 0), _number(offset[1], 0)]
+		"modes":
+			item.start = clampf(_number(item.get("start"), 0), 0, limit)
+			item.end = minf(_number(item.get("end"), 0), limit)
+			if item.end <= item.start or item.get("kind") not in ["free", "guided", "puzzle"]:
+				return {}
+	return item
 
 
 func to_dict() -> Dictionary:
@@ -171,6 +210,7 @@ func is_empty() -> bool:
 
 func sort() -> void:
 	_route_cache.clear()
+	has_guide_hints = sections.any(func(section: Dictionary) -> bool: return section.get("guide_hint") == true)
 	modes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
 	grass_ranges.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.start) < float(b.start))
 	sections.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -207,8 +247,8 @@ func outgoing(tick: int, lane: int) -> Array[Dictionary]:
 
 
 func break_section(event: Dictionary) -> Dictionary:
-	var tick := int(event.break_tick)
-	var lane := int(event.break_lane)
+	var tick := int(event.get("break_tick", -1))
+	var lane := int(event.get("break_lane", 0))
 	var id := str(event.get("break_section", ""))
 	for section: Dictionary in outgoing(tick, lane):
 		if id.is_empty() or id == section_id(section):
@@ -218,7 +258,7 @@ func break_section(event: Dictionary) -> Dictionary:
 
 func pick_section(event: Dictionary) -> Dictionary:
 	var id := str(event.get("pick_section", ""))
-	for section: Dictionary in outgoing(int(event.pick_tick), int(event.pick_lane)):
+	for section: Dictionary in outgoing(int(event.get("pick_tick", -1)), int(event.get("pick_lane", 0))):
 		if not turn_direction(section).is_empty() and (id.is_empty() or section_id(section) == id):
 			return section
 	return {}
@@ -383,6 +423,18 @@ func validation(duration: float) -> PackedStringArray:
 		for junction: String in route_choices:
 			if not sections.any(func(section: Dictionary) -> bool: return section_id(section) == route_choices[junction]):
 				issues.append("路线引用的轨段已删除，请重新选择该岔口。")
+		var cursor := 0
+		for entry: Dictionary in route_path(route_choices):
+			var section: Dictionary = entry.section
+			var tick := int(entry.at)
+			var key := junction_id(tick, int(section.from))
+			if tick > cursor:
+				issues.append("%.1f 秒的路线有断轨，运行时将在当前车道继续。" % (cursor * STEP))
+			if outgoing(tick, int(section.from)).size() > 1 and not route_choices.has(key):
+				issues.append("%.1f 秒的岔口未指定走向，运行时将沿可用轨道继续。" % (tick * STEP))
+			cursor = int(section.end)
+		if cursor * STEP < duration - STEP:
+			issues.append("所选路线未铺至曲尾，运行时将在当前车道继续。")
 	var successful := {}
 	for event: Dictionary in events:
 		successful[int(event.break_tick)] = "hit"
@@ -565,8 +617,6 @@ func route_section(time: float, decisions: Dictionary, start_lane: int = 9) -> D
 		var entry: Dictionary = path[low - 1]
 		if tick < int(entry.section.end):
 			return entry.section
-		if route_authored and low == path.size():
-			return entry.section
 		lane = int(entry.section.to)
 	return {"start":tick, "end":tick + 1, "from":lane, "to":lane, "shape":"straight"}
 
@@ -588,8 +638,6 @@ func route_path(decisions: Dictionary, start_lane: int = 9) -> Array[Dictionary]
 			if not existing.is_empty():
 				choices.append(existing)
 		if choices.is_empty():
-			if route_authored:
-				break
 			var next := -1
 			for section: Dictionary in sections:
 				if int(section.from) == lane and int(section.start) > at:
@@ -601,18 +649,17 @@ func route_path(decisions: Dictionary, start_lane: int = 9) -> Array[Dictionary]
 			continue
 		var selected: Dictionary = choices[0]
 		if route_authored:
+			for option: Dictionary in choices:
+				if option.shape == "straight" and not is_decorative(option):
+					selected = option
+					break
 			var branch := junction_id(at, lane)
 			var preferred := str(decisions.get(branch, route_choices.get(branch, "")))
 			if not preferred.is_empty():
-				selected = {}
 				for option: Dictionary in choices:
 					if section_id(option) == preferred:
 						selected = option
 						break
-				if selected.is_empty():
-					break
-			elif choices.size() > 1:
-				break
 		for event: Dictionary in complete:
 			if not route_authored and int(event.pick_tick) == at and int(event.pick_lane) == lane:
 				var pick := pick_section(event)

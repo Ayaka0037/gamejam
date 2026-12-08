@@ -377,6 +377,26 @@ func reset(chart: Chart = null) -> void:
 	_update_segment_label()
 
 
+func seek_to_start(time_sec: float, chart: Chart) -> void:
+	train_pos_sec = time_sec
+	var beat_sec := chart.get_beat_sec()
+	var latest_direction_sec := -1.0
+	for item: Dictionary in chart.dropoff_nodes:
+		var target_sec := float(item.get("target_beat", 0.0)) * beat_sec
+		if target_sec >= time_sec:
+			continue
+		resolved_ids[str(item.get("id", ""))] = "skipped"
+		var kind := str(item.get("node_type", "dropoff"))
+		if kind in ["forward", "backward"] and target_sec >= latest_direction_sec:
+			latest_direction_sec = target_sec
+			train_direction = 1 if kind == "forward" else -1
+	current_segment_index = _segment_for_beat(time_sec / beat_sec)
+	segment_light_order.assign(_segments_cache[current_segment_index].get("order", []))
+	_rebuild_platform_lights_ui(chart)
+	_update_segment_label()
+	_update_note_visuals(time_sec, chart)
+
+
 func _parse_light_order(order_str: String) -> Array[int]:
 	var out: Array[int] = []
 	for part: String in order_str.split(",", false):
@@ -549,6 +569,8 @@ func tick(song_time: float, delta: float, chart: Chart, world_view: Node, judge_
 		if str(item.get("node_type", "dropoff")) != "blackout":
 			continue
 		var nid := str(item.get("id", ""))
+		if resolved_ids.get(nid) == "skipped":
+			continue
 		var t_start := float(item.get("target_beat", 0.0)) * beat_sec
 		var dur := maxf(0.1, float(item.get("duration_sec", 1.0)))
 		var t_end := t_start + dur
@@ -740,6 +762,8 @@ func sync_stage(_song_time: float, chart: Chart, world_view: Node) -> void:
 		if seg_idx != current_segment_index:
 			continue
 		var nid := str(item.get("id", ""))
+		if resolved_ids.get(nid) == "skipped":
+			continue
 		var target_t := target_beat * beat_sec
 		var side := -1 if str(item.get("direction", "left")) == "left" else 1
 		var st_name := str(item.get("station", ""))

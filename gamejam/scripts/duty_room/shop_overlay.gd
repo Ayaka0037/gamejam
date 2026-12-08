@@ -4,6 +4,7 @@ signal espresso_activated
 signal backdrop_covered
 
 const Progress = preload("res://scripts/core/progress_store.gd")
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const SHOP_FONT_PATH := "res://assets/fonts/SumrSans.ttf"
 const V2_DIR := "res://assets/paint_v2/"
 const GRAYSCALE_SHADER_CODE := """
@@ -44,11 +45,11 @@ var _confirm_yes_cb: Callable
 var _item_visuals: Dictionary = {}
 var _item_tags: Dictionary = {}
 var _item_buttons: Dictionary = {}
-var _celestial_owned := false
 var _slide_tween: Tween
 var _closing := false
 var _elapsed: float = 0.0
 var _hovered_item: String = ""
+var _shop_light_sfx: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -144,7 +145,10 @@ func _build_ui() -> void:
 	dim.flat = true
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		dim.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-	dim.pressed.connect(close_animated)
+	dim.pressed.connect(func() -> void:
+		_play_ui_click()
+		close_animated()
+	)
 	add_child(dim)
 
 	_drawer = Control.new()
@@ -186,7 +190,10 @@ func _build_ui() -> void:
 	_shop_sign.pivot_offset = Vector2(56, 22)
 	_shop_sign.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_shop_sign.tooltip_text = "收起兑换柜"
-	_shop_sign.pressed.connect(close_animated)
+	_shop_sign.pressed.connect(func() -> void:
+		_play_ui_click()
+		close_animated()
+	)
 	_drawer.add_child(_shop_sign)
 
 	# 6 个货架道具点击与悬停热区（日心游记不在商店显示）
@@ -286,6 +293,7 @@ func _build_confirm_modal() -> void:
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		yes_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	yes_btn.pressed.connect(func() -> void:
+		_play_ui_click()
 		_confirm_root.hide()
 		if _confirm_yes_cb.is_valid():
 			_confirm_yes_cb.call()
@@ -298,12 +306,16 @@ func _build_confirm_modal() -> void:
 	no_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		no_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-	no_btn.pressed.connect(_confirm_root.hide)
+	no_btn.pressed.connect(func() -> void:
+		_play_ui_click()
+		_confirm_root.hide()
+	)
 	_confirm_root.add_child(no_btn)
 
 
 func _on_visibility_changed() -> void:
 	if visible:
+		_start_shop_light_sfx()
 		_closing = false
 		_hovered_item = ""
 		_confirm_root.hide()
@@ -311,6 +323,8 @@ func _on_visibility_changed() -> void:
 		_toast_panel.hide()
 		refresh_shop()
 		_animate_drawer(true)
+	else:
+		_stop_shop_light_sfx()
 
 
 func _animate_drawer(opening: bool) -> void:
@@ -348,6 +362,7 @@ func close_shop() -> void:
 func close_animated() -> void:
 	if not visible or _closing:
 		return
+	_stop_shop_light_sfx()
 	_closing = true
 	_hovered_item = ""
 	_confirm_root.hide()
@@ -360,8 +375,8 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	_elapsed += delta
-	# 天体接收器模型底部呼吸光效（缓慢亮灭；已购灰显时关闭）
-	if _glow1 != null and _glow2 != null and not _celestial_owned:
+	# 天体接收器模型底部呼吸光效（购买后仍保持彩色与呼吸光）
+	if _glow1 != null and _glow2 != null:
 		_glow1.modulate.a = 0.22 + 0.34 * (0.5 + 0.5 * sin(_elapsed * 1.45))
 		_glow2.modulate.a = 0.28 + 0.42 * (0.5 + 0.5 * sin(_elapsed * 1.45 + 1.1))
 	# 悬停商品介绍框随鼠标在商品旁轻微平滑位移
@@ -411,16 +426,15 @@ func _compute_desc_target_pos(item_id: String) -> Vector2:
 func refresh_shop() -> void:
 	var progress := Progress.load_progress()
 	var owned: Array = progress.get("owned_items", [])
-	_celestial_owned = owned.has(Progress.ITEM_CELESTIAL_RECEIVER)
 	if _glow1 != null:
-		_glow1.visible = not _celestial_owned
+		_glow1.visible = true
 	if _glow2 != null:
-		_glow2.visible = not _celestial_owned
+		_glow2.visible = true
 
 	for item_id: String in _item_visuals:
 		var is_owned := owned.has(item_id)
 		var vis: TextureRect = _item_visuals[item_id]
-		vis.material = _gray_material if is_owned else null
+		vis.material = _gray_material if is_owned and item_id != Progress.ITEM_CELESTIAL_RECEIVER else null
 		if _item_tags.has(item_id):
 			var tag: TextureRect = _item_tags[item_id]
 			tag.visible = not is_owned
@@ -495,6 +509,10 @@ func _on_item_clicked(item_id: String) -> void:
 	var item := Progress.get_shop_item(item_id)
 	if item.is_empty():
 		return
+	if item_id == Progress.ITEM_CELESTIAL_RECEIVER:
+		_restart_shop_light_sfx()
+	else:
+		_play_ui_click()
 	if Progress.has_item(item_id):
 		if item_id == Progress.ITEM_ESPRESSO:
 			if not Progress.is_espresso_used():
@@ -538,3 +556,30 @@ func _on_show_unlock_code() -> void:
 		_show_toast("本存档制谱器已永久解锁（代码：%s）。\n到列车页按 F2 即可进入。" % code)
 	else:
 		_show_toast("到列车页按 F2，输入代码：%s，就可以永久解锁制谱器。" % code)
+
+
+func _play_ui_click() -> void:
+	Sfx.play(self, "ui_click_soft", false, 1.0, -6.0)
+
+
+func _start_shop_light_sfx() -> void:
+	_stop_shop_light_sfx()
+	_shop_light_sfx = Sfx.play(self, "light_fx", true, 1.0, -10.0)
+
+
+func _restart_shop_light_sfx() -> void:
+	if _shop_light_sfx != null and is_instance_valid(_shop_light_sfx):
+		_shop_light_sfx.stop()
+		_shop_light_sfx.play()
+	else:
+		_start_shop_light_sfx()
+
+
+func _stop_shop_light_sfx() -> void:
+	if _shop_light_sfx != null:
+		Sfx.stop(_shop_light_sfx)
+	_shop_light_sfx = null
+
+
+func _exit_tree() -> void:
+	_stop_shop_light_sfx()

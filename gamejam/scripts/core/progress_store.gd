@@ -494,6 +494,14 @@ static func _normalize_dialogue_records(value: Variant) -> Dictionary:
 	return out
 
 
+static func has_chapter_grade(chapter: int, slot: int = 0) -> bool:
+	var state: Variant = load_progress(slot).get("chapter_states", {}).get("chapter_%d" % chapter)
+	if not state is Dictionary:
+		return false
+	var grade: Variant = state.get("last_grade")
+	return grade is String and not grade.strip_edges().is_empty()
+
+
 static func complete_chapter(level_slot: int, score: int = 0, options: Dictionary = {}) -> Dictionary:
 	var slot := int(options.get("slot", -1))
 	var progress := load_progress(slot)

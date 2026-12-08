@@ -77,6 +77,10 @@ var _to: OptionButton
 var _shape: OptionButton
 var _section_list: OptionButton
 var _decorative_toggle: CheckBox
+var _mirror_sync: CheckBox
+var _mirror_fill: Button
+var _guide_hint: CheckBox
+var _guide_lead: SpinBox
 var _section: Dictionary = {}
 var _bind_prop: OptionButton
 var _prop_id := ""
@@ -187,6 +191,8 @@ func _apply_chart_mode_visibility() -> void:
 			_keep_branch.set_pressed_no_signal(false)
 	if _decorative_toggle != null:
 		_decorative_toggle.visible = not is_dropoff
+		_mirror_sync.visible = not is_dropoff
+		_mirror_fill.visible = not is_dropoff
 	if _from != null:
 		_from.disabled = is_dropoff
 		if is_dropoff:
@@ -307,7 +313,7 @@ func update_playhead(value: float) -> void:
 func preview_connections() -> Dictionary:
 	var connected := {}
 	if preview_connected and chart != null:
-		for event: Dictionary in chart.rail_sequence.events:
+		for event: Dictionary in chart.rail_sequence.active_events():
 			var tick := int(event.break_tick)
 			if tick * Sequence.STEP <= time + 0.000001:
 				connected[tick] = "hit"
@@ -400,7 +406,7 @@ func refresh() -> void:
 	_refresh_key_list(sequence)
 	var issues: PackedStringArray = chart.validate_rail_sequence(duration)
 	_status.text = issues[0] if not issues.is_empty() else ""
-	if _page == 1 and _status.text.is_empty() and not _event.is_empty() and _event.has("show_tick") and _event.has("break_tick") and _event.has("pick_tick"):
+	if _page == 1 and _status.text.is_empty() and sequence.valid_event(_event):
 		var slot: int = sequence.target_slot(slot_order, _event)
 		var intervals: Array[Vector2] = sequence.hit_intervals(_event, chart.get_beat_sec(), chart.timing.judge_window_sec, slot)
 		var ranges := PackedStringArray()
@@ -484,7 +490,12 @@ func _build_track(pane: Control) -> void:
 	all.toggled.connect(func(value: bool) -> void:
 		full_map = value
 		page_changed.emit())
-	_label(pane, "暂停后双击行车点，选择向左或向右。")
+	_mirror_sync = CheckBox.new()
+	_mirror_sync.text = "镜像同步制轨"
+	_mirror_sync.tooltip_text = "从镜子门区间起铺时沿分裂门车道对称，其余沿中线对称。"
+	framing.add_child(_mirror_sync)
+	_mirror_fill = _button_ref(framing, "按镜子门同步补全镜像轨", _fill_mirror_doors)
+	_label(pane, "双击行车点铺设弯道或直轨。")
 	var travel := _row(pane)
 	_label(travel, "列车速度 m/s")
 	_travel_speed = _spin(travel, Sequence.MIN_SPEED, Sequence.MAX_SPEED, 0.5, Sequence.SPEED)
@@ -532,6 +543,28 @@ func _build_track(pane: Control) -> void:
 			_section.erase("decorative")
 		_edit())
 	pane.add_child(_decorative_toggle)
+	var guide := _row(pane)
+	_guide_hint = CheckBox.new()
+	_guide_hint.text = "引导提示"
+	guide.add_child(_guide_hint)
+	_guide_hint.toggled.connect(func(enabled: bool) -> void:
+		if not _refreshing and not _section.is_empty():
+			if enabled:
+				_section["guide_hint"] = true
+			else:
+				_section.erase("guide_hint")
+			_edit())
+	_label(guide, "提前量(s)")
+	_guide_lead = _spin(guide, 0.0, 10.0, 0.05, 0.0)
+	_guide_lead.allow_greater = true
+	_guide_lead.tooltip_text = "0 使用谱面默认提前量。"
+	_guide_lead.value_changed.connect(func(value: float) -> void:
+		if not _refreshing and not _section.is_empty():
+			if value > 0.0:
+				_section["guide_lead_sec"] = value
+			else:
+				_section.erase("guide_lead_sec")
+			_edit())
 	var bindings := _row(pane)
 	_bind_prop = _options(bindings, [])
 	_bind_prop.item_selected.connect(func(index: int) -> void:
@@ -552,6 +585,10 @@ func _refresh_track_list(sequence: RefCounted) -> void:
 	if _decorative_toggle != null:
 		_decorative_toggle.disabled = _section.is_empty()
 		_decorative_toggle.set_pressed_no_signal(Sequence.is_decorative(_section))
+	_guide_hint.disabled = _section.is_empty()
+	_guide_hint.set_pressed_no_signal(_section.get("guide_hint", false) == true)
+	_guide_lead.editable = not _section.is_empty()
+	_guide_lead.set_value_no_signal(maxf(0.0, float(_section.get("guide_lead_sec", 0.0))))
 	_bind_prop.clear()
 	_bind_prop.add_item("选择轨道部件")
 	_bind_prop.set_item_metadata(0, "")
@@ -585,12 +622,14 @@ func _bind_selected_prop(use_section: bool) -> void:
 func _select_section(index: int) -> void:
 	if index <= 0:
 		_section = {}
+		refresh()
 		return
 	_section = chart.rail_sequence.sections[index - 1]
 	_from.select(clampi(int(_section.from), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
 	_to.select(clampi(int(_section.to), Sequence.MIN_LANE, Sequence.MAX_LANE) - Sequence.MIN_LANE)
 	_shape.select(Sequence.SHAPES.find(_section.shape))
 	_length.value = (int(_section.end) - int(_section.start)) * Sequence.STEP
+	refresh()
 	seek.emit(int(_section.start) * Sequence.STEP, preview_lane)
 
 
@@ -608,6 +647,7 @@ func _lay() -> void:
 		_status.text = "轨形与起终车道不匹配。"
 		return
 	var next: Array[Dictionary] = []
+	var laid: Array[Dictionary] = []
 	var continued_target := false
 	for section: Dictionary in sequence.sections:
 		var a := int(section.start)
@@ -639,7 +679,8 @@ func _lay() -> void:
 						if target_tail == b and section.has("exact_end"):
 							cont["exact_end"] = section["exact_end"]
 						next.append(cont)
-					continued_target = true
+						laid.append(cont)
+						continued_target = true
 			else:
 				var tail := section.duplicate()
 				tail.start = end
@@ -648,6 +689,8 @@ func _lay() -> void:
 	next.append(_section)
 	sequence.sections = next
 	sequence.map_authored = true
+	laid.push_front(_section)
+	_sync_new_tracks(laid)
 	_edit()
 
 
@@ -1032,22 +1075,14 @@ func select_mode(index: int) -> void:
 
 
 func _save_mode() -> void:
-	var error := _commit_mode_draft()
-	if not error.is_empty():
-		_status.text = error
-		return
+	_commit_mode_draft()
 	_edit()
 
 
-func _commit_mode_draft() -> String:
+func _commit_mode_draft() -> void:
 	var modes: Array[Dictionary] = chart.rail_sequence.modes
 	var begin := _mode_start.value
 	var end := _mode_end.value
-	if end <= begin:
-		return "段落终点要晚于起点。"
-	for index in modes.size():
-		if index != _mode_index and begin < float(modes[index].end) and end > float(modes[index].start):
-			return "这段范围与其他段落重叠。"
 	var kind_str: String = SEGMENT_KINDS[clampi(_mode_kind.selected, 0, SEGMENT_KINDS.size() - 1)]
 	var item := {"start":begin, "end":end, "kind":kind_str}
 	if _mode_index >= 0:
@@ -1057,7 +1092,6 @@ func _commit_mode_draft() -> String:
 	chart.rail_sequence.sort()
 	_mode_index = modes.find(item)
 	_mode_dirty = false
-	return ""
 
 
 func _refresh_grass_ranges(sequence: RefCounted) -> void:
@@ -1244,16 +1278,18 @@ func _select_event(index: int) -> void:
 
 func _build_map_menu() -> void:
 	_map_menu = PopupMenu.new()
+	_map_menu.theme = theme
 	add_child(_map_menu)
 	for dir: int in [-1, 1]:
 		var submenu := PopupMenu.new()
+		submenu.theme = theme
 		submenu.name = "Left" if dir < 0 else "Right"
-		submenu.add_item("生成弯道，保留原延伸轨", 1)
-		submenu.add_item("生成弯道，移除原延伸轨", 0)
+		submenu.add_item("保留直轨作岔路", 1)
+		submenu.add_item("直轨改为弯道", 0)
 		submenu.id_pressed.connect(func(keep: int) -> void: _create_bend(_map_anchor, dir, keep == 1))
 		_map_menu.add_child(submenu)
-		_map_menu.add_submenu_node_item("车向左" if dir < 0 else "车向右", submenu)
-	_map_menu.add_item("填充直道", 100)
+		_map_menu.add_submenu_node_item("向左转" if dir < 0 else "向右转", submenu)
+	_map_menu.add_item("以当前节点为起始点制造直达终点的直轨道", 100)
 	_map_menu.id_pressed.connect(func(id: int) -> void:
 		if id == 100:
 			_fill_straight_tail(_map_anchor))
@@ -1273,116 +1309,219 @@ func _fill_straight_tail(point: Vector3) -> void:
 	if chart == null:
 		return
 	var seq: RefCounted = chart.rail_sequence
-	if duration <= 0.0:
-		_status.text = "曲尾没有足够空间填充直道。"
+	var tick := maxi(0, roundi(-point.z / seq.speed_mps / Sequence.STEP))
+	if tick * Sequence.STEP >= duration - 0.000001:
+		_status.text = "当前节点已到曲尾。"
 		return
-	# Rail sections start on whole ticks. Round the upper limit down to leave room for the tail.
-	var last_start_tick := floori(maxf(0.0, duration - Sequence.STEP) / Sequence.STEP + 0.000001)
-	var tick := clampi(roundi(-point.z / seq.speed_mps / Sequence.STEP), 0, last_start_tick)
-	var begin := tick * Sequence.STEP
-	if seq.sections.is_empty():
-		seq.make_single_track(duration)
-
-	var tail := {"start": tick, "end": maxi(tick + 1, ceili(duration / Sequence.STEP - 0.000001)),
-		"exact_end": duration, "from": 0, "to": 0, "shape": "straight"}
-	var replaced := {}
+	var lane := clampi(roundi(point.x / Sequence.LANE_WIDTH), Sequence.MIN_LANE, Sequence.MAX_LANE)
+	var tail := {"start": tick, "end": ceili(duration / Sequence.STEP - 0.000001),
+		"exact_end": duration, "from": lane, "to": lane, "shape": "straight"}
 	for section: Dictionary in seq.sections.duplicate():
-		if int(section.end) <= tick:
+		if int(section.from) != lane or int(section.end) <= tick:
+			continue
+		# Keep branches at this junction and curves entering it from other lanes.
+		if section.shape != "straight" and int(section.start) <= tick:
 			continue
 		var parts: Array[Dictionary] = []
 		if int(section.start) < tick:
 			parts.append(_slice_straight(section, int(section.start), tick))
-		if int(section.from) == 0:
-			parts.append(tail)
-		replaced[Sequence.section_id(section)] = true
+		parts.append(tail)
 		_replace_track(section, parts)
 		seq.sections.erase(tail)
-	if tick > 0 and not seq.sections.any(func(section: Dictionary) -> bool:
-		return int(section.end) == tick and int(section.to) == 0):
-		tail.entry = true
+	tail.entry = tick > 0 and not seq.sections.any(func(section: Dictionary) -> bool:
+		return int(section.end) == tick and int(section.to) == lane)
 	seq.sections.append(tail)
 	if tick == 0:
-		seq.route_start_lane = 0
-	for key: String in seq.route_choices.keys():
-		if replaced.has(seq.route_choices[key]) and not seq.sections.any(
-			func(section: Dictionary) -> bool: return Sequence.section_id(section) == seq.route_choices[key]):
-			seq.route_choices.erase(key)
+		seq.route_start_lane = lane
 	if seq.route_authored:
-		seq.route_choices[Sequence.junction_id(tick, 0)] = Sequence.section_id(tail)
-
-	# Keep groups whose original bend and gap are still present.
-	seq.sort()
-	for event: Dictionary in seq.events.duplicate():
-		if replaced.has(str(event.get("break_section", ""))) and int(event.break_tick) == tick and int(event.break_lane) == 0:
-			event.break_section = Sequence.section_id(tail)
-		if int(event.break_tick) >= tick and (seq.pick_section(event).is_empty() or seq.break_section(event).is_empty()):
-			seq.events.erase(event)
-			if _event == event:
-				_event = {}
-	for mode: Dictionary in seq.modes.duplicate():
-		if float(mode.start) >= begin:
-			seq.modes.erase(mode)
-		elif float(mode.end) > begin:
-			mode.end = begin
-	var guided := {"start": begin, "end": duration, "kind": "guided"}
-	seq.modes.append(guided)
+		seq.route_choices[Sequence.junction_id(tick, lane)] = Sequence.section_id(tail)
 	seq.map_authored = true
 	_section = tail
-	seq.sort()
-	select_mode(seq.modes.find(guided) + 1)
-	refresh()
-	_status.text = "已填充中线直道（引导段）至谱面末尾"
-	changed.emit()
+	_sync_new_tracks([tail])
+	_edit()
+	_status.text = "已从 %.1f 秒沿%s线铺至曲尾" % [tick * Sequence.STEP, Sequence.lane_label(lane)]
+	seek.emit(tick * Sequence.STEP, lane)
 
 
 func _create_bend(point: Vector3, direction: int, keep: bool) -> void:
+	if chart == null:
+		return
 	var seq: RefCounted = chart.rail_sequence
-	var tick := roundi(-point.z / chart.rail_sequence.speed_mps / Sequence.STEP)
+	var tick := maxi(0, roundi(-point.z / seq.speed_mps / Sequence.STEP))
 	var lane := clampi(roundi(point.x / Sequence.LANE_WIDTH), Sequence.MIN_LANE, Sequence.MAX_LANE)
 	var target := lane + direction
 	if absi(target) > Sequence.MAX_LANE:
 		_status.text = "已经在最外侧轨道，请选择向内转。"
 		return
-	var line: Dictionary = seq.section_at(tick, lane)
+	var shape := "left" if direction < 0 else "right"
+	var line: Dictionary = {}
+	for track: Dictionary in seq.sections:
+		if int(track.from) != lane or int(track.end) <= tick or int(track.start) > tick:
+			continue
+		if track.shape == "straight":
+			line = track
+		elif int(track.start) == tick and track.shape == shape:
+			_status.text = "此处已有同向弯道。"
+			return
+		elif int(track.start) < tick:
+			_status.text = "请在弯道的接头处铺轨。"
+			return
+	var last_tick := ceili(duration / Sequence.STEP - 0.000001)
 	if line.is_empty() and seq.sections.is_empty():
-		line = {"start":0, "end":floori(duration / Sequence.STEP), "from":lane, "to":lane, "shape":"straight"}
+		line = {"start": 0, "end": last_tick, "exact_end": duration, "from": lane, "to": lane, "shape": "straight"}
 		seq.route_start_lane = lane
 		seq.sections.append(line)
-	if line.is_empty() or line.shape != "straight":
-		_status.text = "请在直轨上的行车点生成弯道。"
-		return
-	if not seq.outgoing(tick, lane).filter(func(track: Dictionary) -> bool: return track.shape != "straight").is_empty():
-		_status.text = "这个入口已有弯道，可在路线页选择走向。"
-		return
-	var end := mini(int(line.end), tick + 7)
+	var end := mini(int(line.get("end", last_tick)), tick + 7)
 	if end <= tick:
 		_status.text = "曲尾没有足够空间放置弯道。"
 		return
-	var replacements: Array[Dictionary] = []
-	if int(line.start) < tick:
-		replacements.append(_slice_straight(line, int(line.start), tick))
-	if keep:
-		replacements.append(_slice_straight(line, tick, int(line.end)))
-	_replace_track(line, replacements)
-	var bend := {"start":tick, "end":end, "from":lane, "to":target, "shape":"left" if direction < 0 else "right"}
-	seq.sections.append(bend)
-	var junction := Sequence.junction_id(tick, lane)
-	if not keep and seq.route_choices.get(junction, "") == Sequence.section_id(line):
-		seq.route_choices[junction] = Sequence.section_id(bend)
-	if end < int(line.end) and seq.section_at(end, target).is_empty():
-		var tail := int(line.end)
+	var bend := {"start": tick, "end": end, "from": lane, "to": target, "shape": shape}
+	var laid: Array[Dictionary] = [bend]
+	var outgoing_end: int = end
+	if not line.is_empty():
+		var replacements: Array[Dictionary] = []
+		if int(line.start) < tick:
+			replacements.append(_slice_straight(line, int(line.start), tick))
+		if keep:
+			replacements.append(_slice_straight(line, tick, int(line.end)))
+		else:
+			replacements.append(bend)
+		_replace_track(line, replacements)
+		outgoing_end = int(line.end)
+		if end == outgoing_end and line.has("exact_end"):
+			bend["exact_end"] = line.exact_end
+	if not seq.sections.has(bend):
+		seq.sections.append(bend)
+	if not keep and seq.route_authored:
+		seq.route_choices[Sequence.junction_id(tick, lane)] = Sequence.section_id(bend)
+	if end < outgoing_end and seq.section_at(end, target).is_empty():
+		var tail := outgoing_end
 		for track: Dictionary in seq.sections:
 			if int(track.from) == target and int(track.start) > end:
 				tail = mini(tail, int(track.start))
 		if tail > end:
-			var cont := {"start":end,"end":tail,"from":target,"to":target,"shape":"straight"}
-			if tail == int(line.end) and line.has("exact_end"):
-				cont["exact_end"] = line["exact_end"]
+			var cont := {"start": end, "end": tail, "from": target, "to": target, "shape": "straight"}
+			if tail == outgoing_end and line.has("exact_end"):
+				cont["exact_end"] = line.exact_end
 			seq.sections.append(cont)
+			laid.append(cont)
 	seq.map_authored = true
 	_section = bend
+	_sync_new_tracks(laid)
 	_edit()
-	seek.emit(tick * Sequence.STEP, preview_lane)
+	seek.emit(tick * Sequence.STEP, lane)
+
+
+func _mirror_ranges() -> Array[Dictionary]:
+	var ranges: Array[Dictionary] = []
+	for interval: Dictionary in chart.mirror_intervals():
+		var split: RefCounted = interval.split
+		var closing: RefCounted = interval["return"]
+		if closing == null and not bool(split.ext.get("open_at_finish", false)):
+			continue
+		var stop: float = closing.time_sec if closing != null else duration
+		ranges.append({"start": ceili(split.time_sec / Sequence.STEP - 0.000001),
+			"end": floori(stop / Sequence.STEP + 0.000001), "axis": int(split.lane)})
+	return ranges
+
+
+func _sync_new_tracks(tracks: Array[Dictionary]) -> void:
+	if chart_mode != "drive":
+		return
+	var ranges := _mirror_ranges()
+	if _mirror_sync.button_pressed:
+		# Keep the axis at the operation's starting node for its full continuation.
+		var tick := int(tracks[0].start)
+		var axis := 0
+		for region: Dictionary in ranges:
+			if tick >= int(region.start) and tick < int(region.end):
+				axis = int(region.axis)
+				break
+		for source: Dictionary in tracks:
+			_reflect_track(source, {"start": source.start, "end": source.end, "axis": axis})
+		return
+	for source: Dictionary in tracks:
+		for region: Dictionary in ranges:
+			_reflect_track(source, region)
+
+
+func _fill_mirror_doors() -> void:
+	if chart == null:
+		return
+	var ranges := _mirror_ranges()
+	if ranges.is_empty():
+		_status.text = "请先放置配对的分裂门和回归门。"
+		return
+	var seq: RefCounted = chart.rail_sequence
+	var path: Array[Dictionary] = seq.route_path(seq.planned_connections())
+	var added := 0
+	for region: Dictionary in ranges:
+		for entry: Dictionary in path:
+			added += _reflect_track(entry.section, region)
+	_edit()
+	_status.text = "已补全 %d 段镜像轨" % added if added else "没有需要补全的镜像轨。"
+
+
+func _reflect_track(source: Dictionary, region: Dictionary) -> int:
+	var start := maxi(int(source.start), int(region.start))
+	var end := mini(int(source.end), int(region.end))
+	var from := 2 * int(region.axis) - int(source.from)
+	var to := 2 * int(region.axis) - int(source.to)
+	if end <= start or absi(from) > Sequence.MAX_LANE or absi(to) > Sequence.MAX_LANE:
+		return 0
+	var shape: String = source.shape
+	if shape == "straight":
+		if from == int(source.from):
+			return 0
+		var gaps: Array[Vector2i] = [Vector2i(start, end)]
+		for track: Dictionary in chart.rail_sequence.sections:
+			if int(track.from) != from:
+				continue
+			var occupied := Vector2i(int(track.start), int(track.end))
+			if track.shape != "straight" and occupied.x == start:
+				continue # A bend and a straight can share the same junction.
+			var empty: Array[Vector2i] = []
+			for gap: Vector2i in gaps:
+				if occupied.y <= gap.x or occupied.x >= gap.y:
+					empty.append(gap)
+					continue
+				if occupied.x > gap.x:
+					empty.append(Vector2i(gap.x, occupied.x))
+				if occupied.y < gap.y:
+					empty.append(Vector2i(occupied.y, gap.y))
+			gaps = empty
+		for gap: Vector2i in gaps:
+			var straight := _slice_straight(source, gap.x, gap.y)
+			straight.from = from
+			straight.to = to
+			chart.rail_sequence.sections.append(straight)
+		return gaps.size()
+	if start != int(source.start) or end != int(source.end):
+		return 0 # A curve must have both of its original endpoints in the interval.
+	var opposite := {"left": "right", "right": "left", "s_left": "s_right", "s_right": "s_left"}
+	var mirrored := source.duplicate(true)
+	mirrored.from = from
+	mirrored.to = to
+	mirrored.shape = opposite[shape]
+	var approach: Dictionary = {}
+	var mirrored_id := Sequence.section_id(mirrored)
+	for track: Dictionary in chart.rail_sequence.sections:
+		if int(track.from) != from or int(track.end) <= start or int(track.start) >= end:
+			continue
+		if Sequence.section_id(track) == mirrored_id:
+			return 0
+		if int(track.start) == start and track.shape != mirrored.shape:
+			continue
+		if track.shape == "straight" and int(track.start) < start:
+			approach = track
+		else:
+			return 0
+	if not approach.is_empty():
+		var parts: Array[Dictionary] = [_slice_straight(approach, int(approach.start), start),
+			_slice_straight(approach, start, int(approach.end))]
+		_replace_track(approach, parts)
+	chart.rail_sequence.sections.append(mirrored)
+	return 1
 
 
 func _slice_straight(section: Dictionary, start: int, end: int) -> Dictionary:
@@ -1411,10 +1550,20 @@ func _replace_track(original: Dictionary, replacements: Array[Dictionary]) -> vo
 	for key: Variant in seq.route_choices.keys():
 		if seq.route_choices[key] != previous:
 			continue
+		seq.route_choices.erase(key)
 		for part: Dictionary in replacements:
 			if Sequence.junction_id(int(part.start), int(part.from)) == key:
 				seq.route_choices[key] = Sequence.section_id(part)
 				break
+	for event: Dictionary in seq.events:
+		for field: String in ["pick", "break"]:
+			var ref_key := field + "_section"
+			if event.get(ref_key) != previous:
+				continue
+			for part: Dictionary in replacements:
+				if int(part.start) == int(event.get(field + "_tick", -1)) and int(part.from) == int(event.get(field + "_lane", 0)):
+					event[ref_key] = Sequence.section_id(part)
+					break
 
 
 func _auto_gap(point: Vector3) -> void:
@@ -1441,12 +1590,12 @@ func _auto_gap(point: Vector3) -> void:
 	if pick < 1:
 		_status.text = "第一个弯道需要预留至少 0.1 秒给四槽出现。"
 		return
-	for existing: Dictionary in seq.events:
+	for existing: Dictionary in seq.active_events():
 		if tick >= int(existing.show_tick) and pick <= int(existing.break_tick):
 			_status.text = "该位置与已有选轨事件重叠。"
 			return
 	var show := maxi(0, pick - maxi(1, roundi(chart.get_beat_sec() / Sequence.STEP)))
-	for existing: Dictionary in seq.events:
+	for existing: Dictionary in seq.active_events():
 		if int(existing.break_tick) < pick:
 			show = maxi(show, int(existing.break_tick))
 	var approach: Dictionary = seq.route_section(show * Sequence.STEP, seq.planned_connections())
@@ -1553,50 +1702,43 @@ func _place_point(key: String) -> void:
 
 
 func _save_event() -> void:
-	var error := _commit_event_draft()
-	if not error.is_empty():
-		_status.text = error
-		return
+	_commit_event_draft()
 	_edit()
 
 
-func _commit_event_draft() -> String:
+func _commit_event_draft() -> void:
 	var sequence: RefCounted = chart.rail_sequence
-	if not sequence.valid_event(_event):
-		return "待保存的选轨组不完整。请按四槽出现、拐点、断点的顺序放置有效轨道点。"
+	if _event.is_empty():
+		return
+	for key: String in ["show_tick", "pick_tick", "break_tick", "pick_lane", "break_lane"]:
+		if not _event.has(key):
+			_event[key] = -1 if key.ends_with("_tick") else 0
 	if _event_index >= 0 and _event_index < sequence.events.size():
 		sequence.events[_event_index] = _event.duplicate(true)
 	else:
 		sequence.events.append(_event.duplicate(true))
 	sequence.sort()
 	_event_index = sequence.events.find(_event)
-	return ""
 
 
-func commit_pending_edits() -> String:
+func commit_pending_edits() -> void:
 	for field: SpinBox in [_mode_start, _mode_end, _grass_start, _grass_end, _grass_density, _slot_speed, _be_time, _be_duration]:
 		if field != null and field.get_line_edit().has_focus():
 			field.apply()
 	_commit_bound_event_form()
 	var sequence: RefCounted = chart.rail_sequence
 	if not _event.is_empty() and (_event_index < 0 or _event_index >= sequence.events.size() or _event != sequence.events[_event_index]):
-		if sequence.valid_event(_event) or _page == 1:
-			var event_error := _commit_event_draft()
-			if not event_error.is_empty():
-				return event_error
-		else:
-			_event = {}
+		_commit_event_draft()
 	if _mode_dirty:
-		var mode_error := _commit_mode_draft()
-		if not mode_error.is_empty():
-			return mode_error
+		_commit_mode_draft()
+	if _guide_lead.get_line_edit().has_focus():
+		_guide_lead.apply()
 	if _page == 2:
 		for angle: SpinBox in _angles:
 			if angle.get_line_edit().has_focus():
 				angle.apply()
 	_commit_camera_draft()
 	_edit()
-	return ""
 
 
 func _commit_camera_draft() -> void:

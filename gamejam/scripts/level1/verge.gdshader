@@ -1,8 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 uniform sampler2D outline : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D left_blades : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D right_blades : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D earth : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec2 shift;
 uniform float zoom = 1.;
@@ -36,9 +34,6 @@ void fragment(){
 	vec2 screen = (SCREEN_UV-vec2(0.5,0.55))*zoom+vec2(0.5,0.55)-shift;
 	vec2 uv=(vec2(147.,108.)+screen*vec2(1008.,698.))/vec2(1323.,959.);
 	vec4 art=texture(outline,uv);
-	vec2 grass_uv=vec2((ground.x-train_x*0.76)*0.085+0.5,ground.y*0.054);
-	grass_uv.x=1.-abs(fract(grass_uv.x*0.5)*2.-1.);
-	vec3 blade=mix(texture(left_blades,grass_uv).rgb,texture(right_blades,grass_uv).rgb,smoothstep(0.44,0.59,screen.x));
 	// 双尺度旋转采样 + 连续值噪声混合，消除地面贴图格子感
 	vec2 uv_a = ground * grain / 9.0;
 	mat2 rot = mat2(vec2(0.8660254, -0.5), vec2(0.5, 0.8660254));
@@ -51,5 +46,5 @@ void fragment(){
 	vec3 linear_burned = clamp(road + road_burn_tint - vec3(1.0), vec3(0.0), vec3(1.0));
 	float corridor = 1.0 - smoothstep(2.4, 7.2, abs(ground.x - train_x));
 	road = mix(road, linear_burned, road_burn_strength * (0.55 + 0.45 * corridor));
-	ALBEDO=mix(road,mix(art.rgb,blade,0.48),art.a);
+	ALBEDO=mix(road,art.rgb,art.a);
 }

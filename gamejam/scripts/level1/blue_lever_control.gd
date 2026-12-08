@@ -8,6 +8,10 @@ const LEVER_SIZE: Vector2 = Vector2(150.0, 380.0)
 const RETURN_TIME_SEC: float = 0.16
 const DRAG_THRESHOLD: float = 24.0
 const ASSET_DIR: String = "res://assets/sprites/ui/lever/"
+const LEFT_ROTATION_RAD: float = -0.085
+const RIGHT_ROTATION_RAD: float = 0.085
+const LEFT_STRETCH_Y: float = 1.095
+const RIGHT_STRETCH_Y: float = 0.905
 
 var _return_time_sec: float = RETURN_TIME_SEC
 var _drag_threshold: float = DRAG_THRESHOLD
@@ -19,10 +23,14 @@ var _mouse_held: bool = false
 var _touch_index: int = -1
 var _press_y: float = 0.0
 var _drag_triggered: bool = false
+var _visual_rotation: float = 0.0
+var _visual_stretch_y: float = 1.0
+var _external_visual_transform: bool = false
 
 var _center_tex: Texture2D
 var _up_tex: Texture2D
 var _down_tex: Texture2D
+var _base_tex: Texture2D
 
 
 func _init() -> void:
@@ -36,6 +44,7 @@ func _ready() -> void:
 	_center_tex = _load_tex(ASSET_DIR + "ui_blue_lever_stick_center.png")
 	_up_tex = _load_tex(ASSET_DIR + "ui_blue_lever_stick_up.png")
 	_down_tex = _load_tex(ASSET_DIR + "ui_blue_lever_stick_down.png")
+	_base_tex = _load_tex(ASSET_DIR + "ui_blue_lever_base.png")
 	queue_redraw()
 
 
@@ -53,6 +62,27 @@ func apply_tuning(return_time_sec: float, drag_threshold: float) -> void:
 
 func get_tuning() -> Dictionary:
 	return {"return_time_sec": _return_time_sec, "drag_threshold": _drag_threshold}
+
+
+func set_visual_transform(rotation_rad: float, stretch_y: float) -> void:
+	_external_visual_transform = true
+	_visual_rotation = clampf(rotation_rad, -0.22, 0.22) if is_finite(rotation_rad) else 0.0
+	_visual_stretch_y = clampf(stretch_y, 0.78, 1.22) if is_finite(stretch_y) else 1.0
+	queue_redraw()
+
+
+func clear_visual_transform_override() -> void:
+	_external_visual_transform = false
+	_advance_visual_transform(1.0)
+	queue_redraw()
+
+
+func get_visual_transform() -> Dictionary:
+	return {
+		"rotation": _visual_rotation,
+		"stretch_y": _visual_stretch_y,
+		"external": _external_visual_transform,
+	}
 
 
 func trigger_direction(direction: String) -> void:
@@ -78,12 +108,17 @@ func reset_state() -> void:
 	_lever_state = "center"
 	_return_remaining = 0.0
 	_shake_offset = Vector2.ZERO
+	_visual_rotation = 0.0
+	_visual_stretch_y = 1.0
+	_external_visual_transform = false
 	_clear_gesture()
 	queue_redraw()
 
 
 func _process(delta: float) -> void:
 	_advance(delta)
+	if not _external_visual_transform:
+		_advance_visual_transform(delta)
 
 
 func _advance(delta: float) -> void:
@@ -99,6 +134,25 @@ func _advance(delta: float) -> void:
 		lever_state_changed.emit("center")
 		return
 	queue_redraw()
+
+
+func _advance_visual_transform(delta: float) -> void:
+	var target_rotation := 0.0
+	var target_stretch := 1.0
+	if _lever_state == "left":
+		target_rotation = LEFT_ROTATION_RAD
+		target_stretch = LEFT_STRETCH_Y
+	elif _lever_state == "right":
+		target_rotation = RIGHT_ROTATION_RAD
+		target_stretch = RIGHT_STRETCH_Y
+	var weight := 1.0 - exp(-maxf(delta, 0.0) * 24.0)
+	var previous_rotation := _visual_rotation
+	var previous_stretch := _visual_stretch_y
+	_visual_rotation = lerpf(_visual_rotation, target_rotation, weight)
+	_visual_stretch_y = lerpf(_visual_stretch_y, target_stretch, weight)
+	if not is_equal_approx(previous_rotation, _visual_rotation) \
+			or not is_equal_approx(previous_stretch, _visual_stretch_y):
+		queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -179,21 +233,47 @@ func _draw() -> void:
 	elif _lever_state == "right":
 		stick = _down_tex
 		knob_y = 0.74
+	var pivot := size * 0.5 + _shake_offset
+	draw_set_transform(pivot, _visual_rotation, Vector2(1.0, _visual_stretch_y))
+	_draw_white_glow()
+	_draw_base_button()
 	if stick != null:
 		var texture_size := stick.get_size()
 		var fit := minf(size.x / texture_size.x, size.y / texture_size.y)
 		var draw_size := texture_size * fit
-		draw_texture_rect(stick, Rect2((size - draw_size) * 0.5 + _shake_offset, draw_size), false)
+		draw_texture_rect(stick, Rect2(-draw_size * 0.5, draw_size), false)
 	else:
-		var bounds := Rect2(Vector2.ZERO, size)
+		var bounds := Rect2(-size * 0.5, size)
 		draw_rect(bounds.grow(-5.0), Color("#112d43"))
 		draw_rect(bounds.grow(-5.0), Color("#4b91b3"), false, 2.0, true)
-		draw_line(size * Vector2(0.5, 0.21), size * Vector2(0.5, 0.79), Color("#081925"), 16.0, true)
-		var pivot: Vector2 = size * 0.5 + _shake_offset
-		var knob: Vector2 = size * Vector2(0.5, knob_y) + _shake_offset
-		draw_line(pivot, knob, Color("#71b6d0"), 10.0, true)
+		var lever_pivot := Vector2(0.0, lerpf(-size.y * 0.29, size.y * 0.29, 0.5))
+		var knob := Vector2(0.0, lerpf(-size.y * 0.29, size.y * 0.29, knob_y))
+		draw_line(lever_pivot, knob, Color("#71b6d0"), 10.0, true)
 		draw_circle(knob, 23.0, Color("#123e60"), true, -1.0, true)
 		draw_circle(knob, 17.0, Color("#53ceff"), true, -1.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_white_glow() -> void:
+	var center := Vector2(0.0, 0.04 * size.y)
+	for ring in 4:
+		var radius := 38.0 + float(ring) * 19.0
+		var alpha := 0.040 - float(ring) * 0.007
+		draw_circle(center, radius, Color(1.0, 1.0, 1.0, maxf(alpha, 0.0)), true, -1.0, true)
+	draw_circle(Vector2(0.0, size.y * 0.23), 44.0, Color(1.0, 1.0, 1.0, 0.07), true, -1.0, true)
+
+
+func _draw_base_button() -> void:
+	var center := Vector2(0.0, size.y * 0.23)
+	var max_size := Vector2(size.x * 0.78, size.y * 0.34)
+	if _base_tex != null:
+		var texture_size := _base_tex.get_size()
+		var fit := minf(max_size.x / maxf(1.0, texture_size.x), max_size.y / maxf(1.0, texture_size.y))
+		var draw_size := texture_size * fit
+		draw_texture_rect(_base_tex, Rect2(center - draw_size * 0.5, draw_size), false)
+		return
+	draw_rect(Rect2(center - max_size * 0.5, max_size), Color("#153c56"), true)
+	draw_rect(Rect2(center - max_size * 0.5, max_size), Color("#75d7ff"), false, 2.0, true)
 
 
 static func _load_tex(res_path: String) -> Texture2D:
