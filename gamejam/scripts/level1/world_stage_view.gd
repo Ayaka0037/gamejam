@@ -70,9 +70,9 @@ var _props_layer: Node2D
 var _node_props_root: Node2D
 var _track_props_root: Node2D
 const WEED_TEXTURES := [
-	preload("res://assets/b1/grass_stand_1.png"),
-	preload("res://assets/b1/grass_stand_2.png"),
-	preload("res://assets/b1/grass_stand_3.png"),
+	preload("res://assets/b1/grass_random_0.png"),
+	preload("res://assets/b1/grass_random_4.png"),
+	preload("res://assets/b1/grass_random_8.png"),
 ]
 var _prop_textures: Dictionary[String, Texture2D] = {}
 var _node_prop_pool: Dictionary[String, Sprite2D] = {}
@@ -87,9 +87,12 @@ var _orbit_stage: SubViewportContainer
 var _preview_rect := Rect2(0, 0, 1323, 959)
 var _orbit_override := Vector3(INF, INF, INF)
 var _pan_override := Vector2(INF, INF)
+var _camera_focus_behind := 0.0
 
-func set_orbit_preview(rect: Rect2, pose: Vector3, pan: Vector2 = Vector2(INF, INF)) -> void:
+func set_orbit_preview(rect: Rect2, pose: Vector3, pan: Vector2 = Vector2(INF, INF),
+		focus_behind: float = 0.0) -> void:
 	_pan_override = pan
+	_camera_focus_behind = focus_behind
 	_preview_rect = rect
 	_orbit_override = pose
 
@@ -200,7 +203,7 @@ func invalidate_orbit_stage() -> void:
 
 
 func sync_orbit(chart: _CHART_DATA, time: float, decisions: Dictionary, contacts: Dictionary,
-	preview: bool, lane: int, available: bool) -> void:
+	preview: bool, lane: int, available: bool, rail_end: float = 0.0) -> void:
 	var active: bool = available and chart != null
 	if active and _orbit_stage == null:
 		_orbit_stage = OrbitStage.new()
@@ -220,7 +223,8 @@ func sync_orbit(chart: _CHART_DATA, time: float, decisions: Dictionary, contacts
 		_orbit_stage.position = _preview_rect.position
 		_orbit_stage.size = _preview_rect.size
 		_orbit_stage.set_gate(_gate_progress, _startup_gate.visible)
-		_orbit_stage.sync(chart, time, decisions, contacts, preview, lane, _orbit_override, _perspective_config, _pan_override)
+		_orbit_stage.sync(chart, time, decisions, contacts, preview, lane, _orbit_override,
+			_perspective_config, _pan_override, _camera_focus_behind, rail_end)
 		var side := -1.0 if _lever_state == "left" else (1.0 if _lever_state == "right" else 0.0)
 		var dt := clampf(time - _arm_time, 0.0, 0.1)
 		_arm_time = time

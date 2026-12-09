@@ -20,7 +20,6 @@ const POSE_TEXTURES: Dictionary = {
 	"active": "res://assets/paint/pose25.png",
 	"sad": "res://assets/paint/pose26.png",
 	"tired": "res://assets/paint/pose26.png",
-	"phone": "res://assets/paint/pose28.png",
 }
 
 var hud_root: Control = null

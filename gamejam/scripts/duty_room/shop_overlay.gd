@@ -509,10 +509,7 @@ func _on_item_clicked(item_id: String) -> void:
 	var item := Progress.get_shop_item(item_id)
 	if item.is_empty():
 		return
-	if item_id == Progress.ITEM_CELESTIAL_RECEIVER:
-		_restart_shop_light_sfx()
-	else:
-		_play_ui_click()
+	_play_ui_click()
 	if Progress.has_item(item_id):
 		if item_id == Progress.ITEM_ESPRESSO:
 			if not Progress.is_espresso_used():
@@ -565,14 +562,6 @@ func _play_ui_click() -> void:
 func _start_shop_light_sfx() -> void:
 	_stop_shop_light_sfx()
 	_shop_light_sfx = Sfx.play(self, "light_fx", true, 1.0, -10.0)
-
-
-func _restart_shop_light_sfx() -> void:
-	if _shop_light_sfx != null and is_instance_valid(_shop_light_sfx):
-		_shop_light_sfx.stop()
-		_shop_light_sfx.play()
-	else:
-		_start_shop_light_sfx()
 
 
 func _stop_shop_light_sfx() -> void:

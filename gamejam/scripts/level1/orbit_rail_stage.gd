@@ -14,6 +14,32 @@ const MAX_ROSE_STAINS := 48
 const SIDE_GRASS_BASE_X := 10.4
 const SIDE_GRASS_ROW_STEP := 1.75
 const SIDE_GRASS_SPACING := 3.1
+const DECOR_INTERVAL := 36
+const BG_DECOR_19 := preload("res://assets/b1/bg_decor_19.png")
+const GRASS_TEXTURES: Array[Texture2D] = [
+	preload("res://assets/b1/grass_random_0.png"),
+	preload("res://assets/b1/grass_random_1.png"),
+	preload("res://assets/b1/grass_random_2.png"),
+	preload("res://assets/b1/grass_random_3.png"),
+	preload("res://assets/b1/grass_random_4.png"),
+	preload("res://assets/b1/grass_random_5.png"),
+	preload("res://assets/b1/grass_random_6.png"),
+	preload("res://assets/b1/grass_random_7.png"),
+	preload("res://assets/b1/grass_random_8.png"),
+	preload("res://assets/b1/grass_cut_0.png"),
+	preload("res://assets/b1/grass_cut_1.png"),
+	preload("res://assets/b1/grass_cut_2.png"),
+	preload("res://assets/b1/grass_cut_3.png"),
+	preload("res://assets/b1/grass_cut_4.png"),
+	preload("res://assets/b1/grass_cut_5.png"),
+	preload("res://assets/b1/grass_cut_6.png"),
+	preload("res://assets/b1/grass_weed2_0_0.png"),
+	preload("res://assets/b1/grass_weed2_0_1.png"),
+	preload("res://assets/b1/grass_weed2_1_0.png"),
+	preload("res://assets/b1/grass_weed2_1_1.png"),
+	preload("res://assets/b1/grass_weed2_2_0.png"),
+	preload("res://assets/b1/grass_weed2_2_1.png"),
+]
 
 var _view: SubViewport
 var _world: Node3D
@@ -28,11 +54,9 @@ var _fx_layer: Node3D
 var _monorail_root: Node3D
 var _rose_stain_root: Node3D
 var _rose_nodes: Dictionary = {}
-var _roadside_roses: Array[Node3D] = []
 var _roses_signature: String = ""
 var _rose_bloom_tex: Texture2D
 var _rose_thorn_tex: Texture2D
-var _rose_garland_tex: Texture2D
 var _rose_stain_textures: Array[Texture2D] = []
 var _rose_stain_shader: Shader
 var _rose_stain_count := 0
@@ -59,7 +83,6 @@ var _cliff_abyss_mat := StandardMaterial3D.new()
 var _ceiling_slab_mat := StandardMaterial3D.new()
 var _ceiling_beam_mat := StandardMaterial3D.new()
 var _ceiling_pillar_mat := StandardMaterial3D.new()
-var _standing_grass_textures: Array[Texture2D] = []
 var _rail_ink_mat: StandardMaterial3D
 var _section_bands: Array[Dictionary] = []
 var _broken_meshes: Dictionary = {}
@@ -87,6 +110,7 @@ var _source: RefCounted
 var _geometry_hash := -1
 var _gate: Node3D
 var map_sections: Array[Dictionary] = []
+var _rail_end := 0.0
 var map_gaps: Dictionary = {}
 var map_position := Vector3.ZERO
 var _speed := Sequence.SPEED
@@ -339,10 +363,13 @@ func reset_motion() -> void:
 	clear_turn_prediction()
 
 
-func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dictionary, preview: bool, preview_lane: int, override_pose: Vector3, perspective: RefCounted, override_pan: Vector2) -> void:
+func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dictionary, preview: bool,
+		preview_lane: int, override_pose: Vector3, perspective: RefCounted, override_pan: Vector2,
+		focus_behind: float = 0.0, rail_end: float = 0.0) -> void:
 	var sequence: RefCounted = chart.rail_sequence
 	_speed = sequence.speed_mps
-	if _dirty or _source != sequence:
+	if _dirty or _source != sequence or _rail_end != rail_end:
+		_rail_end = rail_end
 		var parts: Array = []
 		for prop: RefCounted in chart.track_props:
 			parts.append([prop.id, prop.time_sec, prop.lane, prop.prop_type, prop.rail_section, prop.ext])
@@ -350,7 +377,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 			parts.append([cue.id, cue.time_sec, cue.direction, cue.part_id])
 		for track: RefCounted in chart.visual_tracks:
 			parts.append([track.start_sec, track.end_sec, track.lane, track.style])
-		var signature: int = hash([sequence.sections, sequence.events, sequence.modes, sequence.grass_ranges, sequence.map_authored, _speed, parts, chart.get_effective_duration_sec()])
+		var signature: int = hash([sequence.sections, sequence.events, sequence.modes, sequence.grass_ranges, sequence.map_authored, _speed, parts, chart.get_effective_duration_sec(), _rail_end])
 		if _source != sequence or signature != _geometry_hash:
 			_rebuild(chart)
 			_geometry_hash = signature
@@ -366,7 +393,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 	var location := Vector3(float(preview_lane if preview else 0) * Sequence.LANE_WIDTH, 0.0, -time * _speed)
 	var forward := Vector3.FORWARD
 	if not section.is_empty():
-		var geometry_time := minf(time, Sequence.section_end(section)) if sequence.route_authored else time
+		var geometry_time := minf(time, Sequence.section_end(section)) if sequence.route_authored and _rail_end <= 0.0 else time
 		location = _world_point(section, geometry_time)
 		var ahead := _world_point(section, geometry_time + 0.012)
 		var behind := _world_point(section, geometry_time - 0.012)
@@ -457,7 +484,7 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 		_camera_follow_x = location.x
 		_camera_follow_initialized = true
 	_follow_cars(Vector3(_train.position.x, location.y, location.z), forward)
-	var focus := Vector3(focus_x, location.y + 1.04, location.z)
+	var focus := Vector3(focus_x, location.y + 1.04, location.z) - forward * focus_behind
 	var active_pose := pose
 	var active_radius := RADIUS
 	if _monorail_enabled and not preview and not override_pose.is_finite():
@@ -562,9 +589,6 @@ func sync(chart: RefCounted, time: float, decisions: Dictionary, contacts: Dicti
 			var gap_node: Node3D = _gap_meshes.get(_prop_gaps[prop_id])
 			if gap_node != null:
 				prop.position.y = float(_prop_base_y[prop_id]) + gap_node.position.y
-	for rose_node: Node3D in _roadside_roses:
-		if is_instance_valid(rose_node):
-			rose_node.visible = absf(rose_node.position.z - location.z) < 96.0
 	if _monorail_enabled:
 		_update_monorail_visuals(location)
 	_update_switch_fx(time)
@@ -588,7 +612,6 @@ func sync_gardening_roses(enabled: bool, roses: Array[Dictionary], resolved_rose
 
 func _clear_roses() -> void:
 	_rose_nodes.clear()
-	_roadside_roses.clear()
 	_roses_signature = ""
 	if _roses != null:
 		for child in _roses.get_children():
@@ -597,7 +620,7 @@ func _clear_roses() -> void:
 
 
 func _ensure_rose_textures() -> void:
-	if _rose_bloom_tex != null and _rose_thorn_tex != null and _rose_garland_tex != null:
+	if _rose_bloom_tex != null and _rose_thorn_tex != null:
 		return
 	var b1_rose: Texture2D = ArtB1.tex("rose")
 	if b1_rose != null:
@@ -606,8 +629,6 @@ func _ensure_rose_textures() -> void:
 	else:
 		_rose_bloom_tex = _make_rose_texture(Color("#d92b5a"), Color("#ff88a9"), Color("#2c7a47"), false)
 		_rose_thorn_tex = _make_rose_texture(Color("#781a3d"), Color("#c94b74"), Color("#1f452d"), true)
-	if _rose_garland_tex == null:
-		_rose_garland_tex = b1_rose if b1_rose != null else _make_rose_garland_texture()
 
 
 func _make_rose_texture(petal_dark: Color, petal_light: Color, stem_col: Color, thorny: bool) -> ImageTexture:
@@ -654,31 +675,6 @@ func _make_rose_texture(petal_dark: Color, petal_light: Color, stem_col: Color, 
 	return ImageTexture.create_from_image(img)
 
 
-func _make_rose_garland_texture() -> ImageTexture:
-	var img := Image.create(64, 48, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	var vine := Color("#235b38")
-	var leaf := Color("#398552")
-	var bloom_a := Color("#e23664")
-	var bloom_b := Color("#ff98b6")
-	for y in range(14, 46):
-		for x in range(4, 60):
-			var nx := float(x - 32) / 26.0
-			var ny := float(y - 32) / 14.0
-			var d := nx * nx + ny * ny + sin(float(x) * 0.45) * 0.08
-			if d <= 1.0:
-				img.set_pixel(x, y, leaf if ((x * 3 + y * 5) % 7 < 3) else vine)
-	for center: Vector2 in [Vector2(18, 22), Vector2(33, 17), Vector2(47, 24)]:
-		for y in range(int(center.y) - 8, int(center.y) + 9):
-			for x in range(int(center.x) - 8, int(center.x) + 9):
-				if x < 0 or x >= 64 or y < 0 or y >= 48:
-					continue
-				var dist := Vector2(x, y).distance_to(center)
-				if dist <= 6.8:
-					img.set_pixel(x, y, bloom_b if dist < 3.2 else bloom_a)
-	return ImageTexture.create_from_image(img)
-
-
 func _rebuild_roses(roses: Array[Dictionary]) -> void:
 	_clear_roses()
 	_ensure_rose_textures()
@@ -699,22 +695,6 @@ func _rebuild_roses(roses: Array[Dictionary]) -> void:
 		sp.position = pos
 		_roses.add_child(sp)
 		_rose_nodes[rose_id] = sp
-		# 花园路两侧同步点缀新版装饰玫瑰丛与藤蔓花环图层
-		for side: float in [-1.0, 1.0]:
-			var bush := Sprite3D.new()
-			bush.texture = _rose_garland_tex
-			bush.pixel_size = 1.15 / maxf(1.0, float(bush.texture.get_width()))
-			bush.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-			bush.position = Vector3(side * (Sequence.LANE_WIDTH * 1.85 + 1.05), 0.42, -t * _speed + side * 0.75)
-			_roses.add_child(bush)
-			_roadside_roses.append(bush)
-			var decor := Sprite3D.new()
-			decor.texture = _rose_bloom_tex
-			decor.pixel_size = 1.2 / maxf(1.0, float(decor.texture.get_width()))
-			decor.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-			decor.position = Vector3(side * (Sequence.LANE_WIDTH * 2.15 + 1.45), 0.56, -t * _speed - side * 1.15)
-			_roses.add_child(decor)
-			_roadside_roses.append(decor)
 
 
 func add_rose_stain(variant_index: int = -1) -> void:
@@ -874,10 +854,12 @@ func _rebuild(chart: RefCounted) -> void:
 		for node: Node in parent.get_children():
 			parent.remove_child(node)
 			node.queue_free()
-	var length := maxf(20, chart.get_effective_duration_sec() * _speed)
+	var length := maxf(20, maxf(chart.get_effective_duration_sec(), _rail_end) * _speed)
 	var sections: Array[Dictionary] = _source.sections
 	if sections.is_empty() and not _source.map_authored:
 		sections = _legacy_rail_sections(chart, ceili(length / _speed / Sequence.STEP))
+	elif _rail_end > 0.0:
+		sections = _source.sections_with_straight_tail(_rail_end)
 	map_sections = sections
 	_build_bands(length, sections)
 	_build_tunnel(length)
@@ -1154,19 +1136,6 @@ func _build_tunnel(length: float) -> void:
 	floors.append(ceil_mesh)
 
 
-func _ensure_standing_grass_textures() -> void:
-	if not _standing_grass_textures.is_empty():
-		return
-	for id: String in ["grass_stand_1", "grass_stand_2", "grass_stand_3"]:
-		var t: Texture2D = ArtB1.tex(id)
-		if t != null:
-			_standing_grass_textures.append(t)
-	if _standing_grass_textures.is_empty():
-		var fallback: Texture2D = ArtB1.tex("grass")
-		if fallback != null:
-			_standing_grass_textures.append(fallback)
-
-
 func _stable_key(text: String) -> int:
 	var value := 2166136261
 	for index in text.length():
@@ -1185,23 +1154,21 @@ func _spawn_grass_cluster(
 	target_width: float,
 	sprite_count: int = 2
 ) -> Node3D:
-	if parent == null or _standing_grass_textures.is_empty():
+	if parent == null:
 		return null
 	var cluster := Node3D.new()
 	cluster.name = "GrassCluster_%d" % (seed_value & 0xffffff)
 	cluster.position = Vector3(location.x, 0.0, location.z)
 	cluster.set_meta("world_seed", seed_value)
 	parent.add_child(cluster)
-	var count := maxi(1, mini(sprite_count, _standing_grass_textures.size()))
+	var count := maxi(1, mini(sprite_count, GRASS_TEXTURES.size()))
 	for sprite_index in count:
-		var texture_index := (seed_value + sprite_index * 5) % _standing_grass_textures.size()
-		var texture: Texture2D = _standing_grass_textures[texture_index]
-		if texture == null:
-			continue
+		var texture_index := (seed_value + sprite_index * 5) % GRASS_TEXTURES.size()
+		var texture: Texture2D = GRASS_TEXTURES[texture_index]
 		var sprite_seed := _stable_key("%d:%d" % [seed_value, sprite_index])
 		var width_mul := 0.82 + float(sprite_seed % 37) / 100.0
 		var blade_width := target_width * width_mul
-		var pixel_size := blade_width / maxf(1.0, float(texture.get_width()))
+		var pixel_size := minf(blade_width / texture.get_width(), target_width * 1.4 / texture.get_height())
 		var sprite_height := float(texture.get_height()) * pixel_size
 		var spread := target_width * 0.24
 		var offset_x := (float((sprite_seed >> 5) % 101) / 100.0 - 0.5) * spread
@@ -1216,7 +1183,7 @@ func _spawn_grass_cluster(
 		blade.double_sided = true
 		blade.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 		blade.alpha_scissor_threshold = 0.25
-		blade.position = Vector3(offset_x, sprite_height * 0.44 - 0.06, offset_z)
+		blade.position = Vector3(offset_x, sprite_height * 0.5 - 0.02, offset_z)
 		blade.rotation.y = (float((sprite_seed >> 19) % 100) / 100.0 - 0.5) * 0.52
 		cluster.add_child(blade)
 	return cluster
@@ -1231,8 +1198,6 @@ func _build_weed_cluster(
 	var seed_value := _stable_key(prop_id)
 	var target_width := 0.94 + float(seed_value % 31) * 0.018
 	var root := _spawn_grass_cluster(_props, point, seed_value, target_width, 3)
-	if root == null:
-		return _sprite("res://assets/paint/raw77.png", point, 0.67)
 	root.name = "WeedCluster_" + prop_id.validate_node_name()
 	root.set_meta("decorative", decorative)
 	root.set_meta("offset_x", point.x)
@@ -1242,30 +1207,35 @@ func _build_weed_cluster(
 func _spawn_background_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
 	if _monorail_enabled or hi <= lo:
 		return
-	_ensure_standing_grass_textures()
-	if _standing_grass_textures.is_empty():
-		return
 	var lo_distance := maxf(lo, 0.0) * _speed
 	var hi_distance := maxf(hi, 0.0) * _speed
-	var first_index := ceili(lo_distance / SIDE_GRASS_SPACING)
+	# Anchor slots in world space so reloading a chunk reproduces the same layout.
+	var first_index := floori(lo_distance / SIDE_GRASS_SPACING)
 	var last_index := ceili(hi_distance / SIDE_GRASS_SPACING)
 	for world_index in range(first_index, last_index):
+		var slot_start := float(world_index) * SIDE_GRASS_SPACING
 		for side: float in [-1.0, 1.0]:
-			for row in 3:
+			for row in 2:
 				var row_seed := _stable_key("%d:%d:%d" % [world_index, int(side), row])
-				var z_jitter := (float((row_seed >> 7) % 100) / 100.0 - 0.5) * SIDE_GRASS_SPACING * 0.58
-				var x_jitter := (float((row_seed >> 13) % 100) / 100.0 - 0.5) * 1.1
+				if row_seed % 3 == 0:
+					continue
+				var distance := slot_start + SIDE_GRASS_SPACING * float(10 + (row_seed >> 7) % 80) / 100.0
+				if distance < lo_distance or distance >= hi_distance:
+					continue
+				var x_jitter := (float((row_seed >> 13) % 100) / 100.0 - 0.5) * 1.6
 				var world_x := side * (SIDE_GRASS_BASE_X + float(row) * SIDE_GRASS_ROW_STEP + x_jitter)
-				var z_world := -(float(world_index) * SIDE_GRASS_SPACING + z_jitter)
-				var target_width := 1.22 + float(row_seed % 43) * 0.012
-				var sprite_count := 2 + row_seed % 2
-				_spawn_grass_cluster(
-					parent,
-					Vector3(world_x, 0.0, z_world),
-					row_seed,
-					target_width,
-					sprite_count
-				)
+				var target_width := 0.9 + float(row_seed % 43) * 0.018
+				_spawn_grass_cluster(parent, Vector3(world_x, 0.0, -distance), row_seed, target_width, 1)
+		if world_index % DECOR_INTERVAL == 9:
+			var distance := slot_start + SIDE_GRASS_SPACING * 0.5
+			if distance >= lo_distance and distance < hi_distance:
+				var sign_sprite := Sprite3D.new()
+				sign_sprite.name = "RoadsideSign"
+				sign_sprite.texture = BG_DECOR_19
+				sign_sprite.pixel_size = 2.4 / BG_DECOR_19.get_height()
+				sign_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+				sign_sprite.position = Vector3(_stable_side(str(world_index)) * SIDE_GRASS_BASE_X, 1.2, -distance)
+				parent.add_child(sign_sprite)
 
 
 func _build_ceiling_block(block: int) -> Node3D:
@@ -1285,11 +1255,8 @@ func _build_ceiling_block(block: int) -> Node3D:
 	return rig
 
 
-func _spawn_standing_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
+func _spawn_authored_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
 	if _monorail_enabled or hi <= lo:
-		return
-	_ensure_standing_grass_textures()
-	if _standing_grass_textures.is_empty():
 		return
 	var ranges: Array[Dictionary] = []
 	if _source != null and _source.grass_ranges is Array and not _source.grass_ranges.is_empty():
@@ -1304,37 +1271,22 @@ func _spawn_standing_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> vo
 					"right_gap": Sequence.snap_grass_gap(float(gr.get("right_gap", 3.5))),
 					"density": clampf(float(gr.get("density", 1.0)), 0.25, 2.5),
 				})
-	else:
-		# 默认两侧边界立草（严格位于相邻车道间隙，绝不落在车道中心线上，世界坐标固定不随镜头移动）
-		ranges.append({
-			"lo": lo,
-			"hi": hi,
-			"left_gap": -3.5,
-			"right_gap": 3.5,
-			"density": 0.9,
-			"outer_default": true,
-		})
 	for spec: Dictionary in ranges:
 		var g_lo: float = float(spec.lo)
 		var g_hi: float = float(spec.hi)
 		var lg: float = float(spec.left_gap)
 		var rg: float = float(spec.right_gap)
 		var dens: float = float(spec.density)
-		var outer_default: bool = bool(spec.get("outer_default", false))
 		var step_z: float = clampf(2.4 / dens, 0.95, 5.5)
 		var first_idx := ceili(g_lo * _speed / step_z)
 		var last_idx := ceili(g_hi * _speed / step_z)
 		for gap: float in Sequence.GRASS_GAP_POSITIONS:
 			if gap < lg - 0.01 or gap > rg + 0.01:
 				continue
-			if outer_default and absf(gap) < 1.0:
-				continue
 			var world_x := gap * Sequence.LANE_WIDTH
 			var gap_key := roundi(gap * 10.0)
 			for idx in range(first_idx, last_idx):
 				var h := absi(int(idx * 73856093) ^ int(gap_key * 19349663))
-				if outer_default and absf(gap) < 2.0 and (h % 3) != 0:
-					continue
 				var z_jitter := (float((h >> 3) % 100) / 100.0 - 0.5) * step_z * 0.42
 				var z_world := -(float(idx) * step_z + z_jitter)
 				var scale_var := 0.82 + float((h >> 10) % 45) * 0.01
@@ -1371,7 +1323,7 @@ func _stream(distance:float):
 				chunks[block].append(free_chunk)
 				for lane_idx: int in Sequence.LANE_INDICES:
 					_build_rail(free_chunk, {"corridor": c, "lane": lane_idx}, lo, hi, false)
-				_spawn_standing_grass_for_chunk(free_chunk, lo, hi)
+				_spawn_authored_grass_for_chunk(free_chunk, lo, hi)
 				_spawn_background_grass_for_chunk(free_chunk, lo, hi)
 				continue
 			var chunk := Node3D.new()
@@ -1383,7 +1335,7 @@ func _stream(distance:float):
 				var a := maxf(begin,maxf(band.start,int(section.start)*Sequence.STEP))
 				var b := minf(end,minf(band.end,Sequence.section_end(section)))
 				if b>a: _build_rail(chunk,section,a,b,false)
-			_spawn_standing_grass_for_chunk(chunk, g_lo, g_hi)
+			_spawn_authored_grass_for_chunk(chunk, g_lo, g_hi)
 			_spawn_background_grass_for_chunk(chunk, g_lo, g_hi)
 
 func _rail_right_vector(section: Dictionary, t: float, half_width: float) -> Vector3:
@@ -2432,7 +2384,6 @@ func trigger_weed_shatter(prop_id: String) -> void:
 			prop.visible = false
 	if _fx_layer == null:
 		return
-	_ensure_standing_grass_textures()
 	for i in range(9):
 		var shard := MeshInstance3D.new()
 		var quad := QuadMesh.new()
@@ -2443,14 +2394,8 @@ func trigger_weed_shatter(prop_id: String) -> void:
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var leaf_tex: Texture2D
-		if not _standing_grass_textures.is_empty():
-			leaf_tex = _standing_grass_textures[i % _standing_grass_textures.size()]
-		if leaf_tex != null:
-			mat.albedo_texture = leaf_tex
-			mat.albedo_color = Color(0.88, 1.0, 0.85, 1.0)
-		else:
-			mat.albedo_color = Color("#4a8d45")
+		mat.albedo_texture = GRASS_TEXTURES[i]
+		mat.albedo_color = Color(0.88, 1.0, 0.85, 1.0)
 		shard.material_override = mat
 		shard.position = origin + Vector3(randf_range(-0.35, 0.35), randf_range(0.0, 0.35), randf_range(-0.2, 0.2))
 		shard.rotation_degrees = Vector3(randf_range(-40, 40), randf_range(0, 360), randf_range(-40, 40))

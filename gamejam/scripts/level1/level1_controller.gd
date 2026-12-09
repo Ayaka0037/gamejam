@@ -21,7 +21,6 @@ const TuningPanelControlScript = preload("res://scripts/level1/tuning_panel_cont
 const FeelTuningScript = preload("res://scripts/core/feel_tuning_config.gd")
 const UiAnimatorScript = preload("res://scripts/level1/ui_animator.gd")
 const PauseBlurShader = preload("res://scripts/level1/pause_blur.gdshader")
-const TutorialTimeline = preload("res://scripts/level1/tutorial_timeline.gd")
 const TutorialGuideOverlayScript = preload("res://scripts/level1/tutorial_guide_overlay.gd")
 const LevelEventDirectorScript = preload("res://scripts/level1/level_event_director.gd")
 const Level2MonorailScript = preload("res://scripts/level2/level2_monorail_controller.gd")
@@ -35,6 +34,11 @@ const EQUIP_CHECK_DURATION_SEC: float = 2.00
 
 const CHART_PATH: String = "res://data/level1_chart.json"
 const SAVED_CHART_PATH: String = "user://level1_chart.json"
+const LEVEL1_ID := "level_1_huayuanlu_b1"
+const LEVEL1_BGM_PATH := "res://assets/audio/bgm/tutorial_bgm.mp3"
+const LEVEL4_CHART_PATH := "res://data/level4_chart.json"
+# Use a fresh save path so legacy fourth-level charts cannot override the reset.
+const LEVEL4_SAVED_CHART_PATH := "user://level4_chart_v2.json"
 const RouteMap = preload("res://scripts/level1/rail_top_view.gd")
 var _gap_fall_active := false
 var _free_mode_active := false
@@ -55,6 +59,8 @@ const FEEDBACK_DURATION_SEC: float = 1.05
 const DEPARTURE_DRIVE_SEC := 2.40
 const DEPARTURE_BLACK_SEC := 0.42
 const DEPARTURE_REVEAL_SEC := 0.50
+const DEPARTURE_CAMERA_POSE := Vector3(-135.0, 45.0, 29.0)
+const DEPARTURE_CAMERA_FOCUS_BEHIND := 1.6
 const STARTUP_GATE_DURATION_SEC := DEPARTURE_DRIVE_SEC + DEPARTURE_BLACK_SEC + DEPARTURE_REVEAL_SEC
 
 # T2: 增加 STARTING（开场黄色栏子抬杆打开阶段，完全打开后才进入 RUNNING 开始计时与行驶）
@@ -237,13 +243,16 @@ var fail_home: Button
 
 const ARRIVAL_FRAME_SEC := 5.8 / 4.0
 const APERTURE_OPEN_SEC := 3.2
-const ENTRY_HUD_SEC := 0.6
+const ENTRY_HUD_SEC := 1.5
+const ENTRY_LEVER_START_SEC := ENTRY_HUD_SEC + 0.5
+const ENTRY_HUD_END_SEC := ENTRY_LEVER_START_SEC + 0.45
 const ResultTransition = preload("res://scripts/core/result_transition.gd")
 const ARRIVAL_FOCUS := [Vector2(990, 595), Vector2(926, 560), Vector2(883, 500), Vector2(831, 452)]
 enum TrainEntry { NONE, ARRIVAL, GUIDE }
 var _train_entry := TrainEntry.NONE
 var _entry_time := 0.0
 var _first_boarding_pending := false
+var _level1_guide_enabled := false
 var _explicit_boarding := false
 var _entry_hud_items: Dictionary = {}
 var _tutorial_pointer_note: Chart.ChartNodeData
@@ -252,14 +261,17 @@ var _hud_root: Control
 var _skin: Control
 var _legacy_window: TextureRect
 var _b1_exterior: Control
+var _b1_front_decoration: TextureRect
 var _b1_chart_art: Control
 var _b1_map: TextureRect
 var _b1_map_panel: Control
+var _b1_speed_art: Control
 var _red_button_art: TextureRect
 var _pressed_button_art: TextureRect
 var _entry_art: Control
 var _entry_window: Control
 var _entry_frames: Array[TextureRect] = []
+var _entry_hand: TextureRect
 var _driving_burn: TextureRect
 
 
@@ -282,38 +294,37 @@ func _build_b1_presentation() -> void:
 	_entry_art.add_child(_entry_window)
 	PSD.place(_entry_window, "window_frame", Vector2(69, 10))
 	_entry_window.hide()
-	for index in 4:
-		var frame := PSD.place(_entry_art, "arrival_%d" % index, Vector2.ZERO)
-		frame.visible = index == 3
-		_entry_frames.append(frame)
+	# PSD stack, back to front: layer 31, arrival pose, lever, middle arm.
 	PSD.place(_entry_art, "cab_panel", Vector2(745, 504))
+	for index in ARRIVAL_FOCUS.size():
+		_entry_frames.append(PSD.place(_entry_art, "arrival_%d" % index, Vector2.ZERO))
 	PSD.place(_entry_art, "cab_lever", Vector2(798, 479))
-	PSD.place(_entry_art, "cab_hand", Vector2(809, 432))
+	_entry_hand = PSD.place(_entry_art, "cab_hand", Vector2(809, 432))
+	_show_entry_frame(_entry_frames.size())
 
 	_b1_exterior = Control.new()
 	_b1_exterior.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_skin.add_child(_b1_exterior)
 	_skin.move_child(_b1_exterior, 0)
-	PSD.place(_b1_exterior, "front_decoration", Vector2(99, 67))
-	PSD.place(_b1_exterior, "window_frame", Vector2(69, 10))
+	# Godot draws later siblings in front. These are PSD layers 8, 73, and the front decoration.
 	PSD.place(_b1_exterior, "window_lines", Vector2.ZERO)
-	PSD.place(_b1_exterior, "speed_illustration", Vector2(207, 239))
+	PSD.place(_b1_exterior, "window_frame", Vector2(69, 10))
+	_b1_front_decoration = PSD.place(_b1_exterior, "front_decoration", Vector2(99, 67))
+	_b1_speed_art = PSD.place(_b1_exterior, "speed_illustration", Vector2(207, 239))
 
 	_b1_chart_art = Control.new()
 	_b1_chart_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_b1_exterior.add_child(_b1_chart_art)
+	# PSD layers 12, 55, selection, 45, 54, 48, 44 (add), 48 (burn), 46.
+	PSD.place(_b1_chart_art, "chart_backing_psd", Vector2(938, 50))
 	PSD.place(_b1_chart_art, "chart_panel_psd", Vector2(965, 0)).self_modulate.a = 218.0 / 255.0
-	PSD.place(_b1_chart_art, "chart_judge_psd", Vector2(965, 530))
-	PSD.blend(_b1_chart_art, "chart_shadow_psd", Vector2(981, 539), 1, 133.0 / 255.0)
-	PSD.blend(_b1_chart_art, "chart_glow_psd", Vector2(975, 525), 2, 109.0 / 255.0)
-	PSD.place(_b1_chart_art, "chart_buttons_psd", Vector2(981, 540))
-	PSD.place(_b1_chart_art, "chart_side_psd", Vector2(1131, 176))
-	PSD.place(_b1_chart_art, "chart_marks_psd", Vector2(919, 494))
-	PSD.place(_b1_chart_art, "chart_label_psd", Vector2(1010, 600))
 	PSD.place(_b1_chart_art, "chart_vertical", Vector2(1033, 168))
-	PSD.place(_b1_chart_art, "chart_key_vertical_tip", Vector2(984, 202))
-	for index in 4:
-		PSD.place(_b1_chart_art, "chart_key_%d" % index, Vector2([965, 1004, 1040, 1073][index], 527))
+	PSD.place(_b1_chart_art, "chart_frame_psd", Vector2(960, 166))
+	PSD.place(_b1_chart_art, "chart_label_psd", Vector2(1010, 600))
+	PSD.place(_b1_chart_art, "chart_buttons_psd", Vector2(981, 540))
+	PSD.blend(_b1_chart_art, "chart_glow_psd", Vector2(975, 525), 2, 109.0 / 255.0)
+	PSD.blend(_b1_chart_art, "chart_shadow_psd", Vector2(981, 539), 1, 133.0 / 255.0)
+	PSD.place(_b1_chart_art, "chart_judge_psd", Vector2(965, 530))
 
 	_b1_map_panel = Control.new()
 	_b1_map_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -327,6 +338,8 @@ func _build_b1_presentation() -> void:
 func _apply_b1_hud_layout() -> void:
 	var use_b1 := _active_slot == 1 and not editor_mode_active
 	_b1_exterior.visible = use_b1
+	_station_label.visible = _active_slot != 1
+	pause_button.tooltip_text = "" if _active_slot == 1 else "暂停"
 	_driving_burn.visible = use_b1 and _train_entry == TrainEntry.NONE
 	_entry_art.visible = use_b1 or _train_entry != TrainEntry.NONE
 	_legacy_window.visible = not use_b1
@@ -368,16 +381,19 @@ func _reset_train_entry() -> void:
 	if _b1_map_panel.get_parent() != _b1_exterior:
 		_b1_map_panel.reparent(_b1_exterior, false)
 	_entry_window.hide()
-	_show_entry_frame(3)
+	_show_entry_frame(_entry_frames.size())
 
 
 func _show_entry_frame(index: int) -> void:
+	# The fifth frame keeps the last PSD pose and adds the middle arm.
+	var pose := mini(index, _entry_frames.size() - 1)
 	for i in _entry_frames.size():
-		_entry_frames[i].visible = i == index
+		_entry_frames[i].visible = i == pose
+	_entry_hand.visible = index >= _entry_frames.size()
 
 
 func _begin_first_boarding_if_pending() -> bool:
-	if not _first_boarding_pending or not _is_tutorial_chart():
+	if not _first_boarding_pending:
 		return false
 	_first_boarding_pending = false
 	_train_entry = TrainEntry.ARRIVAL
@@ -400,19 +416,21 @@ func _tick_train_entry(delta: float) -> bool:
 	if _train_entry != TrainEntry.ARRIVAL:
 		return false
 	_entry_time += delta
-	var arrival_end := ARRIVAL_FRAME_SEC * 4.0
+	var arrival_end := ARRIVAL_FRAME_SEC * _entry_frames.size()
 	var open_end := arrival_end + APERTURE_OPEN_SEC
-	var frame := mini(3, int(_entry_time / ARRIVAL_FRAME_SEC))
+	var frame := _entry_frames.size() if _entry_time >= arrival_end else int(_entry_time / ARRIVAL_FRAME_SEC)
 	_show_entry_frame(frame)
 	var progress := clampf((_entry_time - arrival_end) / APERTURE_OPEN_SEC, 0.0, 1.0)
-	_tutorial_overlay.show_aperture(_entry_art.get_global_transform_with_canvas() * ARRIVAL_FOCUS[frame], progress)
+	var focus: Vector2 = ARRIVAL_FOCUS[mini(frame, ARRIVAL_FOCUS.size() - 1)]
+	_tutorial_overlay.show_aperture(_entry_art.get_global_transform_with_canvas() * focus, progress)
 	if _entry_time >= open_end:
 		if not _hud_root.visible:
 			_apply_b1_hud_layout()
 			_hud_root.show()
 			_capture_entry_hud()
-		_slide_entry_hud(smoothstep(open_end, open_end + ENTRY_HUD_SEC, _entry_time))
-		if _entry_time >= open_end + ENTRY_HUD_SEC:
+		var hud_time := _entry_time - open_end
+		_slide_entry_hud(hud_time)
+		if hud_time >= ENTRY_HUD_END_SEC:
 			_restore_entry_hud()
 			_train_entry = TrainEntry.GUIDE
 			start_button.disabled = false
@@ -423,25 +441,30 @@ func _tick_train_entry(delta: float) -> bool:
 
 func _capture_entry_hud() -> void:
 	var groups := [
-		[[song_art, _station_label, pause_button], Vector2(0, -270)],
-		[[stick, speed_label, _b1_map_panel, blue_lever], Vector2(-540, 0)],
-		[[_b1_chart_art, rhythm_chart, combo_label], Vector2(520, 0)],
-		[[track_slots, edge, start_button, _red_button_art, _pressed_button_art], Vector2(0, 360)],
+		[[song_art, _station_label, pause_button], Vector2(0, -270), Vector2(-24, 0), 0.0, ENTRY_HUD_SEC],
+		[[_b1_speed_art, speed_label, _b1_map_panel], Vector2(-540, 0), Vector2(0, -36), 0.08, ENTRY_HUD_SEC],
+		[[_b1_chart_art, rhythm_chart, combo_label], Vector2(520, 0), Vector2(0, -30), 0.16, ENTRY_HUD_SEC],
+		[[track_slots, edge, start_button, _red_button_art, _pressed_button_art], Vector2(0, 360), Vector2(38, 0), 0.24, ENTRY_HUD_SEC],
+		[[stick, blue_lever], Vector2(-240, 120), Vector2(0, 32), ENTRY_LEVER_START_SEC, ENTRY_HUD_END_SEC],
 	]
 	for group: Array in groups:
 		for item: Control in group[0]:
-			_entry_hud_items[item] = [item.position, group[1], item.modulate.a]
+			var to_parent := item.get_parent().get_global_transform_with_canvas().affine_inverse() as Transform2D
+			_entry_hud_items[item] = [item.position, to_parent.basis_xform(group[1]),
+				to_parent.basis_xform(group[2]), item.modulate.a, group[3], group[4]]
 
 
-func _slide_entry_hud(progress: float) -> void:
+func _slide_entry_hud(time: float) -> void:
 	for item: Control in _entry_hud_items:
 		var base: Array = _entry_hud_items[item]
-		item.position = base[0] + base[1] * (1.0 - progress)
-		item.modulate.a = base[2] * progress
+		var progress := clampf(inverse_lerp(base[4], base[5], time), 0.0, 1.0)
+		var eased := 1.0 - pow(1.0 - progress, 3.0)
+		item.position = base[0] + base[1] * (1.0 - eased) + base[2] * (4.0 * eased * (1.0 - eased))
+		item.modulate.a = base[3] * smoothstep(0.0, 1.0, progress)
 
 
 func _restore_entry_hud() -> void:
-	_slide_entry_hud(1.0)
+	_slide_entry_hud(ENTRY_HUD_END_SEC)
 	_entry_hud_items.clear()
 
 
@@ -500,7 +523,7 @@ func _ready() -> void:
 	var loaded: ChartReader.LoadResult = ChartReader.load_from_file(chart_path)
 	if not loaded.ok and chart_path != CHART_PATH:
 		push_warning("保存的谱面无法读取，已载入随游戏附带的谱面。")
-		loaded = ChartReader.load_from_file(TutorialTimeline.CHART_PATH if not Saves.has_chapter_grade(1) else CHART_PATH)
+		loaded = ChartReader.load_from_file(CHART_PATH)
 	if loaded.ok and loaded.data != null:
 		chart = loaded.data
 		print("[LEVEL1] 谱面已加载：%s（%d 个节点 / %d 部件）" % [
@@ -598,7 +621,7 @@ func _assemble_stage() -> void:
 		bgm_path = chart.bgm_path
 		audio_offset_sec = chart.audio_offset_sec
 		fallback_duration_sec = chart.get_effective_duration_sec(24.0)
-	audio_clock.setup(bgm_path, fallback_duration_sec, audio_offset_sec, chart.duration_sec if _is_tutorial_chart() else 0.0)
+	audio_clock.setup(bgm_path, fallback_duration_sec, audio_offset_sec)
 	audio_clock.track_finished.connect(_on_track_finished)
 
 	world_view = get_node_or_null("WorldStageView") as WorldStageViewScript
@@ -1260,6 +1283,13 @@ func _beat():
 	calibrating = false
 
 func _build_result_overlay() -> void:
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	result_overlay.add_child(copy)
+	var background := _screen_rect(result_overlay, "ResultGrayscaleBackground")
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/level1/result_grayscale.gdshader")
+	background.material = material
 	var page = _paper_canvas(result_overlay)
 	_result_overlay_root = page
 	page.add_child(receipt)
@@ -1293,10 +1323,6 @@ func _build_result_overlay() -> void:
 	_level4_loop_btn.hide()
 	page.add_child(fail_sheet)
 	fail_sheet.size = page.size
-	var backdrop = ColorRect.new()
-	backdrop.size = page.size
-	backdrop.color = Color(0.01, 0.015, 0.025, 0.7)
-	fail_sheet.add_child(backdrop)
 	_original(fail_sheet, "40", 352, 385)
 	result_details = _add_label(fail_sheet, "Result", "", Rect2(375, 403, 530, 82), 27, HORIZONTAL_ALIGNMENT_CENTER)
 	fail_retry = page.hit(fail_sheet, "重来", Rect2(423, 489, 154, 59), _show_continue_confirm, true)
@@ -1596,7 +1622,8 @@ func _begin_start_gate_sequence() -> void:
 	world_view.reset_visuals()
 	world_view.get_node("SwitchmanLayer").hide()
 	world_view.set_monorail_mode(false)
-	world_view.set_orbit_preview(Rect2(-32, -1, 1387, 961), Vector3(INF, INF, INF))
+	world_view.set_orbit_preview(Rect2(-32, -1, 1387, 961), DEPARTURE_CAMERA_POSE,
+		Vector2.ZERO, DEPARTURE_CAMERA_FOCUS_BEHIND)
 	world_view.set_startup_gate_progress(1.0, false)
 	world_view.sync_orbit(_departure_chart, 0.0, {}, {}, false, 0, true)
 
@@ -1646,7 +1673,7 @@ func _prepare_formal_start() -> void:
 		side.hide()
 	gate_arm.hide()
 	gate_hand.hide()
-	_run_start_sec = 0.0 if _is_tutorial_chart() else clampf(chart.start_time_sec, 0.0, audio_clock.get_duration_sec())
+	_run_start_sec = 0.0 if _uses_level1_route() else clampf(chart.start_time_sec, 0.0, audio_clock.get_duration_sec())
 	if _run_start_sec >= audio_clock.get_duration_sec():
 		_run_start_sec = 0.0
 	audio_clock.seek_to(_run_start_sec)
@@ -1951,13 +1978,8 @@ func _tick_gameplay(delta: float) -> void:
 	# T1: 匀速巡航稳态速度显示
 	_set_speed(_drive_speed_kmh())
 	_sync_views(song_time, delta)
-	if _is_tutorial_chart() or (not _is_monorail_mode() and chart.rail_sequence.has_guide_hints):
+	if _show_level1_guide() or (not _uses_level1_route() and not _is_monorail_mode() and chart.rail_sequence.has_guide_hints):
 		_update_tutorial_presentation(song_time)
-	if _is_tutorial_chart():
-		var fade := clampf(1.0 - (audio_clock.get_duration_sec() - song_time) / ResultTransition.FADE_SEC, 0.0, 1.0)
-		audio_clock.set_bgm_gain(1.0 - fade)
-		_result_cover.color.a = fade
-		_result_cover.visible = fade > 0.0
 
 
 func _tick_finished(delta: float) -> void:
@@ -2008,8 +2030,10 @@ func _sync_rail_views(time: float, preview: bool = false) -> void:
 	if monorail_stage_ready:
 		_sync_monorail_stage(time)
 	var show_roses: bool = chart_editor.show_preview_roses if preview else _gardening_kit_active
+	_b1_front_decoration.texture = PSD.tex("front_decoration_rose" if show_roses else "front_decoration")
 	world_view.set_chart_roses_visible(show_roses)
-	world_view.sync_orbit(chart, time, render_decisions, {} if preview else resolved_prop_ids, preview, selected_lane, true)
+	var rail_end := audio_clock.get_duration_sec() if _uses_level1_route() else 0.0
+	world_view.sync_orbit(chart, time, render_decisions, {} if preview else resolved_prop_ids, preview, selected_lane, true, rail_end)
 	world_view.sync_gardening_roses(show_roses and not is_monorail,
 		_preview_roses if preview else _runtime_roses, {} if preview else _resolved_rose_ids)
 	if is_monorail and not monorail_stage_ready:
@@ -2409,7 +2433,7 @@ func _on_editor_chart_changed(updated_chart: Chart) -> void:
 func _load_rail_example(use_example: bool) -> void:
 	var path := "res://data/rail_sequence_example.json" if use_example else CHART_PATH
 	if not use_example:
-		var selected := _slot_path(_active_slot)
+		var selected := _level_slot_source(_active_slot)
 		if FileAccess.file_exists(selected):
 			path = selected
 		elif _active_slot != 1:
@@ -2428,9 +2452,6 @@ func _read_chart_file(path: String, message: String, slot_id: int = 0) -> bool:
 		_active_slot = slot_id
 	chart = loaded.data
 	_demo_mode = path.ends_with("b1_demo.json")
-	if slot_id == 1 and chart.bgm_path == "res://assets/audio/bgm/level1_bgm.ogg":
-		chart.bgm_path = "res://assets/audio/bgm/level1_bgm.mp3"
-		chart.duration_sec = 132.048981
 	if not chart.perspective.is_empty():
 		perspective_config.apply_dict(chart.perspective)
 		world_view.apply_perspective_config(perspective_config)
@@ -2438,7 +2459,7 @@ func _read_chart_file(path: String, message: String, slot_id: int = 0) -> bool:
 	_station_label.text = _station_name()
 	_rail_pending.clear()
 	_rail_decisions.clear()
-	audio_clock.setup(chart.bgm_path, chart.get_effective_duration_sec(), 0.0 if _is_tutorial_chart() else chart.audio_offset_sec + offset_ms * 0.001, chart.duration_sec if _is_tutorial_chart() else 0.0)
+	audio_clock.setup(chart.bgm_path, chart.get_effective_duration_sec(), 0.0 if _uses_level1_route() else chart.audio_offset_sec + offset_ms * 0.001)
 	chart_editor.bind_chart(chart, audio_clock.get_duration_sec())
 	if not loaded.warnings.is_empty():
 		message += "（附 %d 条提示） · %s" % [loaded.warnings.size(), "；".join(loaded.warnings)]
@@ -2489,7 +2510,7 @@ func _show_level_picker() -> void:
 	rows.custom_minimum_size.x = 420
 	dialog.add_child(rows)
 	for slot in range(1, 5):
-		var path := _slot_path(slot)
+		var path := _level_slot_source(slot)
 		var title := "空槽 · 新建关卡"
 		if FileAccess.file_exists(path):
 			var stored := ChartReader.load_from_file(path)
@@ -2542,13 +2563,11 @@ func _select_level(slot: int) -> void:
 			restart_level()
 			_show_feedback("缺少第 2 关谱面，请先通过 F2 制谱保存", Color("#ff9482"))
 			return
-	var missing := not FileAccess.file_exists(path) and slot > 1 and not editor_mode_active
-	if not FileAccess.file_exists(path) and (slot == 1 or missing):
+	var missing := not FileAccess.file_exists(path) and slot == 3 and not editor_mode_active
+	if missing:
 		path = CHART_PATH
 	if FileAccess.file_exists(path):
 		var loaded := _read_chart_file(path, "已读取第 %d 关" % slot, slot)
-		if not loaded and path == TutorialTimeline.SAVED_CHART_PATH:
-			loaded = _read_chart_file(TutorialTimeline.CHART_PATH, "已载入内置引导谱面", slot)
 		if not loaded:
 			if is_instance_valid(_level_picker):
 				_level_picker.title = "第 %d 关谱面读取失败" % slot
@@ -2589,24 +2608,32 @@ func _select_level(slot: int) -> void:
 	chart_editor.set_status_message("已创建第 %d 关，可导入 BGM。" % slot)
 
 
-func _is_tutorial_chart() -> bool:
-	return chart != null and chart.level_id == TutorialTimeline.LEVEL_ID
+func _uses_level1_route() -> bool:
+	return _active_slot == 1 and chart != null and chart.level_id == LEVEL1_ID
 
 
-func _tutorial_slot_source() -> String:
-	var saved := TutorialTimeline.SAVED_CHART_PATH
-	return saved if FileAccess.file_exists(saved) else TutorialTimeline.CHART_PATH
+func _show_level1_guide() -> bool:
+	return _level1_guide_enabled and _uses_level1_route()
 
 
 func _level_slot_source(slot: int) -> String:
-	if slot == 1 and not Saves.has_chapter_grade(1):
-		return _tutorial_slot_source()
-	return _slot_path(slot)
+	var saved := _slot_path(slot)
+	if slot == 1:
+		if FileAccess.file_exists(saved):
+			var loaded := ChartReader.load_from_file(saved)
+			if loaded.ok and loaded.data.level_id == LEVEL1_ID and loaded.data.bgm_path == LEVEL1_BGM_PATH:
+				return saved
+		return CHART_PATH
+	if slot == 4 and not FileAccess.file_exists(saved):
+		return LEVEL4_CHART_PATH
+	return saved
 
 
 func _slot_path(slot: int) -> String:
 	if slot == 1:
 		return SAVED_CHART_PATH
+	if slot == 4:
+		return LEVEL4_SAVED_CHART_PATH
 	return "user://level%d_chart.json" % slot
 
 
@@ -2615,6 +2642,7 @@ func _on_editor_save_requested(updated_chart: Chart) -> void:
 		return
 	var dialog := AcceptDialog.new()
 	dialog.title = "关卡谱面"
+	_apply_ui_font_theme(dialog)
 	dialog.ok_button_text = "关闭"
 	chart_editor.add_child(dialog)
 	var rows := VBoxContainer.new()
@@ -2625,10 +2653,8 @@ func _on_editor_save_requested(updated_chart: Chart) -> void:
 	save_status.custom_minimum_size.x = 520
 	save_status.add_theme_color_override("font_color", Color("#ffba9c"))
 	rows.add_child(save_status)
-	for slot in [0, 1, 2, 3, 4]:
-		var path := _tutorial_slot_source() if slot == 0 else _slot_path(slot)
-		if slot == 1 and not FileAccess.file_exists(path):
-			path = CHART_PATH
+	for slot in range(1, 5):
+		var path := _level_slot_source(slot)
 		if slot == 2 and not FileAccess.file_exists(path):
 			path = "res://data/level2_chart.json"
 		var occupied := FileAccess.file_exists(path)
@@ -2639,21 +2665,20 @@ func _on_editor_save_requested(updated_chart: Chart) -> void:
 		if occupied:
 			var loaded := ChartReader.load_from_file(path)
 			name_text = loaded.data.station_name if loaded.ok else "谱面读取失败"
-		label.text = "第 1 关引导  ·  %s" % name_text if slot == 0 else "第 %d 关  ·  %s" % [slot, name_text]
+		label.text = "第 %d 关  ·  %s" % [slot, name_text]
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(label)
 		var read := Button.new()
 		read.text = "读取"
 		read.disabled = not occupied
 		read.pressed.connect(func() -> void:
-			if _read_chart_file(path, "已读取谱面", maxi(1, slot)):
-				_active_slot = maxi(1, slot)
+			if _read_chart_file(path, "已读取谱面", slot):
+				_active_slot = slot
 				chart_editor.set_active_slot(_active_slot)
 				dialog.queue_free())
 		row.add_child(read)
 		var save := Button.new()
-		save.text = "保存引导" if slot == 0 else ("覆盖" if occupied else "保存")
-		save.disabled = (slot == 0) != _is_tutorial_chart()
+		save.text = "覆盖" if occupied else "保存"
 		save.pressed.connect(func() -> void:
 			if not occupied:
 				if _write_chart_slot(updated_chart, slot):
@@ -2662,8 +2687,9 @@ func _on_editor_save_requested(updated_chart: Chart) -> void:
 					save_status.text = chart_editor._status_message
 				return
 			var confirm := ConfirmationDialog.new()
-			confirm.title = "覆盖引导谱面" if slot == 0 else "覆盖第 %d 关" % slot
-			confirm.dialog_text = "将当前谱面保存到引导槽。" if slot == 0 else "将当前谱面保存到第 %d 关。" % slot
+			confirm.title = "覆盖第 %d 关" % slot
+			confirm.dialog_text = "将当前谱面保存到第 %d 关。" % slot
+			_apply_ui_font_theme(confirm)
 			dialog.add_child(confirm)
 			confirm.confirmed.connect(func() -> void:
 				if _write_chart_slot(updated_chart, slot):
@@ -2687,12 +2713,15 @@ func _write_chart_slot(updated_chart: Chart, slot: int) -> bool:
 		chart_editor.commit_pending_chart_edits()
 	updated_chart.perspective = perspective_config.to_dict()
 	updated_chart.sort_nodes_and_segments()
-	var path := TutorialTimeline.SAVED_CHART_PATH if slot == 0 else _slot_path(slot)
-	var slot_label := "第 1 关引导" if slot == 0 else "第 %d 关" % slot
+	if slot == 1 and (updated_chart.level_id != LEVEL1_ID or updated_chart.bgm_path != LEVEL1_BGM_PATH):
+		chart_editor.set_status_message("第 1 关只能保存使用原引导音乐的第一关谱面。")
+		return false
+	var path := _slot_path(slot)
+	var slot_label := "第 %d 关" % slot
 	var warnings: Array[String] = []
 	var error := ChartReader.save_to_file(updated_chart, path, warnings)
 	if error == OK:
-		_active_slot = maxi(1, slot)
+		_active_slot = slot
 		if slot == 2:
 			_level2_missing_chart = false
 		if chart_editor != null and chart_editor.has_method("set_active_slot"):
@@ -2737,7 +2766,7 @@ func _apply_feel_tuning(config: FeelTuningScript) -> void:
 		chart.timing.judge_window_sec = config.judge_window_sec
 		chart.timing.note_lead_time_sec = config.note_lead_time_sec
 		chart.audio_offset_sec = config.audio_offset_sec
-	audio_clock.set_audio_offset(0.0 if _is_tutorial_chart() else config.audio_offset_sec+offset_ms*0.001)
+	audio_clock.set_audio_offset(0.0 if _uses_level1_route() else config.audio_offset_sec+offset_ms*0.001)
 	blue_lever.apply_tuning(config.lever_return_time_sec, config.lever_drag_threshold)
 	world_view.apply_dynamics_tuning(config.camera_shake_intensity)
 	if not config.ui_animations_enabled:
@@ -2798,12 +2827,12 @@ func _on_lever_triggered(direction: String) -> void:
 		_play_gimbal_auto_lever_fx(direction)
 		_show_feedback("一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
 	var mirror_dual_active := bool(_mirror_state.get("active", false)) and not bool(_mirror_state.get("merging", false)) and not bool(_mirror_state.get("colliding", false))
-	if not _free_mode_active and not valid_turn and (not mirror_dual_active or _is_tutorial_chart()):
-		if not _is_tutorial_chart() and not chart.rail_sequence.sections.is_empty():
+	if not _free_mode_active and not valid_turn and (not mirror_dual_active or _uses_level1_route()):
+		if not _uses_level1_route() and not chart.rail_sequence.sections.is_empty():
 			world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, current_lane, current_lane)
 		return
 	var previous_lane := current_lane
-	if mirror_dual_active and not _is_tutorial_chart():
+	if mirror_dual_active and not _uses_level1_route():
 		# 双车期间无最边缘轨道限制、允许交错，实体车与镜像车严格轴对称移动
 		var delta_lane := -1 if direction == "left" else 1
 		current_lane = current_lane + delta_lane
@@ -2815,7 +2844,7 @@ func _on_lever_triggered(direction: String) -> void:
 		var delta_lane := -1 if direction == "left" else 1
 		current_lane = _bounded_lane(delta_lane, audio_clock.get_song_time_sec())
 		world_view.trigger_train_turn(direction, current_lane)
-	if not _is_tutorial_chart() or _free_mode_active:
+	if not _uses_level1_route() or _free_mode_active:
 		world_view.trigger_orbit_turn_prediction(direction, song_time, chart, _rail_decisions, previous_lane, current_lane)
 	if current_lane != previous_lane:
 		Sfx.play(self, "hit")
@@ -2849,9 +2878,10 @@ func _resolve_overdue_nodes(song_time: float) -> void:
 				_play_gimbal_auto_lever_fx(node.direction)
 				world_view.trigger_train_turn(node.direction, clampi(current_lane, -1, 1))
 				_resolve_node(node, Rules.Outcome.HIT)
-				_show_feedback("引导 · 已自动转向" if guided else "一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
+				if not guided or not _uses_level1_route() or _show_level1_guide():
+					_show_feedback("引导 · 已自动转向" if guided else "一次性自动化云台 · 已自动纠正转向", Color("#8af7d9"))
 				continue
-			if _is_tutorial_chart():
+			if _uses_level1_route():
 				_resolve_node(node, Rules.Outcome.MISS)
 			else:
 				resolved_ids[node.id] = "miss"
@@ -3306,8 +3336,6 @@ func _on_track_finished() -> void:
 
 func _present_result_after_blackout() -> void:
 	_tutorial_overlay.reset()
-	if _is_tutorial_chart():
-		_result_cover.color.a = 1.0
 	_result_cover.present(func() -> void:
 		result_overlay.show()
 		Sfx.play(self, "sfx_result_popup")
@@ -3424,7 +3452,7 @@ func _reset_shop_item_run_state() -> void:
 	_heliocentric_cutscene_playing = false
 	_last_fall_event_key = -1
 	_gardening_kit_active = Saves.has_item(Saves.ITEM_GARDENING_KIT)
-	if _is_tutorial_chart():
+	if _uses_level1_route():
 		_gimbal_charges = 0
 		_mirror_shield_charges = 0
 		_heliocentric_active = false
@@ -3822,7 +3850,7 @@ func _get_ui_font() -> Font:
 	return _ui_font
 
 
-func _apply_ui_font_theme(control: Control, default_size: int = 20) -> void:
+func _apply_ui_font_theme(control: Node, default_size: int = 20) -> void:
 	if control == null:
 		return
 	var face := _get_ui_font()
@@ -4016,12 +4044,15 @@ func _configure_event_director(is_preview: bool = false) -> void:
 	if _event_director == null:
 		return
 	_is_preview_event_run = is_preview
-	_first_boarding_pending = _active_slot == 1 and _is_tutorial_chart() and not is_preview
+	var first_clear_done := Saves.has_chapter_grade(1)
+	var multi_loop := Saves.is_multi_loop()
+	_level1_guide_enabled = not is_preview and not first_clear_done and not multi_loop
+	_first_boarding_pending = _show_level1_guide()
 	var bound_events: Array = chart.bound_events if chart != null else []
 	_event_director.configure_for_run(_active_slot, bound_events, {
-		"is_first_clear_done": Saves.has_chapter_grade(1),
+		"is_first_clear_done": first_clear_done,
 		"is_preview": is_preview,
-		"is_multi_loop": Saves.is_multi_loop(),
+		"is_multi_loop": multi_loop,
 	})
 
 
@@ -4030,7 +4061,7 @@ func _control_center(control: Control) -> Vector2:
 
 
 func _update_tutorial_mirror_route(time: float) -> void:
-	if not _is_tutorial_chart() or not bool(_mirror_state.get("active", false)) or bool(_mirror_state.get("merging", false)):
+	if not _uses_level1_route() or not bool(_mirror_state.get("active", false)) or bool(_mirror_state.get("merging", false)):
 		return
 	var sequence := chart.rail_sequence
 	var rail := sequence.route_section(time, _rail_decisions)
@@ -4041,7 +4072,7 @@ func _update_tutorial_mirror_route(time: float) -> void:
 
 
 func _update_tutorial_presentation(time: float) -> void:
-	if _is_tutorial_chart():
+	if _show_level1_guide():
 		_tutorial_overlay.advance(time)
 	for note: Chart.ChartNodeData in chart.route_notes(_rail_decisions):
 		if note.ext.get("guide_hint") != true or note.time_sec < _run_start_sec or resolved_ids.has(note.id):

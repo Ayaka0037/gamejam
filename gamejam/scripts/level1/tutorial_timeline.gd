@@ -1,8 +1,5 @@
 extends RefCounted
 
-const CHART_PATH := "res://data/level1_tutorial_chart.json"
-const SAVED_CHART_PATH := "user://level1_tutorial_chart.json"
-const LEVEL_ID := "level_1_tutorial"
 const LINE_RATE := 6.5
 
 # Only presentation cues live here. Rail geometry, judgment and contacts come from the chart.

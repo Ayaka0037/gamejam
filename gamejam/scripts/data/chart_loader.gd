@@ -54,8 +54,9 @@ static func parse_dict(raw: Variant) -> LoadResult:
 			result.warnings.append("chart_mode 必须为 %s 之一" % "/".join(Chart.VALID_CHART_MODES))
 	if chart.chart_mode not in Chart.VALID_CHART_MODES:
 		chart.chart_mode = "drive"
-	chart.bgm_path = _nonempty_string(fields, "bgm_path", "", result)
-	if not _is_valid_bgm_path(chart.bgm_path):
+	var bgm: Variant = fields.get("bgm_path")
+	chart.bgm_path = bgm if bgm is String else ""
+	if not bgm is String or (not chart.bgm_path.is_empty() and not _is_valid_bgm_path(chart.bgm_path)):
 		result.warnings.append("bgm_path 必须是有效音频路径")
 		chart.bgm_path = ""
 	chart.audio_offset_sec = _number(fields, "audio_offset_sec", "", result, 0.0)

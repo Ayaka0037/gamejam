@@ -1,4 +1,4 @@
-extends Control
+extends "res://scripts/psd_room_art.gd"
 
 const Timeline = preload("res://scripts/level1/tutorial_timeline.gd")
 const PORTRAITS := {
@@ -31,6 +31,7 @@ var pointer_target := ""
 
 
 func _ready() -> void:
+	apply_font()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -52,7 +53,6 @@ func _ready() -> void:
 	_line.size = Vector2(480, 96)
 	_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_line.add_theme_font_override("font", preload("res://assets/fonts/SumrSans.ttf"))
 	_line.add_theme_font_size_override("font_size", 26)
 	_line.add_theme_color_override("font_color", Color("#efe6d2"))
 	_dialogue.add_child(_line)
@@ -110,7 +110,7 @@ func advance(time: float) -> void:
 			_line.text = cue.line
 			_line.visible_characters = 0
 			_line_start = cue.time
-			_line_duration = cue.get("line_duration", _line.text.length() / Timeline.LINE_RATE)
+			_line_duration = float(cue.get("line_duration", _line.text.length() / Timeline.LINE_RATE)) * 0.5
 		if cue.has("pointer"):
 			set_pointer(cue.pointer, cue.time)
 	var alpha := clampf(time / 1.6, 0.0, 1.0)

@@ -7,6 +7,7 @@ signal node_changed(node: Dictionary)
 const Progress = preload("res://scripts/core/progress_store.gd")
 const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const CHARACTERS_PER_SECOND := 32.0
+const LINES_PER_PAGE := 3
 const DIALOGUE_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const DIALOGUE_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
@@ -19,6 +20,7 @@ var _reply_bubble_styles: Array[StyleBoxTexture] = []
 var _bubble_anim_time: float = 0.0
 var _bubble_frame_idx: int = -1
 var _current_is_call: bool = false
+var _phone_top_y := 136.0
 
 var animations_enabled: bool = true
 var current_node_id: String = ""
@@ -132,6 +134,12 @@ func skip_episode() -> void:
 	_end(end_action, true)
 
 
+func set_phone_top_y(top_y: float) -> void:
+	_phone_top_y = top_y
+	if visible and not _current_is_call:
+		_dialogue_panel.position.y = top_y
+
+
 func get_active_dialogue_rect() -> Rect2:
 	if not visible or _dialogue_panel == null:
 		return Rect2()
@@ -189,7 +197,8 @@ func _process(delta: float) -> void:
 			if bubble != null:
 				bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[_bubble_frame_idx])
 	if typing:
-		_character_count += delta * CHARACTERS_PER_SECOND
+		var rate := CHARACTERS_PER_SECOND if _current_is_call else 2.0 * CHARACTERS_PER_SECOND
+		_character_count += delta * rate
 		if int(_character_count) >= _body.text.length():
 			_finish_line()
 		else:
@@ -217,7 +226,11 @@ func _show_node(node_id: String) -> void:
 	_speaker.text = _node["speaker"]
 	_nameplate.hide()
 	var bubble := _body.get_parent() as Panel
-	if _body.text != "" and visible and _speaker.text != last_voice:
+	var call_line := _speaker.text == "电话"
+	var next_position := Vector2(50, 504) if call_line else Vector2(109, _phone_top_y)
+	var next_size := Vector2(270, 140) if call_line else Vector2(205, 145)
+	if _body.text != "" and visible and _speaker.text != last_voice \
+			and not bubble.get_rect().intersects(Rect2(next_position, next_size)):
 		if is_instance_valid(previous):
 			var old := previous
 			old.hide()
@@ -232,37 +245,42 @@ func _show_node(node_id: String) -> void:
 		add_child(previous)
 		move_child(previous,0)
 		var drift := previous.create_tween()
-		drift.tween_property(previous,"position:y",previous.position.y+18,0.28)
-		drift.tween_interval(1.25)
+		drift.tween_interval(1.53)
 		drift.tween_property(previous,"modulate:a",0.0,0.38)
 		drift.tween_callback(previous.queue_free)
 	last_voice = _speaker.text
-	var call_line := last_voice == "电话"
 	_current_is_call = call_line
 	_bubble_anim_time = 0.0
 	_bubble_frame_idx = 0
-	bubble.position = Vector2(50,504) if call_line else Vector2(109,330)
-	bubble.size = Vector2(270,108) if call_line else Vector2(205,114)
-	_body.position = Vector2(57,14) if call_line else Vector2(13,14)
-	_body.size = Vector2(195,79) if call_line else Vector2(157,80)
-	_indicator.position = Vector2(207,74) if call_line else Vector2(126,80)
+	bubble.position = next_position
+	bubble.size = next_size
+	_body.position = Vector2(57, 14) if call_line else Vector2(13, 14)
+	_body.size = Vector2(195, 96) if call_line else Vector2(157, 96)
+	_indicator.position = Vector2(207, 110) if call_line else Vector2(126, 110)
 	if not call_line and _reply_bubble_styles.size() == 3:
 		bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[0])
 	else:
 		bubble.add_theme_stylebox_override("panel", paper("B61" if call_line else "B63"))
 	pages.clear()
-	var rest := str(_node.text)
-	var limit := 16 if call_line else 14
-	while rest.length()>limit:
-		var split := limit
-		for i in range(limit-1,limit/2,-1):
-			if rest[i] in "，。！？、；…":
-				split=i+1
-				break
-		pages.append(rest.left(split))
-		rest=rest.substr(split)
-	pages.append(rest)
+	_paginate(str(_node.text))
 	_next_page()
+
+
+func _paginate(rest: String) -> void:
+	var paragraph := TextParagraph.new()
+	paragraph.width = _body.size.x
+	paragraph.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	var font := _body.get_theme_font("font")
+	var font_size := _body.get_theme_font_size("font_size")
+	while not rest.is_empty():
+		paragraph.clear()
+		paragraph.add_string(rest, font, font_size)
+		if paragraph.get_line_count() <= LINES_PER_PAGE:
+			break
+		var split := paragraph.get_line_range(LINES_PER_PAGE - 1).y
+		pages.append(rest.left(split))
+		rest = rest.substr(split)
+	pages.append(rest)
 
 func _next_page():
 	_body.text = pages.pop_front()
@@ -514,7 +532,10 @@ func _play_ui_click() -> void:
 
 func _start_typing_sfx() -> void:
 	_stop_typing_sfx()
-	_typing_sfx = Sfx.play(self, "dialogue_type", true, 1.5, -9.0)
+	if _current_is_call:
+		_typing_sfx = Sfx.play(self, "phone_type", true, 1.0, -9.0)
+	else:
+		_typing_sfx = Sfx.play(self, "dialogue_type", true, 1.5, -9.0)
 
 
 func _stop_typing_sfx() -> void:

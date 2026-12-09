@@ -83,6 +83,7 @@ var exit_page: Control
 var shop_page: Control
 var story_editor: Control
 var home_minigame: Control
+var _level3_base_pose := 0
 var missing_level2_modal: Control
 var level_board: Control
 var tab_title_art: TextureRect
@@ -107,6 +108,11 @@ var light_lamp_dodge: TextureRect
 var light_side_dodge: TextureRect
 var light_shafts_add: TextureRect
 var light_base_alphas: Dictionary = {}
+var _lamp_light_origin := Vector2.ZERO
+var _shaft_light_origin := Vector2.ZERO
+var _light_pulse_at := 0.0
+var _light_pulse_duration := 0.0
+var _light_rng := RandomNumberGenerator.new()
 var cursor_id := ""
 var left_pressed := false
 var cursor_textures: Dictionary = {}
@@ -125,7 +131,6 @@ var _autosave_coin_tween: Tween
 var _autosave_listener: Callable
 var _hanging_up_phone := false
 var departing := false
-var _pending_level3_result: Dictionary = {}
 var _dialogue_records: Dictionary = {
 	"first": {},
 	"replay": {},
@@ -146,8 +151,11 @@ var _has_prev_mouse := false
 var _pet_squash := 0.0
 var _pet_squash_target := 0.0
 var _pet_head_sfx_cooldown := 0.0
+var _train_bgm: AudioStreamPlayer
+var _level3_intro_bgm: AudioStreamPlayer
 var _pose_base_y := 645.0
 var _phone_ring_player: AudioStreamPlayer
+var _handset_hint_player: AudioStreamPlayer
 var _phone_ring_wait := 0.0
 var _phone_ring_rng := RandomNumberGenerator.new()
 var _arrow_visible_key := ""
@@ -196,6 +204,7 @@ func _ready() -> void:
 	carriage.add_child(receiver)
 	handset = _phone(36)
 	phone_cover = _phone(37)
+	dialogue.set_phone_top_y(phone_cover.global_position.y - dialogue.global_position.y)
 	handset_home = handset.position
 	handset.mouse_filter = MOUSE_FILTER_STOP
 	handset.gui_input.connect(_drag_handset)
@@ -224,7 +233,6 @@ func _ready() -> void:
 	_add_v2_tex(level_board, "level_board_full", Rect2(0, 0, 320, 108))
 	tab = hit(level_board, "选择关卡", Rect2(0, 50, 320, 58), _toggle_slots)
 	_wire_soft_click(tab)
-	_wire_hover_sound(tab)
 	tab_title_art = art(level_board, "B55", Rect2(164, 64, 137, 30))
 	slots = Control.new()
 	slots.name = "LevelSlots"
@@ -232,7 +240,6 @@ func _ready() -> void:
 	slots.modulate.a = 0.0
 	slots.mouse_filter = MOUSE_FILTER_IGNORE
 	level_board.add_child(slots)
-	_add_v2_tex(slots, "level_full_3", Rect2(33, 24, 267, 71))
 	art(slots, "B53", Rect2(78, 57, 192, 32))
 	slots_dynamic = Control.new()
 	slots_dynamic.name = "LevelSlotsDynamic"
@@ -252,9 +259,7 @@ func _ready() -> void:
 	art(pull_cord, "B56", Rect2(0, 0, 17, 225))
 	var pull_cord_btn := hit(pull_cord, "拉绳", Rect2(-10, 18, 40, 210), _toggle_slots)
 	_wire_soft_click(pull_cord_btn)
-	_wire_hover_sound(pull_cord_btn)
 	arrow = icon(room_controls,"arrow","接听 / 出门",Rect2(108,294,48,63),_advance_phone)
-	arrow.pressed.connect(_play_result_popup)
 	arrow.pivot_offset = arrow.size * 0.5
 	arrow.hide()
 	monologue = Control.new()
@@ -264,12 +269,12 @@ func _ready() -> void:
 		var mf := _load_v2_tex("mono_bubble_%d" % i)
 		if mf != null:
 			monologue_frames.append(mf)
-	monologue_bg = art(monologue,"B66",Rect2(109,199,211,101))
+	monologue_bg = art(monologue, "B66", HomeTurnMinigameOverlayScript.DAILY_BUBBLE_RECT)
 	if not monologue_frames.is_empty():
 		monologue_bg.texture = monologue_frames[0]
 	monologue_text = Label.new()
-	monologue_text.position = Vector2(124, 215)
-	monologue_text.size = Vector2(148, 74)
+	monologue_text.position = HomeTurnMinigameOverlayScript.DAILY_TEXT_RECT.position
+	monologue_text.size = HomeTurnMinigameOverlayScript.DAILY_TEXT_RECT.size
 	monologue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	monologue_text.add_theme_font_size_override("font_size", 20)
 	var dialogue_font := _load_dialogue_font()
@@ -313,11 +318,11 @@ func _ready() -> void:
 	var frame_border := paint(right_bar_controls,"B85")
 	frame_border.mouse_filter = MOUSE_FILTER_IGNORE
 	icon(right_bar_controls,"bulb","提示",Rect2(942,45,65,83),func():
-		_play_result_popup()
+		_play_ui_click()
 		hint_page.show())
 	icon(right_bar_controls,"shop","商店",Rect2(940,159,83,40),func():
+		_play_ui_click()
 		if shop_page.visible:
-			_play_ui_click()
 			if shop_page.has_method("close_animated"):
 				shop_page.close_animated()
 			elif shop_page.has_method("close_shop"):
@@ -372,7 +377,7 @@ func _ready() -> void:
 	exit_btn.mouse_exited.connect(func():
 		exit_dropdown.hide())
 	var settings_btn := hit(right_bar_controls, "设置", Rect2(982, 222, 52, 86), func():
-		Sfx.play(self, "sfx_lever_switch", false, 1.0, -4.0)
+		_play_ui_click()
 		settings.show())
 	var settings_sw := _add_v2_tex(settings_btn, "settings_switch", Rect2(8, 4, 39, 78))
 	if settings_sw.texture == null:
@@ -391,6 +396,9 @@ func _ready() -> void:
 	home_minigame = HomeTurnMinigameOverlayScript.new()
 	add_child(home_minigame)
 	home_minigame.session_finished.connect(_on_home_minigame_finished)
+	home_minigame.home_pose_requested.connect(_on_level3_home_pose_requested)
+	_train_bgm = Sfx.play(self, "train_pass", true, 1.0, -14.0)
+	home_minigame.visibility_changed.connect(_sync_train_bgm)
 	move_child(dialogue, -1)
 	dialogue.action_requested.connect(_dialogue_done)
 	dialogue.node_changed.connect(_on_dialogue_node_changed)
@@ -449,6 +457,7 @@ func _ready() -> void:
 		_daily()
 		blocker.queue_free()
 		if not _is_multi_loop() and episodes.has("level3_opening"):
+			await _start_level3_intro_music()
 			_pending_ring_after_dialogue = true
 			_open("level3_opening", false, "replay" if _is_replay_slot(3) else "first")
 		else:
@@ -492,7 +501,8 @@ var current_pose_frame: int = 22
 func _pose(frame:int):
 	if frame == 21 and not departing:
 		frame = 22
-	if frame == 26 and Progress.is_espresso_used():
+	# Older dialogue can request the unfinished chin pose by name or frame number.
+	if frame == 28 or (frame == 26 and Progress.is_espresso_used()):
 		frame = 22
 	current_pose_frame = frame
 	var mask := _load_tex_fallback(PAINT+"hit%d.png"%frame)
@@ -520,8 +530,8 @@ func _pose(frame:int):
 
 func _daily_candidates() -> Array[int]:
 	if Progress.is_espresso_used():
-		return [22, 23, 24, 28]
-	return [22, 23, 24, 26, 28]
+		return [22, 23, 24]
+	return [22, 23, 24, 26]
 
 func _daily():
 	var candidates := _daily_candidates()
@@ -689,6 +699,7 @@ func _process(delta:float):
 	papers.position = -FRAME + desk.position + Vector2(0.18 * sin(t * 19.0), 0.12 * sin(t * 27.0))
 	post.position = -FRAME + sway * 1.15
 	receiver.position = desk.position + sway * 0.65
+	dialogue.set_phone_top_y(phone_cover.global_position.y - dialogue.global_position.y)
 	if handset.visible and not handset_dragging:
 		handset.position = handset_home + sway * Vector2(0.32, 0.28)
 	background.position = -FRAME + seat.position.lerp(desk.position, 0.4)
@@ -813,6 +824,10 @@ func _setup_ambient_lighting(parent: Control) -> void:
 	light_ceiling_add = _add_additive_light(parent, "B10", ambient_tint, b10_a)
 	var b40_a := (93.0 / 255.0) * 0.48 * shaft_scale
 	light_shafts_add = _add_additive_light(parent, "B40", ambient_tint, b40_a)
+	# PSD 1010 layers 032 (color dodge) and 037 (screen) map to B35 and B40.
+	_lamp_light_origin = light_lamp_dodge.position
+	_shaft_light_origin = light_shafts_add.position
+	_schedule_light_pulse(room_clock)
 	light_base_alphas = {
 		"B9": b9_a,
 		"B10": b10_a,
@@ -821,17 +836,31 @@ func _setup_ambient_lighting(parent: Control) -> void:
 		"B40": b40_a,
 	}
 
+func _schedule_light_pulse(t: float) -> void:
+	_light_pulse_at = t + _light_rng.randf_range(8.0, 20.0)
+	_light_pulse_duration = _light_rng.randf_range(3.2, 4.8)
+
+
 func _update_ambient_lighting(t: float) -> void:
+	var pulse_age := t - _light_pulse_at
+	if pulse_age >= _light_pulse_duration:
+		_schedule_light_pulse(t)
+		pulse_age = t - _light_pulse_at
+	var phase := clampf(pulse_age / _light_pulse_duration, 0.0, 1.0)
+	var envelope := pow(sin(phase * PI), 2.0)
+	var drift := Vector2(1.4 * sin(t * 0.23), 0.85 * sin(t * 0.31))
 	if light_ambient_dodge != null:
 		light_ambient_dodge.modulate.a = float(light_base_alphas.get("B9", 0.41)) * (1.0 + 0.05 * sin(t * 0.78))
 	if light_lamp_dodge != null:
-		light_lamp_dodge.modulate.a = float(light_base_alphas.get("B35", 0.49)) * (1.0 + 0.08 * sin(t * 1.42 + 0.9) + 0.025 * sin(t * 3.1))
+		light_lamp_dodge.position = _lamp_light_origin + drift
+		light_lamp_dodge.modulate.a = float(light_base_alphas["B35"]) * (1.0 + 0.55 * envelope * sin(pulse_age * 1.45))
 	if light_side_dodge != null:
 		light_side_dodge.modulate.a = float(light_base_alphas.get("B38", 0.70)) * (1.0 + 0.06 * sin(t * 1.05 + 2.1))
 	if light_ceiling_add != null:
 		light_ceiling_add.modulate.a = float(light_base_alphas.get("B10", 0.24)) * (1.0 + 0.05 * sin(t * 0.62 + 1.4))
 	if light_shafts_add != null:
-		light_shafts_add.modulate.a = float(light_base_alphas.get("B40", 0.18)) * (1.0 + 0.07 * sin(t * 0.54 + 0.4))
+		light_shafts_add.position = _shaft_light_origin + drift * 0.65
+		light_shafts_add.modulate.a = float(light_base_alphas["B40"]) * (1.0 + 0.65 * envelope * sin(pulse_age * 1.45 + 1.1))
 
 func _load_v2_tex(filename: String) -> Texture2D:
 	var path := V2_DIR + filename + ".png"
@@ -905,30 +934,37 @@ func _build_slots() -> void:
 	for child: Node in target_parent.get_children():
 		target_parent.remove_child(child)
 		child.queue_free()
-	var full_unlocked := _load_v2_tex("level_full_2")
+	var unlocked_icons := _load_v2_tex("level_full_2")
+	var locked_icons := _load_v2_tex("level_full_3")
+	# Transparent gutters in the PSD badge strips preserve each badge's original offset.
+	var cuts := [0, 66, 137, 205, 267]
 	var slot_w := 267.0 / 4.0
-	for n in clampi(int(progress.unlocked), 1, 4):
-		if full_unlocked != null:
+	var unlocked_count := clampi(int(progress.unlocked), 1, 4)
+	for n in range(4):
+		var unlocked := n < unlocked_count
+		var strip := unlocked_icons if unlocked else locked_icons
+		if strip != null:
 			var atlas := AtlasTexture.new()
-			atlas.atlas = full_unlocked
-			atlas.region = Rect2(n * slot_w, 0.0, slot_w, 71.0)
+			atlas.atlas = strip
+			atlas.region = Rect2(cuts[n], 0, cuts[n + 1] - cuts[n], 71)
+			atlas.filter_clip = true
 			var badge := TextureRect.new()
 			badge.texture = atlas
-			badge.position = Vector2(33.0 + n * slot_w, 24.0)
-			badge.size = Vector2(slot_w, 71.0)
+			badge.position = Vector2(33.0 + cuts[n], 24.0)
 			badge.mouse_filter = MOUSE_FILTER_IGNORE
-			if n + 1 == selected_slot:
+			if unlocked and n + 1 == selected_slot:
 				badge.modulate = Color(1.38, 1.32, 1.16)
 			target_parent.add_child(badge)
-		var slot_btn := hit(target_parent, "第%d天" % (n + 1), Rect2(33.0 + n * slot_w, 22.0, slot_w, 74.0), _select_slot.bind(n + 1))
-		_wire_soft_click(slot_btn)
-		_wire_hover_sound(slot_btn)
+		if unlocked:
+			hit(target_parent, "第%d天" % (n + 1), Rect2(33.0 + n * slot_w, 22.0, slot_w, 74.0), _select_slot.bind(n + 1))
 
 func _rebuild_slots() -> void:
 	_build_slots()
 
 func _select_slot(slot: int) -> void:
 	if slot > int(progress.unlocked): return
+	# Keep the selection cue alive through the room reload.
+	Sfx.play(get_tree().root, "start", false, 1.0, -6.0)
 	progress.story_round = slot
 	progress.opening_seen = false
 	progress.pending_return_home = false
@@ -1143,6 +1179,7 @@ func _ring() -> void:
 	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
 		return
 	phone_state = Phone.RINGING
+	Sfx.stop(_handset_hint_player)
 	_start_phone_ring_sound()
 	set_arrow_target("phone", false)
 	_record_dialogue_event("repeatable", "ring_slot_%d" % selected_slot)
@@ -1200,6 +1237,8 @@ func _advance_phone() -> void:
 	if phone_state == Phone.RINGING:
 		phone_state = Phone.TALKING
 		_stop_phone_ring_sound()
+		Sfx.stop(_handset_hint_player)
+		Sfx.play(self, "phone_connect")
 		handset_dragging = false
 		set_arrow_target("none", false)
 		# 先伸手拿电话（30），再切换接电话立绘（31）
@@ -1212,8 +1251,11 @@ func _advance_phone() -> void:
 		if _is_multi_loop():
 			_finish_phone_call("start_level", true)
 		else:
+			if selected_slot == 3:
+				await _start_level3_intro_music()
 			_open_phone_dialogue_for_slot(selected_slot)
 	elif phone_state == Phone.DEPART and not departing:
+		_play_result_popup()
 		departing = true
 		overlay().show()
 		set_arrow_target("none", false)
@@ -1221,12 +1263,6 @@ func _advance_phone() -> void:
 		await get_tree().create_timer(0.55).timeout
 		if not is_inside_tree():
 			return
-		if selected_slot != 2:
-			# 第 2 关去开车时不播放开门回来的立绘（20.png），直接出门切场景
-			_pose(20)
-			await get_tree().create_timer(0.75).timeout
-			if not is_inside_tree():
-				return
 		_pose(21)
 		await get_tree().create_timer(0.75).timeout
 		if not is_inside_tree():
@@ -1282,6 +1318,7 @@ func _finish_phone_call(action: String, _completed: bool) -> void:
 	_hanging_up_phone = false
 
 	if action != "start_level":
+		_stop_level3_intro_music()
 		phone_state = Phone.IDLE
 		set_arrow_target("none", false)
 		return
@@ -1319,6 +1356,34 @@ func _load_level3_chart_dict() -> Dictionary:
 					return parsed as Dictionary
 	return {}
 
+func _sync_train_bgm() -> void:
+	if is_instance_valid(_train_bgm):
+		_train_bgm.stream_paused = home_minigame.visible or (
+			is_instance_valid(_level3_intro_bgm) and _level3_intro_bgm.playing
+		)
+
+
+func _start_level3_intro_music() -> void:
+	if _level3_intro_bgm == null:
+		_level3_intro_bgm = AudioStreamPlayer.new()
+		_level3_intro_bgm.stream = AudioClockScript.load_audio_from_any_path(HomeTurnMinigameOverlayScript.DEFAULT_BGM_PATH)
+		_level3_intro_bgm.bus = &"BGM" if AudioServer.get_bus_index(&"BGM") >= 0 else &"Master"
+		_level3_intro_bgm.finished.connect(_sync_train_bgm)
+		add_child(_level3_intro_bgm)
+	if _level3_intro_bgm.playing or _level3_intro_bgm.stream == null:
+		return
+	_level3_intro_bgm.play()
+	_sync_train_bgm()
+	var output_delay := AudioServer.get_time_to_next_mix() + AudioServer.get_output_latency()
+	await get_tree().create_timer(output_delay).timeout
+
+
+func _stop_level3_intro_music() -> void:
+	if _level3_intro_bgm != null:
+		_level3_intro_bgm.stop()
+		_sync_train_bgm()
+
+
 func _start_level3_home_minigame() -> void:
 	if home_minigame == null:
 		return
@@ -1326,37 +1391,34 @@ func _start_level3_home_minigame() -> void:
 	if slots_open:
 		_toggle_slots()
 	var chart_dict := _load_level3_chart_dict()
-	var stream: AudioStream = null
-	var bgm_path := str(chart_dict.get("bgm_path", ""))
-	if not bgm_path.is_empty():
-		stream = AudioClockScript.load_audio_from_any_path(bgm_path)
-	home_minigame.start_session(chart_dict, stream)
+	_stop_level3_intro_music()
+	home_minigame.start_session(chart_dict)
+
+func _on_level3_home_pose_requested(frame: int) -> void:
+	if frame == 0:
+		if _level3_base_pose != 0:
+			_pose(_level3_base_pose)
+			_level3_base_pose = 0
+		return
+	if _level3_base_pose == 0:
+		_level3_base_pose = current_pose_frame
+	_pose(frame)
+
 
 func _on_home_minigame_finished(result: Dictionary) -> void:
-	_pending_level3_result = result.duplicate(true)
-	var receipt := AcceptDialog.new()
-	receipt.title = "第三关结算"
-	receipt.ok_button_text = "继续"
-	receipt.dialog_text = "完成步数  %d / %d\n补齐步数  %d\n正确率  %.1f%%" % [
-		int(result.get("completed_steps", 0)), int(result.get("total_steps", 0)),
-		int(result.get("auto_filled_steps", 0)), float(result.get("accuracy", 0.0)) * 100.0,
-	]
-	add_child(receipt)
-	receipt.get_label().theme = theme
-	receipt.get_ok_button().theme = theme
-	var continue_story := func() -> void:
-		receipt.queue_free()
-		if _is_multi_loop():
-			_finalize_level3_completion(_pending_level3_result)
-		else:
-			_open_level3_ending_dialogue()
-	receipt.confirmed.connect(continue_story)
-	receipt.canceled.connect(continue_story)
-	_play_result_popup()
-	receipt.popup_centered(Vector2i(400, 216))
-
-func _open_level3_ending_dialogue() -> void:
 	var replay := _is_replay_slot(3)
+	if not _is_preview_mode():
+		Progress.complete_chapter(3, 0, {
+			"level_id": "level3",
+			"pending_return_home": false,
+			"repeatable_state": {"last_result": result},
+		})
+	if _is_multi_loop():
+		_restore_room_after_level3()
+	else:
+		_open_level3_ending_dialogue(replay)
+
+func _open_level3_ending_dialogue(replay: bool) -> void:
 	var kind := "replay" if replay else "first"
 	if replay and episodes.has("level3_after_replay"):
 		_open("level3_after_replay", false, kind)
@@ -1387,9 +1449,7 @@ func _open_level3_ending_dialogue() -> void:
 	}
 	_open_custom("level3_after", fallback, false, kind)
 
-func _finalize_level3_completion(_result: Dictionary) -> void:
-	if not _is_preview_mode():
-		Progress.complete_chapter(3, 0, {"level_id": "level3", "pending_return_home": false})
+func _restore_room_after_level3() -> void:
 	progress = Progress.load_progress()
 	if not _is_preview_mode():
 		selected_slot = clampi(int(progress.get("story_round", 4)), 1, 4)
@@ -1419,7 +1479,7 @@ func _dialogue_done(action: String, completed: bool) -> void:
 			_ring()
 	elif finished_episode in ["level3_after", "level3_after_replay", "level3_ending"]:
 		set_arrow_target("none", false)
-		_finalize_level3_completion(_pending_level3_result)
+		_restore_room_after_level3()
 	elif finished_episode.begins_with("level") and finished_episode.find("_intro") >= 0 or phone_state == Phone.TALKING or current_pose_frame == 31:
 		_finish_phone_call(action, completed)
 
@@ -1475,7 +1535,11 @@ func _drag_handset(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		handset_dragging = event.pressed
-		if not handset_dragging:
+		if handset_dragging:
+			if not is_instance_valid(_phone_ring_player) or not _phone_ring_player.playing:
+				Sfx.stop(_handset_hint_player)
+				_handset_hint_player = Sfx.play(self, "phone_hint", false, 1.0, -6.0)
+		else:
 			handset.position = handset_home
 	elif event is InputEventMouseMotion and handset_dragging:
 		handset.position = (handset.position+event.relative).clamp(handset_home-Vector2(4,32),handset_home+Vector2(33,30))
@@ -1508,7 +1572,7 @@ func _play_result_popup() -> void:
 
 
 func _play_pet_head_sound() -> void:
-	Sfx.play(self, "rose", false, 1.0, -5.0)
+	Sfx.play(self, "pet_head", false, randf_range(0.95, 1.05))
 
 
 func _wire_soft_click(button: BaseButton) -> void:
@@ -1516,15 +1580,6 @@ func _wire_soft_click(button: BaseButton) -> void:
 		return
 	button.set_meta("duty_soft_click", true)
 	button.pressed.connect(_play_ui_click)
-
-
-func _wire_hover_sound(control: Control) -> void:
-	if control == null or control.has_meta("duty_hover_start"):
-		return
-	control.set_meta("duty_hover_start", true)
-	control.mouse_entered.connect(func() -> void:
-		Sfx.play(self, "start", false, 1.0, -6.0)
-	)
 
 
 func _wire_soft_clicks(root: Node) -> void:
@@ -1558,11 +1613,13 @@ func _update_phone_ring_sound(delta: float) -> void:
 		return
 	if _phone_ring_player != null and is_instance_valid(_phone_ring_player) and _phone_ring_player.playing:
 		return
+	if is_instance_valid(_handset_hint_player) and _handset_hint_player.playing:
+		return
 	_phone_ring_wait -= delta
 	if _phone_ring_wait > 0.0:
 		return
 	var pitch := _phone_ring_rng.randf_range(0.94, 1.06)
-	_phone_ring_player = Sfx.play(self, "sfx_lever_switch", false, pitch, -4.0)
+	_phone_ring_player = Sfx.play(self, "phone_ring", false, pitch, -4.0)
 	_phone_ring_wait = _phone_ring_rng.randf_range(0.18, 0.65)
 
 

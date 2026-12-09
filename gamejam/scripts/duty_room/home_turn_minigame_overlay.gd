@@ -5,6 +5,19 @@ extends Control
 ## 严格遵循字体规范：仅使用 KeinanMaruPopJP.ttf（回退 KeinanPop.ttf -> SumrSans.ttf），严禁 SystemFont。
 
 signal session_finished(result: Dictionary)
+signal home_pose_requested(frame: int)
+
+const HOME_POSE_LABELS := {
+	0: "沿用值班室姿势",
+	22: "普通",
+	23: "交叉手臂",
+	24: "日常",
+	25: "站立",
+	26: "睡觉",
+	20: "开门",
+	30: "伸手接电话",
+	31: "接听电话",
+}
 
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const ProgressStoreScript = preload("res://scripts/core/progress_store.gd")
@@ -25,16 +38,20 @@ const B3_MOBIUS_LOOP_FRAMES: Array[String] = ["click_8.png", "click_loop1.png", 
 const V2_DIR := "res://assets/paint_v2/"
 const PAPER_DIR := "res://assets/sprites/ui/paper/"
 const SCREEN_SIZE := Vector2(1040.0, 720.0)
+const DAILY_BUBBLE_RECT := Rect2(109, 199, 211, 101)
+const DAILY_TEXT_RECT := Rect2(124, 215, 148, 74)
 const FINAL_LINE_HOLD_SEC := 0.9
 const FINAL_LINE_TIMEOUT_SEC := 4.0
 
-## PSD 原画 bg_0.png 基准画布区域（来自 assets/b3/manifest.json）
-const PSD_BG_ORIGIN := Vector2(688.0, 457.0)
-const PSD_BG_SIZE := Vector2(1854.0, 1330.0)
+# 4501?2285 PSD canvas, cropped to the duty-room viewport before scaling.
+const PSD_VIEWPORT := Rect2(180.0, 146.0, 2843.0, 1968.0)
+const PSD_SCALE := SCREEN_SIZE / PSD_VIEWPORT.size
 
-## 所有图层在原 PSD 中的 bbox 坐标 [x1, y1, x2, y2]
+# Visible pixel bounds from assets/b3/manifest.json, expressed as x, y, w, h.
 const PSD_BBOXES := {
 	"bg_0": Rect2(688.0, 457.0, 1854.0, 1330.0),
+	"bg_1": Rect2(695.0, 470.0, 1849.0, 1307.0),
+	"bg_2": Rect2(695.0, 475.0, 1860.0, 1305.0),
 	"hop_turn": Rect2(974.0, 990.0, 1089.0, 495.0),
 	"hop_forward": Rect2(1921.0, 1056.0, 142.0, 212.0),
 	"hop_layer117_a": Rect2(891.0, 653.0, 1442.0, 228.0),
@@ -91,7 +108,7 @@ var _dialogue_bubble: Panel
 var _dialogue_speaker_label: Label
 var _dialogue_body_label: Label
 var _dialogue_portrait: TextureRect
-var _reply_bubble_styles: Array[StyleBoxTexture] = []
+var _daily_bubble_styles: Array[StyleBoxTexture] = []
 var _bubble_anim_time: float = 0.0
 var _bubble_frame_idx: int = -1
 var _active_dialogue_text: String = ""
@@ -104,8 +121,9 @@ var _dev_editor_btn: Button
 # 运行时回合与交互状态
 var _initialized: bool = false
 var _session_active: bool = false
-const ResultTransition = preload("res://scripts/core/result_transition.gd")
-var _result_blackout: ResultTransition
+var _exit_tween: Tween
+var _dialogue_enter_tween: Tween
+var _dialogue_start_sec := 0.0
 var _total_duration_sec: float = 48.0
 var _bpm: float = 120.0
 var _bgm_path: String = DEFAULT_BGM_PATH
@@ -164,6 +182,11 @@ var _prop_portrait_preview: TextureRect
 var _prop_portrait_buttons: Array[Button] = []
 var _prop_cue_box: HBoxContainer
 var _prop_cue_type_btn: Button
+var _home_pose_frame := 0
+var _show_bg_frame := true
+var _prop_home_pose: OptionButton
+var _prop_bg_frame: CheckBox
+var _prop_dialogue_only: CheckBox
 var _prop_cue_sfx_btn: Button
 
 
@@ -193,12 +216,8 @@ func _ensure_initialized() -> void:
 	mouse_filter = MOUSE_FILTER_STOP
 	_apply_ui_font()
 	_setup_audio_clock()
-	_load_reply_bubble_frames()
+	_load_daily_bubble_frames()
 	_build_psd_stage_and_dialogue()
-	_result_blackout = ResultTransition.new()
-	_result_blackout.name = "ResultBlackout"
-	_result_blackout.z_index = 100
-	add_child(_result_blackout)
 	hide()
 	set_process(false)
 
@@ -238,20 +257,20 @@ func _setup_audio_clock() -> void:
 	_audio_clock.track_finished.connect(_on_track_finished)
 
 
-func _load_reply_bubble_frames() -> void:
-	_reply_bubble_styles.clear()
+func _load_daily_bubble_frames() -> void:
+	_daily_bubble_styles.clear()
 	for i in range(1, 4):
-		var tex := _load_any_tex("%sreply_bubble_%d.png" % [V2_DIR, i])
+		var tex := _load_any_tex("%smono_bubble_%d.png" % [V2_DIR, i])
 		if tex != null:
 			var sb := StyleBoxTexture.new()
 			sb.texture = tex
-			_reply_bubble_styles.append(sb)
-	if _reply_bubble_styles.is_empty():
-		var paper_tex := _load_any_tex(PAPER_DIR + "B63.png")
+			_daily_bubble_styles.append(sb)
+	if _daily_bubble_styles.is_empty():
+		var paper_tex := _load_any_tex(PAPER_DIR + "B66.png")
 		if paper_tex != null:
 			var sb := StyleBoxTexture.new()
 			sb.texture = paper_tex
-			_reply_bubble_styles.append(sb)
+			_daily_bubble_styles.append(sb)
 
 
 func _build_psd_stage_and_dialogue() -> void:
@@ -273,8 +292,8 @@ func _build_psd_stage_and_dialogue() -> void:
 
 	_dialogue_portrait = TextureRect.new()
 	_dialogue_portrait.name = "ProtagonistPortrait"
-	_dialogue_portrait.position = Vector2(22.0, 444.0)
-	_dialogue_portrait.size = Vector2(150.0, 240.0)
+	_dialogue_portrait.position = Vector2(18.0, 188.0)
+	_dialogue_portrait.size = Vector2(90.0, 112.0)
 	_dialogue_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_dialogue_portrait.mouse_filter = MOUSE_FILTER_IGNORE
@@ -283,30 +302,30 @@ func _build_psd_stage_and_dialogue() -> void:
 
 	_dialogue_bubble = Panel.new()
 	_dialogue_bubble.name = "GalgameBubble"
-	_dialogue_bubble.position = Vector2(162.0, 540.0)
-	_dialogue_bubble.size = Vector2(560.0, 146.0)
+	_dialogue_bubble.position = DAILY_BUBBLE_RECT.position
+	_dialogue_bubble.size = DAILY_BUBBLE_RECT.size
 	_dialogue_bubble.mouse_filter = MOUSE_FILTER_IGNORE
-	if not _reply_bubble_styles.is_empty():
-		_dialogue_bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[0])
+	if not _daily_bubble_styles.is_empty():
+		_dialogue_bubble.add_theme_stylebox_override("panel", _daily_bubble_styles[0])
 	_dialogue_root.add_child(_dialogue_bubble)
 
 	_dialogue_speaker_label = Label.new()
 	_dialogue_speaker_label.name = "SpeakerLabel"
-	_dialogue_speaker_label.position = Vector2(28.0, 14.0)
-	_dialogue_speaker_label.size = Vector2(160.0, 26.0)
+	_dialogue_speaker_label.position = DAILY_TEXT_RECT.position - DAILY_BUBBLE_RECT.position
+	_dialogue_speaker_label.size = Vector2(148.0, 17.0)
 	_dialogue_speaker_label.mouse_filter = MOUSE_FILTER_IGNORE
-	_dialogue_speaker_label.add_theme_font_size_override("font_size", 18)
+	_dialogue_speaker_label.add_theme_font_size_override("font_size", 14)
 	_dialogue_speaker_label.add_theme_color_override("font_color", Color("#f2d99b"))
 	_dialogue_speaker_label.text = "主角"
 	_dialogue_bubble.add_child(_dialogue_speaker_label)
 
 	_dialogue_body_label = Label.new()
 	_dialogue_body_label.name = "DialogueBodyLabel"
-	_dialogue_body_label.position = Vector2(28.0, 44.0)
-	_dialogue_body_label.size = Vector2(504.0, 86.0)
+	_dialogue_body_label.position = _dialogue_speaker_label.position + Vector2(0.0, 19.0)
+	_dialogue_body_label.size = DAILY_TEXT_RECT.size - Vector2(0.0, 19.0)
 	_dialogue_body_label.mouse_filter = MOUSE_FILTER_IGNORE
 	_dialogue_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_dialogue_body_label.add_theme_font_size_override("font_size", 21)
+	_dialogue_body_label.add_theme_font_size_override("font_size", 16)
 	_dialogue_body_label.add_theme_color_override("font_color", Color("#f5eddb"))
 	_dialogue_bubble.add_child(_dialogue_body_label)
 
@@ -328,7 +347,7 @@ func _build_psd_stage_and_dialogue() -> void:
 
 func start_session(chart_data: Variant = null, audio_stream: AudioStream = null) -> void:
 	_ensure_initialized()
-	_result_blackout.cancel()
+	_reset_exit_fade()
 	_stop_dialogue_type_sfx()
 	_session_active = false
 	_current_turn_index = -1
@@ -379,13 +398,13 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	if _dev_editor_btn != null:
 		_dev_editor_btn.visible = _is_developer_mode()
 
+	_dialogue_root.hide()
+	_apply_dialogue_scene({})
 	show()
 	_session_active = true
 	set_process(true)
 	_audio_clock.start()
-	if _find_turn_index_at(0.0) == 0:
-		_enter_turn(0, false)
-	_sync_dialogue_at_time(0.0)
+	_dialogue_start_sec = maxf(0.0, -_audio_offset_sec) + AudioServer.get_output_latency()
 	if _stage_canvas != null:
 		_stage_canvas.queue_redraw()
 
@@ -397,9 +416,15 @@ func _reset_session_timing() -> void:
 	_final_dialogue_hold_timer = 0.0
 
 
+func _reset_exit_fade() -> void:
+	if _exit_tween != null:
+		_exit_tween.kill()
+		_exit_tween = null
+	modulate.a = 1.0
+
+
 func stop_session() -> void:
-	if _result_blackout != null:
-		_result_blackout.cancel()
+	_reset_exit_fade()
 	_stop_dialogue_type_sfx()
 	_session_active = false
 	_reset_session_timing()
@@ -408,11 +433,12 @@ func stop_session() -> void:
 		_audio_clock.stop_and_reset()
 	set_process(false)
 	close_timeline_editor()
+	_apply_dialogue_scene({})
 	hide()
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or _result_blackout.visible:
+	if not visible or _exit_tween != null:
 		return
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -464,10 +490,11 @@ func _process(delta: float) -> void:
 			final_turn_done = song_time >= end_t or player_done
 
 	_process_timeline_cues(song_time)
-	if final_turn_done:
-		_begin_final_dialogue()
-	else:
-		_sync_dialogue_at_time(song_time)
+	if _audio_clock.get_song_time_sec() > _dialogue_start_sec or not _audio_clock.is_playing():
+		if final_turn_done:
+			_begin_final_dialogue()
+		else:
+			_sync_dialogue_at_time(song_time, _dialogue_cues)
 
 	if _stage_canvas != null:
 		_stage_canvas.queue_redraw()
@@ -628,7 +655,11 @@ func _finish_session_now() -> void:
 		"duration_sec": _total_duration_sec,
 		"turns_count": _turns.size(),
 	}
-	_result_blackout.present(func() -> void:
+	_exit_tween = create_tween()
+	_exit_tween.tween_property(self, "modulate:a", 0.0, 0.24)
+	_exit_tween.tween_callback(func() -> void:
+		_exit_tween = null
+		_apply_dialogue_scene({})
 		hide()
 		session_finished.emit(result))
 
@@ -637,9 +668,9 @@ func _finish_session_now() -> void:
 # Galgame 对话框更新（主角通过对话框说话）
 # ==============================================================================
 
-func _sync_dialogue_at_time(song_time: float) -> void:
+func _sync_dialogue_at_time(song_time: float, cues: Array[Dictionary]) -> void:
 	var matched_cue: Dictionary = {}
-	for cue: Dictionary in _dialogue_cues:
+	for cue: Dictionary in cues:
 		var s := float(cue.get("time_sec", 0.0))
 		var d := float(cue.get("duration_sec", 3.0))
 		if song_time >= s and song_time <= s + d:
@@ -661,7 +692,20 @@ func _begin_final_dialogue() -> void:
 	_show_dialogue(final_cue)
 
 
+func _apply_dialogue_scene(cue: Dictionary) -> void:
+	var frame := int(cue.get("home_pose", 0))
+	if frame != _home_pose_frame:
+		_home_pose_frame = frame
+		home_pose_requested.emit(frame)
+	var show_frame := bool(cue.get("show_bg_frame", true))
+	if show_frame != _show_bg_frame:
+		_show_bg_frame = show_frame
+		_stage_canvas.queue_redraw()
+	_dialogue_portrait.visible = not bool(cue.get("dialogue_only", false))
+
+
 func _show_dialogue(cue: Dictionary) -> void:
+	_apply_dialogue_scene(cue)
 	var target_speaker := str(cue.get("speaker", "主角"))
 	var target_text := str(cue.text) if not cue.is_empty() else _fallback_dialogue_for_current_turn()
 	var fallback_portrait := "res://assets/b1/36.png" if _is_player_turn() and cue.is_empty() else "res://assets/b1/34.png"
@@ -672,6 +716,13 @@ func _show_dialogue(cue: Dictionary) -> void:
 		var p_tex := _load_any_tex(target_portrait)
 		if p_tex != null:
 			_dialogue_portrait.texture = p_tex
+	if not _dialogue_root.visible:
+		_dialogue_root.show()
+		if _dialogue_enter_tween != null:
+			_dialogue_enter_tween.kill()
+		_dialogue_bubble.scale = Vector2(0.96, 0.96)
+		_dialogue_enter_tween = create_tween()
+		_dialogue_enter_tween.tween_property(_dialogue_bubble, "scale", Vector2.ONE, 0.09)
 	if target_text != _active_dialogue_text:
 		_stop_dialogue_type_sfx()
 		_active_dialogue_text = target_text
@@ -696,14 +747,15 @@ func _fallback_dialogue_for_current_turn() -> String:
 
 
 func _update_dialogue_bubble_anim(delta: float) -> void:
-	if _dialogue_bubble != null and _reply_bubble_styles.size() >= 3:
+	if _dialogue_bubble != null and _daily_bubble_styles.size() >= 3:
 		_bubble_anim_time += delta
 		var next_idx := int(_bubble_anim_time / 0.28) % 3
 		if next_idx != _bubble_frame_idx:
 			_bubble_frame_idx = next_idx
-			_dialogue_bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[_bubble_frame_idx])
+			_dialogue_bubble.add_theme_stylebox_override("panel", _daily_bubble_styles[_bubble_frame_idx])
 	if _dialogue_body_label != null and not _active_dialogue_text.is_empty():
-		_dialogue_visible_chars += delta * 36.0
+		var rate := 72.0 if _dialogue_speaker_label.text == "主角" else 36.0
+		_dialogue_visible_chars += delta * rate
 		if int(_dialogue_visible_chars) >= _active_dialogue_text.length():
 			_stop_dialogue_type_sfx()
 			_dialogue_body_label.visible_characters = -1
@@ -716,22 +768,20 @@ func _update_dialogue_bubble_anim(delta: float) -> void:
 # ==============================================================================
 
 func _psd_to_screen_rect(psd_bbox: Rect2) -> Rect2:
-	var scale_f := minf(SCREEN_SIZE.x / PSD_BG_SIZE.x, SCREEN_SIZE.y / PSD_BG_SIZE.y)
-	var rendered_bg_size := PSD_BG_SIZE * scale_f
-	var origin := (SCREEN_SIZE - rendered_bg_size) * 0.5
-	var pos := origin + (psd_bbox.position - PSD_BG_ORIGIN) * scale_f
-	var sz := psd_bbox.size * scale_f
-	return Rect2(pos, sz)
+	return Rect2((psd_bbox.position - PSD_VIEWPORT.position) * PSD_SCALE, psd_bbox.size * PSD_SCALE)
 
 
 func _draw_psd_stage(canvas: Control) -> void:
+	if not _show_bg_frame:
+		return
 	# 1. 背景：bg_0 / bg_1 / bg_2 三帧沸腾线 + 随进度渐变为青色
 	var t := clampf(_session_progress, 0.0, 1.0)
 	if _turns.size() > 1 and _current_turn_index >= 0:
 		t = maxf(t, float(_current_turn_index) / float(maxi(1, _turns.size() - 1)) * 0.85)
 	var bg_idx := int(floor(_anim_clock * 3.5)) % B3_BG_FRAMES.size()
-	var bg_tex := _load_b3_tex(B3_BG_FRAMES[bg_idx])
-	var bg_rect := _psd_to_screen_rect(PSD_BBOXES["bg_0"])
+	var bg_frame := B3_BG_FRAMES[bg_idx]
+	var bg_tex := _load_b3_tex(bg_frame)
+	var bg_rect := _psd_to_screen_rect(PSD_BBOXES[bg_frame.get_basename()])
 	var bg_tint := Color(0.96, 1.0, 0.96, 1.0).lerp(Color(0.54, 1.18, 1.28, 1.0), t)
 	if bg_tex != null:
 		canvas.draw_texture_rect(bg_tex, bg_rect, false, bg_tint)
@@ -770,9 +820,9 @@ func _draw_psd_drag_mode(canvas: Control) -> void:
 	if piece_tex != null:
 		var base_rect := _psd_to_screen_rect(PSD_BBOXES["drag_piece"])
 		var step_idx := clampi(_completed_in_turn, 0, 3)
-		var offsets: Array[Vector2] = [Vector2.ZERO, Vector2(54.0, 26.0), Vector2(88.0, 96.0), Vector2(84.0, 178.0)]
+		var offsets: Array[Vector2] = [Vector2.ZERO, Vector2(100.0, 48.0), Vector2(163.0, 177.0), Vector2(155.0, 329.0)]
 		var angles: Array[float] = [0.0, 0.28, 1.05, 1.54]
-		var center := base_rect.get_center() + offsets[step_idx]
+		var center := base_rect.get_center() + offsets[step_idx] * PSD_SCALE
 		canvas.draw_set_transform(center, angles[step_idx], Vector2.ONE)
 		canvas.draw_texture_rect(piece_tex, Rect2(-base_rect.size * 0.5, base_rect.size), false, Color.WHITE)
 		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -796,7 +846,7 @@ func _draw_psd_hop_mode(canvas: Control) -> void:
 	if pawn_tex != null:
 		var base_rect := _psd_to_screen_rect(PSD_BBOXES["hop_forward"])
 		var step_frac := float(_completed_in_turn) / float(maxi(1, _current_turn_steps))
-		var hop_offset := Vector2(-step_frac * 240.0, sin(step_frac * PI) * -28.0 - absf(sin(_anim_clock * 5.0)) * 8.0)
+		var hop_offset := Vector2(-step_frac * 443.0, sin(step_frac * PI) * -52.0 - absf(sin(_anim_clock * 5.0)) * 15.0) * PSD_SCALE
 		canvas.draw_texture_rect(pawn_tex, Rect2(base_rect.position + hop_offset, base_rect.size), false, Color.WHITE)
 
 
@@ -828,6 +878,7 @@ func open_timeline_editor() -> void:
 		_editor_play_btn.text = "播放音乐"
 	_editor_panel.visible = true
 	move_child(_editor_panel, get_child_count() - 1)
+	_preview_stage_at_playhead(_editor_playhead_sec)
 	_sync_editor_inspector()
 	_refresh_editor_canvas()
 
@@ -836,8 +887,10 @@ func close_timeline_editor() -> void:
 	_editor_playing = false
 	if _editor_play_btn != null:
 		_editor_play_btn.text = "播放音乐"
-	if _editor_panel != null:
-		_editor_panel.visible = false
+	if _editor_panel != null and _editor_panel.visible:
+		_editor_panel.hide()
+		if _session_active:
+			_sync_dialogue_at_time(_session_elapsed_fallback, _dialogue_cues)
 
 
 func _ensure_editor_ui() -> void:
@@ -845,8 +898,8 @@ func _ensure_editor_ui() -> void:
 		return
 	_editor_panel = PanelContainer.new()
 	_editor_panel.name = "Level3TimelineEditorPanel"
-	_editor_panel.position = Vector2(20.0, 18.0)
-	_editor_panel.size = Vector2(1000.0, 512.0)
+	_editor_panel.position = Vector2(20.0, 306.0)
+	_editor_panel.size = Vector2(1000.0, 414.0)
 	_editor_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.06, 0.10, 0.13, 0.96)
@@ -865,7 +918,7 @@ func _ensure_editor_ui() -> void:
 	_editor_panel.add_child(margin)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
+	vbox.add_theme_constant_override("separation", 5)
 	margin.add_child(vbox)
 
 	# 顶部栏
@@ -917,7 +970,7 @@ func _ensure_editor_ui() -> void:
 	# 三轨可视化时间轴
 	_editor_canvas = _Level3TimelineCanvas.new()
 	_editor_canvas.owner_overlay = self
-	_editor_canvas.custom_minimum_size = Vector2(968.0, 210.0)
+	_editor_canvas.custom_minimum_size = Vector2(968.0, 186.0)
 	_editor_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(_editor_canvas)
 
@@ -950,6 +1003,30 @@ func _ensure_editor_ui() -> void:
 	_prop_dlg_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_prop_dlg_box.visible = false
 	vbox.add_child(_prop_dlg_box)
+
+	var scene_row := HBoxContainer.new()
+	scene_row.add_theme_constant_override("separation", 12)
+	_prop_dlg_box.add_child(scene_row)
+
+	var pose_label := Label.new()
+	pose_label.text = "值班室主页面姿势"
+	scene_row.add_child(pose_label)
+	_prop_home_pose = OptionButton.new()
+	for frame: int in HOME_POSE_LABELS:
+		_prop_home_pose.add_item(HOME_POSE_LABELS[frame], frame)
+	_prop_home_pose.item_selected.connect(func(index: int) -> void:
+		_on_editor_dialogue_option_changed(_prop_home_pose.get_item_id(index), "home_pose"))
+	scene_row.add_child(_prop_home_pose)
+
+	_prop_bg_frame = CheckBox.new()
+	_prop_bg_frame.text = "显示第三关背景框"
+	_prop_bg_frame.toggled.connect(_on_editor_dialogue_option_changed.bind("show_bg_frame"))
+	scene_row.add_child(_prop_bg_frame)
+
+	_prop_dialogue_only = CheckBox.new()
+	_prop_dialogue_only.text = "隐藏主角立绘，仅显示对话框"
+	_prop_dialogue_only.toggled.connect(_on_editor_dialogue_option_changed.bind("dialogue_only"))
+	scene_row.add_child(_prop_dialogue_only)
 
 	var dlg_row := HBoxContainer.new()
 	dlg_row.add_theme_constant_override("separation", 10)
@@ -1081,10 +1158,7 @@ func _preview_stage_at_playhead(t_sec: float) -> void:
 		if t_sec >= s and t_sec < e:
 			_active_mode = _normalize_mode(str(turn.get("mode", "click")))
 			break
-	var prev_dlgs := _dialogue_cues
-	_dialogue_cues = _editor_dialogues
-	_sync_dialogue_at_time(t_sec)
-	_dialogue_cues = prev_dlgs
+	_sync_dialogue_at_time(t_sec, _editor_dialogues)
 	if _stage_canvas != null:
 		_stage_canvas.queue_redraw()
 
@@ -1122,6 +1196,9 @@ func _on_editor_add_item(track: int, at_sec: float) -> void:
 			"duration_sec": 3.5,
 			"speaker": "主角",
 			"portrait_path": "res://assets/b1/34.png",
+			"home_pose": 0,
+			"show_bg_frame": true,
+			"dialogue_only": false,
 			"text": "跟着节拍来吧。",
 		}
 		_editor_dialogues.append(dlg)
@@ -1184,6 +1261,13 @@ func _on_cycle_turn_steps() -> void:
 	_editor_turns[_editor_sel_idx]["steps"] = (cur % 3) + 1
 	_sync_editor_inspector()
 	_refresh_editor_canvas()
+
+
+func _on_editor_dialogue_option_changed(value: Variant, key: String) -> void:
+	if _editor_sel_track != 1 or _editor_sel_idx < 0 or _editor_sel_idx >= _editor_dialogues.size():
+		return
+	_editor_dialogues[_editor_sel_idx][key] = value
+	_sync_editor_inspector()
 
 
 func _on_editor_portrait_picked(p_path: String) -> void:
@@ -1282,6 +1366,12 @@ func _sync_editor_inspector() -> void:
 			_prop_dlg_text_edit.text = str(d.get("text", ""))
 		var p_path := str(d.get("portrait_path", "res://assets/b1/34.png"))
 		_prop_portrait_preview.texture = _load_any_tex(p_path)
+		_prop_portrait_preview.visible = not bool(d.get("dialogue_only", false))
+		_prop_home_pose.select(_prop_home_pose.get_item_index(int(d.get("home_pose", 0))))
+		_prop_bg_frame.set_pressed_no_signal(bool(d.get("show_bg_frame", true)))
+		_prop_dialogue_only.set_pressed_no_signal(bool(d.get("dialogue_only", false)))
+		if not _editor_playing:
+			_show_dialogue(d)
 	elif _prop_cue_box.visible:
 		var c: Dictionary = _editor_cues[_editor_sel_idx]
 		_prop_cue_type_btn.text = "类型：%s" % str(c.get("type", "sfx"))
@@ -1300,7 +1390,7 @@ class _Level3TimelineCanvas extends Control:
 	var _drag_idx: int = -1
 	var _drag_offset_sec: float = 0.0
 	const RULER_H := 26.0
-	const TRACK_H := 56.0
+	const TRACK_H := 48.0
 	const TRACK_GAP := 4.0
 	const PAD_X := 72.0
 
@@ -1564,12 +1654,16 @@ func _parse_dialogue_cues(raw: Variant) -> Array[Dictionary]:
 		if not item is Dictionary:
 			continue
 		var d := item as Dictionary
+		var frame := int(d.get("home_pose", 0))
 		out.append({
 			"id": str(d.get("id", "dlg_%d" % (i + 1))),
 			"time_sec": maxf(0.0, float(d.get("time_sec", 0.0))),
 			"duration_sec": maxf(0.5, float(d.get("duration_sec", 3.2))),
 			"speaker": str(d.get("speaker", "主角")),
 			"portrait_path": str(d.get("portrait_path", "res://assets/b1/34.png")),
+			"home_pose": frame if HOME_POSE_LABELS.has(frame) else 0,
+			"show_bg_frame": bool(d.get("show_bg_frame", true)),
+			"dialogue_only": bool(d.get("dialogue_only", false)),
 			"text": str(d.get("text", "")),
 		})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time_sec"]) < float(b["time_sec"]))
