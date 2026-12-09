@@ -1,6 +1,7 @@
 extends Control
 
 const Timeline = preload("res://scripts/level1/tutorial_timeline.gd")
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const PORTRAITS := {
 	80: preload("res://assets/b1/guide_80.png"),
 	85: preload("res://assets/b1/guide_85.png"),
@@ -27,6 +28,7 @@ var _line_start := 0.0
 var _line_duration := 0.0
 var _pointer_start := 0.0
 var _pointer_from := Vector2.ZERO
+var _typing_sfx: AudioStreamPlayer
 var pointer_target := ""
 
 
@@ -52,7 +54,9 @@ func _ready() -> void:
 	_line.size = Vector2(480, 96)
 	_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_line.add_theme_font_override("font", preload("res://assets/fonts/SumrSans.ttf"))
+	visibility_changed.connect(func() -> void:
+		if not is_visible_in_tree():
+			_stop_typing_sound())
 	_line.add_theme_font_size_override("font_size", 26)
 	_line.add_theme_color_override("font_color", Color("#efe6d2"))
 	_dialogue.add_child(_line)
@@ -76,6 +80,7 @@ func _texture(node_name: String, art: Texture2D, bounds: Rect2) -> TextureRect:
 
 
 func reset() -> void:
+	_stop_typing_sound()
 	visible = true
 	_aperture.hide()
 	_dialogue.hide()
@@ -107,6 +112,7 @@ func advance(time: float) -> void:
 			_portrait.show()
 			_dialogue.show()
 		if cue.has("line"):
+			_stop_typing_sound()
 			_line.text = cue.line
 			_line.visible_characters = 0
 			_line_start = cue.time
@@ -119,6 +125,16 @@ func advance(time: float) -> void:
 	if _line_duration > 0.0:
 		var progress := clampf((time - _line_start) / _line_duration, 0.0, 1.0)
 		_line.visible_characters = floori(_line.text.length() * progress + 0.00001)
+		if progress < 1.0 and _dialogue.is_visible_in_tree() and not _line.text.is_empty():
+			if not is_instance_valid(_typing_sfx):
+				_typing_sfx = Sfx.play_typewriter(self)
+		else:
+			_stop_typing_sound()
+
+
+func _stop_typing_sound() -> void:
+	Sfx.stop(_typing_sfx)
+	_typing_sfx = null
 
 
 func set_pointer(target: String, time: float) -> void:

@@ -1176,6 +1176,9 @@ func add_node_at_current_time(
 	if not is_finite(node_time):
 		set_status_message("当前时间轴没有可用的元件时间")
 		return null
+	if _before_first_input(node_time):
+		_reject_before_first_input("转向音符")
+		return null
 
 	var resolved_slot: int = target_slot
 	if resolved_slot < 1 or resolved_slot > 4:
@@ -1418,6 +1421,10 @@ func add_track_prop_at_current_time(
 	if miss_score_delta != null:
 		miss_delta = int(miss_score_delta)
 	var t_val: float = clampf(_current_time, minf(0.001, _duration_sec), _duration_sec)
+	var guarded_shatterable: bool = _selected_prop_shatterable if p_type == "weed" else true
+	if _prop_requires_input_guard(p_type, guarded_shatterable) and _before_first_input(t_val):
+		_reject_before_first_input("可交互轨道部件")
+		return null
 
 	var used_ids: Dictionary[String, bool] = {}
 	for existing: Chart.TrackPropData in _chart.track_props:
@@ -1434,7 +1441,7 @@ func add_track_prop_at_current_time(
 	prop.prop_type = p_type
 	prop.hit_score_delta = hit_delta
 	prop.miss_score_delta = miss_delta
-	prop.shatterable = _selected_prop_shatterable if p_type == "weed" else true
+	prop.shatterable = guarded_shatterable
 	prop.mirror_dir = _selected_prop_mirror_dir if _selected_prop_mirror_dir in MIRROR_DIR_IDS else "left"
 	prop.mirror_accept = _selected_prop_mirror_accept if _selected_prop_mirror_accept in MIRROR_ACCEPT_IDS else "entity"
 	prop.pair_id = _selected_prop_pair_id.strip_edges() if p_type in ["mirror_split", "mirror_return"] else ""
@@ -2939,6 +2946,9 @@ func _quick_add_dropoff_type(node_type: String, time_sec: float = -1.0) -> void:
 		return
 	var t_val := time_sec if time_sec >= 0.0 else _current_time
 	var beat_val := snappedf(t_val / maxf(_chart.get_beat_sec(), 0.05), 0.25)
+	if _dropoff_requires_input_guard(node_type) and _before_first_input(beat_val * _chart.get_beat_sec()):
+		_reject_before_first_input("乘客交互节点")
+		return
 	var cue_val := maxf(0.0, beat_val - 2.0)
 	var used: Dictionary[String, bool] = {}
 	for existing: Dictionary in _chart.dropoff_nodes:
@@ -2992,6 +3002,10 @@ func _add_dropoff_node() -> void:
 		used[str(existing.get("id", ""))] = true
 	var nid := _next_id("drop_", used)
 	var dn := _read_dropoff_form_dict(nid)
+	var node_time := float(dn.get("target_beat", 0.0)) * _chart.get_beat_sec()
+	if _dropoff_requires_input_guard(str(dn.get("node_type", "dropoff"))) and _before_first_input(node_time):
+		_reject_before_first_input("乘客交互节点")
+		return
 	_chart.dropoff_nodes.append(dn)
 	_chart.sort_nodes_and_segments()
 	_selected_dropoff_index = _chart.dropoff_nodes.find(dn)
@@ -3004,8 +3018,16 @@ func _add_dropoff_node() -> void:
 func _apply_dropoff_node() -> void:
 	if _chart == null or _selected_dropoff_index < 0 or _selected_dropoff_index >= _chart.dropoff_nodes.size():
 		return
-	var old_id := str(_chart.dropoff_nodes[_selected_dropoff_index].get("id", "drop_%02d" % (_selected_dropoff_index + 1)))
+	var previous := _chart.dropoff_nodes[_selected_dropoff_index]
+	var old_id := str(previous.get("id", "drop_%02d" % (_selected_dropoff_index + 1)))
 	var dn := _read_dropoff_form_dict(old_id)
+	var node_time := float(dn.get("target_beat", 0.0)) * _chart.get_beat_sec()
+	var previous_time := float(previous.get("target_beat", 0.0)) * _chart.get_beat_sec()
+	var was_guarded := _dropoff_requires_input_guard(str(previous.get("node_type", "dropoff")))
+	if _dropoff_requires_input_guard(str(dn.get("node_type", "dropoff"))) and _before_first_input(node_time) \
+			and (not was_guarded or not is_equal_approx(node_time, previous_time)):
+		_reject_before_first_input("乘客交互节点")
+		return
 	_chart.dropoff_nodes[_selected_dropoff_index] = dn
 	_chart.sort_nodes_and_segments()
 	_selected_dropoff_index = _chart.dropoff_nodes.find(dn)
@@ -3073,6 +3095,9 @@ func _add_home_turn_at_current_time() -> void:
 		target_t = clampf(snappedf(_current_time, beat_sec * 0.5), 0.0, _duration_sec)
 	else:
 		target_t = clampf(snappedf(_current_time, TIME_STEP_SEC), 0.0, _duration_sec)
+	if _before_first_input(target_t):
+		_reject_before_first_input("换手操作点")
+		return
 	var used: Dictionary[String, bool] = {}
 	for existing: Dictionary in _chart.home_turns:
 		used[str(existing.get("id", ""))] = true
@@ -3312,6 +3337,28 @@ func _compute_recommended_slot(time_sec: float) -> int:
 	if _chart != null and _chart.timing != null and _chart.timing.slot_step_sec > 0.0:
 		step_sec = _chart.timing.slot_step_sec
 	return Rules.compute_active_slot(time_sec, step_sec)
+
+
+func _before_first_input(time_sec: float) -> bool:
+	return _chart != null and time_sec + 0.000001 < _chart.get_first_input_time_sec()
+
+
+func _reject_before_first_input(element_name: String) -> void:
+	set_status_message(
+		"%s只能放在谱面起点后至少 0.5 秒（最早 %.3f 秒）。" % [
+			element_name, _chart.get_first_input_time_sec()
+		],
+		true
+	)
+
+
+func _prop_requires_input_guard(prop_type: String, shatterable: bool, decorative: bool = false) -> bool:
+	return prop_type not in ["station", "decor"] and not decorative \
+		and (prop_type != "weed" or shatterable)
+
+
+func _dropoff_requires_input_guard(node_type: String) -> bool:
+	return node_type in ["dropoff", "forward", "backward"]
 
 
 func _resolve_unique_node_time(raw_time_sec: float) -> float:
@@ -3572,12 +3619,22 @@ func _store_selected_prop_fields() -> Chart.TrackPropData:
 		_prop_offset_spin.apply()
 	_prop_hit_spin.apply()
 	_prop_miss_spin.apply()
-	prop.time_sec = _read_time_field(_prop_time_spin, prop.time_sec)
+	var next_time := _read_time_field(_prop_time_spin, prop.time_sec)
+	var next_shatterable := _selected_prop_shatterable if _selected_prop_type == "weed" else true
+	var was_guarded := _prop_requires_input_guard(
+		prop.prop_type, prop.shatterable, bool(prop.ext.get("decorative", false))
+	)
+	var next_decorative := bool(prop.ext.get("decorative", false))
+	if _prop_requires_input_guard(_selected_prop_type, next_shatterable, next_decorative) and _before_first_input(next_time) \
+			and (not was_guarded or not is_equal_approx(next_time, prop.time_sec)):
+		_reject_before_first_input("可交互轨道部件")
+		return null
+	prop.time_sec = next_time
 	prop.lane = _selected_prop_lane
 	prop.prop_type = _selected_prop_type
 	prop.hit_score_delta = _selected_prop_hit_score
 	prop.miss_score_delta = _selected_prop_miss_score
-	prop.shatterable = _selected_prop_shatterable if _selected_prop_type == "weed" else true
+	prop.shatterable = next_shatterable
 	prop.mirror_dir = _selected_prop_mirror_dir if _selected_prop_mirror_dir in MIRROR_DIR_IDS else "left"
 	prop.mirror_accept = _selected_prop_mirror_accept if _selected_prop_mirror_accept in MIRROR_ACCEPT_IDS else "entity"
 	prop.pair_id = _selected_prop_pair_id.strip_edges() if _selected_prop_type in ["mirror_split", "mirror_return"] else ""

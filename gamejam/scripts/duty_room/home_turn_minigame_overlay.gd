@@ -8,71 +8,35 @@ signal session_finished(result: Dictionary)
 
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const ProgressStoreScript = preload("res://scripts/core/progress_store.gd")
+const ChartLoaderScript = preload("res://scripts/data/chart_loader.gd")
+const Chart = preload("res://scripts/data/chart_data.gd")
 const Sfx = preload("res://scripts/core/scene_sfx.gd")
 
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
 const DEFAULT_BGM_PATH := "res://assets/audio/bgm/level3_bgm.mp3"
-const USER_CHART_PATH := "user://level3_chart.json"
-const RES_CHART_PATH := "res://data/level3_chart.json"
+const CHART_SLOT := 3
 
 const B3_ART_DIR := "res://assets/b3/"
 const B3_BG_FRAMES: Array[String] = ["bg_0.png", "bg_1.png", "bg_2.png"]
 const B3_DRAG_BORDER_FRAMES: Array[String] = ["drag_border.png", "drag_layer122_a.png", "drag_layer122_b.png"]
 const B3_MOBIUS_LOOP_FRAMES: Array[String] = ["click_8.png", "click_loop1.png", "click_loop2.png"]
 
-const V2_DIR := "res://assets/paint_v2/"
-const PAPER_DIR := "res://assets/sprites/ui/paper/"
+const DialogueOverlay = preload("res://scripts/duty_room/galgame_dialogue_overlay.gd")
+const Layout = preload("res://assets/b3/level3_layout.json")
 const SCREEN_SIZE := Vector2(1040.0, 720.0)
 const FINAL_LINE_HOLD_SEC := 0.9
 const FINAL_LINE_TIMEOUT_SEC := 4.0
+const STEP_GAP_SEC := 0.05
+const HOP_ROTATION := TAU / 3.0
+const HOP_HOME_PSD := Vector2(1975, 1212)
+const HOP_FORWARD_PSD := Vector2(1817, 1085)
+const HOP_SETTLE_SEC := 0.30
+const PHONE_GREEN := Color("#70f081")
+const CUE_NAMES := {"sfx": "音效", "flash": "闪烁", "note": "备注", "bg_hide": "隐藏", "bg_show": "出现"}
 
-## PSD 原画 bg_0.png 基准画布区域（来自 assets/b3/manifest.json）
-const PSD_BG_ORIGIN := Vector2(688.0, 457.0)
-const PSD_BG_SIZE := Vector2(1854.0, 1330.0)
-
-## 所有图层在原 PSD 中的 bbox 坐标 [x1, y1, x2, y2]
-const PSD_BBOXES := {
-	"bg_0": Rect2(688.0, 457.0, 1854.0, 1330.0),
-	"hop_turn": Rect2(974.0, 990.0, 1089.0, 495.0),
-	"hop_forward": Rect2(1921.0, 1056.0, 142.0, 212.0),
-	"hop_layer117_a": Rect2(891.0, 653.0, 1442.0, 228.0),
-	"hop_layer117_b": Rect2(895.0, 653.0, 1435.0, 226.0),
-	"hop_grid": Rect2(842.0, 1060.0, 1553.0, 495.0),
-	"hop_guide": Rect2(1734.0, 941.0, 549.0, 231.0),
-	"drag_border": Rect2(1492.0, 708.0, 893.0, 789.0),
-	"drag_piece": Rect2(1678.0, 810.0, 514.0, 234.0),
-	"drag_layer125": Rect2(1158.0, 1331.0, 703.0, 259.0),
-	"click_0": Rect2(921.0, 753.0, 512.0, 858.0),
-	"click_1": Rect2(1024.0, 799.0, 534.0, 727.0),
-	"click_2": Rect2(1139.0, 899.0, 467.0, 578.0),
-	"click_3": Rect2(877.0, 864.0, 820.0, 613.0),
-	"click_4": Rect2(876.0, 815.0, 850.0, 667.0),
-	"click_5": Rect2(1027.0, 786.0, 610.0, 667.0),
-	"click_6": Rect2(1117.0, 896.0, 397.0, 671.0),
-	"click_7": Rect2(1064.0, 893.0, 537.0, 638.0),
-	"click_8": Rect2(1057.0, 821.0, 660.0, 732.0),
-	"click_loop1": Rect2(1000.0, 796.0, 728.0, 740.0),
-	"click_loop2": Rect2(1006.0, 795.0, 703.0, 741.0),
-}
-
-const PORTRAIT_OPTIONS: Array[Dictionary] = [
-	{"label": "主角·正常", "path": "res://assets/b1/34.png"},
-	{"label": "主角·思考", "path": "res://assets/b1/35.png"},
-	{"label": "主角·提示", "path": "res://assets/b1/36.png"},
-	{"label": "主角·微笑", "path": "res://assets/b1/37.png"},
-	{"label": "值班·常规", "path": "res://assets/sprites/ui/duty_room/duty_room_pose_normal.png"},
-	{"label": "值班·发呆", "path": "res://assets/sprites/ui/duty_room/duty_room_pose_absent.png"},
-	{"label": "值班·执笔", "path": "res://assets/sprites/ui/duty_room/duty_room_pose_pen.png"},
-	{"label": "值班·休息", "path": "res://assets/sprites/ui/duty_room/duty_room_pose_resting.png"},
-	{"label": "黑猫 0", "path": "res://assets/b1/cat0.png"},
-	{"label": "黑猫 1", "path": "res://assets/b1/cat1.png"},
-	{"label": "黑猫 2", "path": "res://assets/b1/cat2.png"},
-	{"label": "黑猫 3", "path": "res://assets/b1/cat3.png"},
-]
-
-const MODES: Array[String] = ["click", "drag", "hop"]
+const MODES: Array[String] = ["hop", "drag", "click"]
 const MODE_NAMES := {
 	"click": "点击",
 	"drag": "拖动",
@@ -83,20 +47,18 @@ var _ui_font: Font
 var _audio_clock: Node
 var _stage_canvas: _PsdStageCanvas
 var _b3_tex_cache: Dictionary = {}
-var _portrait_cache: Dictionary = {}
-
-# Galgame 风格对话框（主角通过对话框说话，无任何自制回合 UI）
-var _dialogue_root: Control
-var _dialogue_bubble: Panel
-var _dialogue_speaker_label: Label
-var _dialogue_body_label: Label
-var _dialogue_portrait: TextureRect
-var _reply_bubble_styles: Array[StyleBoxTexture] = []
-var _bubble_anim_time: float = 0.0
-var _bubble_frame_idx: int = -1
-var _active_dialogue_text: String = ""
-var _dialogue_visible_chars: float = 0.0
-var _dialogue_type_sfx: AudioStreamPlayer
+var _texture_cache: Dictionary = {}
+var _psd_bboxes: Dictionary = {}
+var _psd_scale: float
+var _hop_mask: Sprite2D
+var _hop_board: _HopBoard
+var _left_dialogue: DialogueOverlay
+var _phone_dialogue: DialogueOverlay
+var _shown_dialogues := ["", ""]
+var _background_visible := true
+var _song_time := 0.0
+var _hop_started_at := -1.0
+var _hop_animation_sec := HOP_SETTLE_SEC
 
 # 仅开发者/制作模式可见的制作器入口
 var _dev_editor_btn: Button
@@ -110,22 +72,23 @@ var _total_duration_sec: float = 48.0
 var _bpm: float = 120.0
 var _bgm_path: String = DEFAULT_BGM_PATH
 var _audio_offset_sec: float = 0.0
+var _chart_start_time_sec: float = 0.0
+var _is_chart_preview := false
 var _turns: Array[Dictionary] = []
+var _chart_turns: Array[Dictionary] = []
 var _dialogue_cues: Array[Dictionary] = []
 var _timeline_cues: Array[Dictionary] = []
-var _fired_cue_ids: Dictionary = {}
+var _next_cue_index := 0
 var _current_turn_index: int = -1
-var _active_mode: String = "click"
+var _active_mode: String = "hop"
 var _current_turn_steps: int = 3
 var _completed_in_turn: int = 0
-var _protagonist_next_demo_step: int = 0
 var _turn_locked_early: bool = false
 
 var _total_player_steps: int = 0
 var _player_completed_steps: int = 0
 var _auto_filled_steps: int = 0
 var _session_progress: float = 0.0
-var _session_elapsed_fallback: float = 0.0
 var _waiting_final_dialogue := false
 var _final_dialogue_wait_timer := 0.0
 var _final_dialogue_hold_timer := 0.0
@@ -140,6 +103,8 @@ var _drag_start_pos: Vector2 = Vector2.ZERO
 var _editor_panel: PanelContainer
 var _editor_canvas: _Level3TimelineCanvas
 var _editor_play_btn: Button
+var _editor_delete_btn: Button
+var _editor_visual: Dictionary = {}
 var _editor_snap_btn: CheckButton
 var _editor_status_label: Label
 var _editor_turns: Array[Dictionary] = []
@@ -149,7 +114,7 @@ var _editor_duration_sec: float = 48.0
 var _editor_playhead_sec: float = 0.0
 var _editor_playing: bool = false
 var _editor_snap_enabled: bool = true
-var _editor_sel_track: int = -1 # 0=turn, 1=dialogue, 2=cue
+var _editor_sel_track: int = -1 # 0=turn, 1=dialogue, 2=cue, 3=step
 var _editor_sel_idx: int = -1
 
 # 制作器属性栏控件
@@ -158,13 +123,20 @@ var _prop_actor_btn: Button
 var _prop_mode_btn: Button
 var _prop_steps_btn: Button
 var _prop_dlg_box: VBoxContainer
-var _prop_speaker_edit: LineEdit
+var _prop_dialogue_side: Button
 var _prop_dlg_text_edit: TextEdit
-var _prop_portrait_preview: TextureRect
-var _prop_portrait_buttons: Array[Button] = []
+var _prop_step_box: HBoxContainer
+var _prop_step_time: SpinBox
+var _prop_step_label: Label
+var _prop_step_prev: Button
+var _prop_step_next: Button
+var _prop_step_hint: LineEdit
+var _editor_sel_step := -1
+var _updating_step_fields := false
 var _prop_cue_box: HBoxContainer
 var _prop_cue_type_btn: Button
 var _prop_cue_sfx_btn: Button
+var _prop_cue_time: SpinBox
 
 
 class _PsdStageCanvas extends Control:
@@ -177,6 +149,13 @@ class _PsdStageCanvas extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if owner_overlay != null:
 			owner_overlay._handle_stage_input(event)
+
+
+class _HopBoard extends Node2D:
+	var overlay: HomeTurnMinigameOverlay
+
+	func _draw() -> void:
+		overlay._draw_hop_board(self)
 
 
 func _ready() -> void:
@@ -193,7 +172,10 @@ func _ensure_initialized() -> void:
 	mouse_filter = MOUSE_FILTER_STOP
 	_apply_ui_font()
 	_setup_audio_clock()
-	_load_reply_bubble_frames()
+	_psd_scale = SCREEN_SIZE.y / float(Layout.data.canvas_size[1])
+	for layer: Dictionary in Layout.data.game_layers + Layout.data.room_layers:
+		var b: Array = layer.bbox
+		_psd_bboxes[str(layer.filename)] = Rect2(b[0], b[1], b[2] - b[0], b[3] - b[1])
 	_build_psd_stage_and_dialogue()
 	_result_blackout = ResultTransition.new()
 	_result_blackout.name = "ResultBlackout"
@@ -238,83 +220,42 @@ func _setup_audio_clock() -> void:
 	_audio_clock.track_finished.connect(_on_track_finished)
 
 
-func _load_reply_bubble_frames() -> void:
-	_reply_bubble_styles.clear()
-	for i in range(1, 4):
-		var tex := _load_any_tex("%sreply_bubble_%d.png" % [V2_DIR, i])
-		if tex != null:
-			var sb := StyleBoxTexture.new()
-			sb.texture = tex
-			_reply_bubble_styles.append(sb)
-	if _reply_bubble_styles.is_empty():
-		var paper_tex := _load_any_tex(PAPER_DIR + "B63.png")
-		if paper_tex != null:
-			var sb := StyleBoxTexture.new()
-			sb.texture = paper_tex
-			_reply_bubble_styles.append(sb)
-
-
 func _build_psd_stage_and_dialogue() -> void:
 	_stage_canvas = _PsdStageCanvas.new()
 	_stage_canvas.owner_overlay = self
 	_stage_canvas.name = "B3PsdStageCanvas"
-	_stage_canvas.position = Vector2.ZERO
 	_stage_canvas.size = SCREEN_SIZE
 	_stage_canvas.mouse_filter = MOUSE_FILTER_STOP
 	add_child(_stage_canvas)
 
-	# 主角 Galgame 对话框（非阻塞点击，纯靠原画气泡与荆南圆体传达状态）
-	_dialogue_root = Control.new()
-	_dialogue_root.name = "ProtagonistDialogueBox"
-	_dialogue_root.position = Vector2.ZERO
-	_dialogue_root.size = SCREEN_SIZE
-	_dialogue_root.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(_dialogue_root)
+	_hop_mask = Sprite2D.new()
+	_hop_mask.centered = false
+	_hop_mask.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+	_hop_mask.hide()
+	_stage_canvas.add_child(_hop_mask)
+	_hop_board = _HopBoard.new()
+	_hop_board.overlay = self
+	_hop_mask.add_child(_hop_board)
 
-	_dialogue_portrait = TextureRect.new()
-	_dialogue_portrait.name = "ProtagonistPortrait"
-	_dialogue_portrait.position = Vector2(22.0, 444.0)
-	_dialogue_portrait.size = Vector2(150.0, 240.0)
-	_dialogue_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_dialogue_portrait.mouse_filter = MOUSE_FILTER_IGNORE
-	_dialogue_portrait.texture = _load_any_tex("res://assets/b1/34.png")
-	_dialogue_root.add_child(_dialogue_portrait)
+	_left_dialogue = DialogueOverlay.new()
+	_left_dialogue.name = "ClockDialogue"
+	add_child(_left_dialogue)
+	var clock := _layer_rect("room_clock_segments_on.png")
+	var board := _layer_rect("bg_0.png")
+	_left_dialogue.configure_timed_cue(Rect2(clock.end.x + 10.0, 26.0, 270.0, board.position.y - 38.0), false)
 
-	_dialogue_bubble = Panel.new()
-	_dialogue_bubble.name = "GalgameBubble"
-	_dialogue_bubble.position = Vector2(162.0, 540.0)
-	_dialogue_bubble.size = Vector2(560.0, 146.0)
-	_dialogue_bubble.mouse_filter = MOUSE_FILTER_IGNORE
-	if not _reply_bubble_styles.is_empty():
-		_dialogue_bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[0])
-	_dialogue_root.add_child(_dialogue_bubble)
-
-	_dialogue_speaker_label = Label.new()
-	_dialogue_speaker_label.name = "SpeakerLabel"
-	_dialogue_speaker_label.position = Vector2(28.0, 14.0)
-	_dialogue_speaker_label.size = Vector2(160.0, 26.0)
-	_dialogue_speaker_label.mouse_filter = MOUSE_FILTER_IGNORE
-	_dialogue_speaker_label.add_theme_font_size_override("font_size", 18)
-	_dialogue_speaker_label.add_theme_color_override("font_color", Color("#f2d99b"))
-	_dialogue_speaker_label.text = "主角"
-	_dialogue_bubble.add_child(_dialogue_speaker_label)
-
-	_dialogue_body_label = Label.new()
-	_dialogue_body_label.name = "DialogueBodyLabel"
-	_dialogue_body_label.position = Vector2(28.0, 44.0)
-	_dialogue_body_label.size = Vector2(504.0, 86.0)
-	_dialogue_body_label.mouse_filter = MOUSE_FILTER_IGNORE
-	_dialogue_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_dialogue_body_label.add_theme_font_size_override("font_size", 21)
-	_dialogue_body_label.add_theme_color_override("font_color", Color("#f5eddb"))
-	_dialogue_bubble.add_child(_dialogue_body_label)
+	_phone_dialogue = DialogueOverlay.new()
+	_phone_dialogue.name = "PhoneDialogue"
+	add_child(_phone_dialogue)
+	var phone_style := DialogueOverlay.MAINLINE_PHONE_RECT
+	var phone_rect := Rect2(SCREEN_SIZE.x - phone_style.end.x, board.end.y + 10.0, phone_style.size.x, phone_style.size.y)
+	_phone_dialogue.configure_timed_cue(phone_rect, true)
 
 	# 仅开发/制作模式显示的时间轴制作器按钮
 	_dev_editor_btn = Button.new()
 	_dev_editor_btn.name = "Level3TimelineEditorButton"
 	_dev_editor_btn.text = "时间轴制作器 (F3)"
-	_dev_editor_btn.position = Vector2(16.0, 14.0)
+	_dev_editor_btn.position = Vector2(854.0, 14.0)
 	_dev_editor_btn.size = Vector2(168.0, 32.0)
 	_dev_editor_btn.focus_mode = Control.FOCUS_NONE
 	_dev_editor_btn.add_theme_font_size_override("font_size", 14)
@@ -326,14 +267,14 @@ func _build_psd_stage_and_dialogue() -> void:
 	add_child(_dev_editor_btn)
 
 
-func start_session(chart_data: Variant = null, audio_stream: AudioStream = null) -> void:
+func start_session(chart_data: Variant = null, audio_stream: AudioStream = null, preview := false) -> void:
 	_ensure_initialized()
+	_is_chart_preview = preview
 	_result_blackout.cancel()
-	_stop_dialogue_type_sfx()
+	_clear_session_dialogues()
 	_session_active = false
 	_current_turn_index = -1
 	_completed_in_turn = 0
-	_protagonist_next_demo_step = 0
 	_turn_locked_early = false
 	_total_player_steps = 0
 	_player_completed_steps = 0
@@ -343,9 +284,12 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	_anim_clock = 0.0
 	_mobius_frame_step = 0
 	_hop_step_total = 0
+	_active_mode = "hop"
+	_current_turn_steps = 0
 	_dragging_sofa = false
-	_fired_cue_ids.clear()
-	_active_dialogue_text = ""
+	_next_cue_index = 0
+	_background_visible = true
+	_hop_started_at = -1.0
 
 	var parsed := _extract_chart_info(chart_data)
 	_bpm = float(parsed.get("bpm", 120.0))
@@ -362,15 +306,24 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 		resolved_stream = AudioClockScript.load_audio_from_any_path(_bgm_path)
 
 	if resolved_stream != null and is_finite(resolved_stream.get_length()) and resolved_stream.get_length() > 0.0:
-		_audio_clock.setup_stream(resolved_stream, _audio_offset_sec)
-		_total_duration_sec = resolved_stream.get_length()
+		_audio_clock.setup_stream(resolved_stream, _audio_offset_sec, chart_dur)
+		_total_duration_sec = _audio_clock.get_duration_sec()
 	else:
 		_total_duration_sec = chart_dur if is_finite(chart_dur) and chart_dur > 0.0 else 48.0
 		_audio_clock.setup("", _total_duration_sec, _audio_offset_sec)
 
-	_turns = _build_turns(parsed.get("home_turns", []), _bpm, _total_duration_sec)
+	_chart_turns = _build_turns(parsed.get("home_turns"), _bpm, _total_duration_sec)
+	_turns = _chart_turns
 	_dialogue_cues = _parse_dialogue_cues(parsed.get("dialogue_cues", []))
 	_timeline_cues = _parse_timeline_cues(parsed.get("timeline_cues", []))
+	_chart_start_time_sec = float(parsed.get("start_time_sec", 0.0))
+	var start_sec := clampf(_chart_start_time_sec, 0.0, _total_duration_sec)
+	var first_input_sec := start_sec + Chart.FIRST_INPUT_GUARD_SEC
+	_turns = _turns.filter(func(turn: Dictionary) -> bool:
+		return float(turn.end_sec) > start_sec and (
+			str(turn.actor) != "player" or float(turn.start_sec) >= first_input_sec))
+	_song_time = start_sec
+	_process_timeline_cues(start_sec, false)
 
 	for turn: Dictionary in _turns:
 		if str(turn.get("actor", "protagonist")) == "player":
@@ -382,16 +335,15 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null)
 	show()
 	_session_active = true
 	set_process(true)
-	_audio_clock.start()
-	if _find_turn_index_at(0.0) == 0:
-		_enter_turn(0, false)
-	_sync_dialogue_at_time(0.0)
-	if _stage_canvas != null:
-		_stage_canvas.queue_redraw()
+	_audio_clock.start(start_sec)
+	if _find_turn_index_at(start_sec) >= 0:
+		_enter_turn(_find_turn_index_at(start_sec))
+	_update_music_progress(start_sec, _total_duration_sec)
+	_sync_dialogue_at_time(start_sec)
+	_redraw_stage()
 
 
 func _reset_session_timing() -> void:
-	_session_elapsed_fallback = 0.0
 	_waiting_final_dialogue = false
 	_final_dialogue_wait_timer = 0.0
 	_final_dialogue_hold_timer = 0.0
@@ -400,7 +352,7 @@ func _reset_session_timing() -> void:
 func stop_session() -> void:
 	if _result_blackout != null:
 		_result_blackout.cancel()
-	_stop_dialogue_type_sfx()
+	_clear_session_dialogues()
 	_session_active = false
 	_reset_session_timing()
 	_editor_playing = false
@@ -423,61 +375,49 @@ func _input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_anim_clock += delta
-	var final_line_revealed := _active_dialogue_text.is_empty() or int(_dialogue_visible_chars) >= _active_dialogue_text.length()
-	_update_dialogue_bubble_anim(delta)
 
 	if _editor_panel != null and _editor_panel.visible:
-		_process_editor_playback(delta)
+		_process_editor_playback()
 		return
 
 	if not _session_active:
 		return
 
-	_session_elapsed_fallback += delta
 	if _waiting_final_dialogue:
 		_final_dialogue_wait_timer += delta
-		if final_line_revealed:
+		if _phone_dialogue.is_timed_cue_revealed():
 			_final_dialogue_hold_timer += delta
 		var line_done := _final_dialogue_hold_timer >= FINAL_LINE_HOLD_SEC or _final_dialogue_wait_timer >= FINAL_LINE_TIMEOUT_SEC
-		if line_done and _audio_clock.get_song_time_sec() >= _total_duration_sec:
+		if line_done:
 			_finish_session_now()
 		return
 
-	var song_time := maxf(_audio_clock.get_song_time_sec(), _session_elapsed_fallback)
-	_session_progress = clampf(song_time / maxf(0.01, _total_duration_sec), 0.0, 1.0)
-	var target_idx := _find_turn_index_at(song_time)
+	var clock_time: float = _audio_clock.get_song_time_sec()
+	_song_time = clampf(maxf(_song_time, clock_time), 0.0, _total_duration_sec)
+	_update_music_progress(_song_time, _total_duration_sec)
+	_process_timeline_cues(_song_time)
+	var target_idx := _find_turn_index_at(_song_time)
 	while target_idx > _current_turn_index:
 		_resolve_previous_turn_before_handoff()
-		_enter_turn(_current_turn_index + 1, _current_turn_index + 1 == target_idx and song_time < _total_duration_sec)
+		_enter_turn(_current_turn_index + 1)
 
-	var final_turn_done := _turns.is_empty()
-	if _current_turn_index >= 0 and _current_turn_index < _turns.size():
-		var turn: Dictionary = _turns[_current_turn_index]
-		var start_t: float = float(turn.get("start_sec", 0.0))
-		var end_t: float = float(turn.get("end_sec", _total_duration_sec))
-		var span: float = maxf(0.05, end_t - start_t)
-		var local_t: float = clampf(song_time - start_t, 0.0, span)
-		if not _is_player_turn():
-			_update_protagonist_demo(local_t, span)
-		if _current_turn_index >= _turns.size() - 1:
-			var player_done := _is_player_turn() and _completed_in_turn >= _current_turn_steps
-			final_turn_done = song_time >= end_t or player_done
-
-	_process_timeline_cues(song_time)
-	if final_turn_done:
+	if _current_turn_index >= 0:
+		_update_scheduled_steps(_song_time)
+	if _song_time >= _total_duration_sec:
+		_resolve_previous_turn_before_handoff()
 		_begin_final_dialogue()
 	else:
-		_sync_dialogue_at_time(song_time)
-
-	if _stage_canvas != null:
-		_stage_canvas.queue_redraw()
+		_sync_dialogue_at_time(_song_time)
+	_redraw_stage()
 
 
 func _on_track_finished() -> void:
 	if _editor_panel != null and _editor_panel.visible:
 		_editor_playing = false
-		if _editor_play_btn != null:
-			_editor_play_btn.text = "播放音乐"
+		_editor_playhead_sec = _editor_duration_sec
+		_editor_play_btn.text = "播放音乐"
+		_preview_stage_at_playhead(_editor_playhead_sec)
+		_refresh_editor_canvas()
 
 
 # ==============================================================================
@@ -497,15 +437,13 @@ func _normalize_mode(raw: String) -> String:
 			return "click"
 
 
-func _enter_turn(turn_index: int, _play_handoff_cue: bool) -> void:
+func _enter_turn(turn_index: int) -> void:
 	if turn_index < 0 or turn_index >= _turns.size():
 		return
 	_current_turn_index = turn_index
 	var turn: Dictionary = _turns[turn_index]
-	var actor: String = str(turn.get("actor", "protagonist"))
-	_current_turn_steps = clampi(int(turn.get("steps", 3)), 1, 3)
+	_current_turn_steps = (turn.step_nodes as Array).size()
 	_completed_in_turn = 0
-	_protagonist_next_demo_step = 0
 	_turn_locked_early = false
 	_dragging_sofa = false
 	_active_mode = _normalize_mode(str(turn.get("mode", "click")))
@@ -515,32 +453,56 @@ func _enter_turn(turn_index: int, _play_handoff_cue: bool) -> void:
 
 
 func _resolve_previous_turn_before_handoff() -> void:
-	if _current_turn_index < 0 or _current_turn_index >= _turns.size():
+	if _current_turn_index < 0:
 		return
-	var prev_turn: Dictionary = _turns[_current_turn_index]
-	if str(prev_turn.get("actor", "protagonist")) != "player":
-		return
-	var remaining := _current_turn_steps - _completed_in_turn
-	if remaining > 0:
-		_auto_filled_steps += remaining
-		_completed_in_turn = _current_turn_steps
+	while _completed_in_turn < _current_turn_steps:
+		_advance_step(_song_time, false, 0.0)
 
 
-func _update_protagonist_demo(local_t: float, span: float) -> void:
-	if _protagonist_next_demo_step >= _current_turn_steps:
-		return
-	var step_fraction := (float(_protagonist_next_demo_step) + 0.55) / float(_current_turn_steps + 0.5)
-	if local_t >= span * step_fraction:
-		_completed_in_turn = _protagonist_next_demo_step + 1
-		_protagonist_next_demo_step += 1
-		_advance_mode_visual_step()
+func _update_scheduled_steps(song_time: float) -> void:
+	var turn := _turns[_current_turn_index]
+	var nodes: Array = turn.step_nodes
+	while _completed_in_turn < nodes.size():
+		var at := float(nodes[_completed_in_turn].time_sec)
+		var deadline := _step_deadline(turn, _completed_in_turn)
+		if _is_player_turn():
+			if song_time < deadline:
+				break
+			_advance_step(deadline, false, 0.0)
+		else:
+			if song_time < at:
+				break
+			_advance_step(at, false, minf(HOP_SETTLE_SEC, deadline - at))
 
 
-func _advance_mode_visual_step() -> void:
-	if _active_mode == "click":
-		_mobius_frame_step += 1
-	elif _active_mode == "hop":
-		_hop_step_total += 1
+func _step_deadline(turn: Dictionary, step: int) -> float:
+	var nodes: Array = turn.step_nodes
+	return float(nodes[step + 1].time_sec) if step + 1 < nodes.size() else float(turn.end_sec)
+
+
+func _advance_step(at: float, player_hit: bool, animation_sec: float) -> void:
+	_completed_in_turn += 1
+	if _is_player_turn():
+		if player_hit:
+			_player_completed_steps += 1
+		else:
+			_auto_filled_steps += 1
+	match _active_mode:
+		"click":
+			_mobius_frame_step += 1
+		"hop":
+			_hop_step_total += 1
+			_hop_started_at = at
+			_hop_animation_sec = animation_sec
+
+
+func _player_can_step() -> bool:
+	if not _background_visible or not _is_player_turn() or _completed_in_turn >= _current_turn_steps:
+		return false
+	var turn := _turns[_current_turn_index]
+	var step: Dictionary = turn.step_nodes[_completed_in_turn]
+	return _song_time >= float(step.time_sec) and _song_time < _step_deadline(turn, _completed_in_turn) \
+		and (_active_mode != "hop" or _song_time >= _hop_started_at + _hop_animation_sec)
 
 
 func _handle_stage_input(event: InputEvent) -> void:
@@ -548,24 +510,25 @@ func _handle_stage_input(event: InputEvent) -> void:
 		return
 	if _editor_panel != null and _editor_panel.visible:
 		return
-	if not _is_player_turn():
+	if not _background_visible or not _is_player_turn():
 		return
 
 	if _active_mode == "drag":
 		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			var mb := event as InputEventMouseButton
-			if mb.pressed:
-				_play_ui_click()
+			var sofa_size := _layer_rect("drag_piece.png").size
+			var hit_sofa := Rect2(-sofa_size * 0.5, sofa_size).has_point(_sofa_pose().affine_inverse() * mb.position)
+			if mb.pressed and _player_can_step() and hit_sofa:
 				_dragging_sofa = true
 				_drag_start_pos = mb.position
 				_drag_current_pos = mb.position
-			elif _dragging_sofa:
+			elif not mb.pressed and _dragging_sofa:
 				_dragging_sofa = false
 				_complete_player_step()
 			accept_event()
 		elif event is InputEventMouseMotion and _dragging_sofa:
 			_drag_current_pos = (event as InputEventMouseMotion).position
-			if _drag_current_pos.distance_to(_drag_start_pos) >= 56.0:
+			if _player_can_step() and _drag_current_pos.distance_to(_drag_start_pos) >= 56.0:
 				_drag_start_pos = _drag_current_pos
 				_complete_player_step()
 			accept_event()
@@ -573,51 +536,58 @@ func _handle_stage_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _player_can_step():
+			if _active_mode == "hop" and mb.position.distance_to(_hop_target()) > _hop_stride().length() * 0.48:
+				return
 			_play_ui_click()
 			_complete_player_step()
 			accept_event()
 
 
 func _complete_player_step() -> void:
-	if _completed_in_turn >= _current_turn_steps:
+	if not _player_can_step():
 		return
-	_completed_in_turn += 1
-	_player_completed_steps += 1
-	_advance_mode_visual_step()
+	var remaining := _step_deadline(_turns[_current_turn_index], _completed_in_turn) - _song_time
+	_advance_step(_song_time, true, minf(HOP_SETTLE_SEC, remaining))
 	if _completed_in_turn >= _current_turn_steps:
 		_turn_locked_early = true
 		_dragging_sofa = false
-	if _stage_canvas != null:
-		_stage_canvas.queue_redraw()
+	_redraw_stage()
 
 
-func _process_timeline_cues(song_time: float) -> void:
-	for i in range(_timeline_cues.size()):
-		var cue: Dictionary = _timeline_cues[i]
-		var cid := str(cue.get("id", "cue_%d" % i))
-		if _fired_cue_ids.has(cid):
-			continue
-		if song_time >= float(cue.get("time_sec", 0.0)):
-			_fired_cue_ids[cid] = true
+func _process_timeline_cues(song_time: float, play_audio := true) -> void:
+	while _next_cue_index < _timeline_cues.size():
+		var cue := _timeline_cues[_next_cue_index]
+		if float(cue.time_sec) > song_time:
+			break
+		_next_cue_index += 1
+		_apply_background_cue(cue)
+		if play_audio:
+			var sfx_id := str(cue.get("sfx", "")).strip_edges()
+			if sfx_id == "prop_good":
+				sfx_id = "element_trigger"
+			if not sfx_id.is_empty() and sfx_id != "none":
+				Sfx.play(self, sfx_id)
+
+
+func _apply_background_cue(cue: Dictionary) -> void:
+	match str(cue.type):
+		"bg_hide":
+			_background_visible = false
+			_dragging_sofa = false
+			_set_dialogue(0, "")
+		"bg_show":
+			_background_visible = true
 
 
 func _finish_session_now() -> void:
 	if not _session_active:
 		return
-	_stop_dialogue_type_sfx()
+	_clear_session_dialogues()
 	_session_active = false
 	_reset_session_timing()
 	set_process(false)
 	_audio_clock.stop_and_reset()
-
-	if _current_turn_index >= 0 and _current_turn_index < _turns.size():
-		var last_turn: Dictionary = _turns[_current_turn_index]
-		if str(last_turn.get("actor", "protagonist")) == "player":
-			var remaining := _current_turn_steps - _completed_in_turn
-			if remaining > 0:
-				_auto_filled_steps += remaining
-				_completed_in_turn = _current_turn_steps
 
 	var accuracy: float = float(_player_completed_steps) / float(_total_player_steps) if _total_player_steps > 0 else 1.0
 	var result := {
@@ -627,6 +597,7 @@ func _finish_session_now() -> void:
 		"accuracy": clampf(accuracy, 0.0, 1.0),
 		"duration_sec": _total_duration_sec,
 		"turns_count": _turns.size(),
+		"is_chart_preview": _is_chart_preview,
 	}
 	_result_blackout.present(func() -> void:
 		hide()
@@ -638,166 +609,204 @@ func _finish_session_now() -> void:
 # ==============================================================================
 
 func _sync_dialogue_at_time(song_time: float) -> void:
-	var matched_cue: Dictionary = {}
+	var lines := ["", ""]
 	for cue: Dictionary in _dialogue_cues:
-		var s := float(cue.get("time_sec", 0.0))
-		var d := float(cue.get("duration_sec", 3.0))
-		if song_time >= s and song_time <= s + d:
-			matched_cue = cue
-			break
-
-	_show_dialogue(matched_cue)
+		var start := float(cue.time_sec)
+		if song_time >= start and song_time < start + float(cue.duration_sec):
+			var side := 1 if cue.actor == "player" else 0
+			lines[side] = str(cue.text)
+	var side := 1 if _is_player_turn() else 0
+	if _current_turn_index >= 0 and lines[side].is_empty():
+		var turn := _turns[_current_turn_index]
+		var available: Array = turn.step_nodes
+		if _completed_in_turn < available.size():
+			lines[side] = str(available[_completed_in_turn].hint)
+	_set_dialogue(0, lines[0] if _background_visible else "")
+	_set_dialogue(1, lines[1])
 
 
 func _begin_final_dialogue() -> void:
 	_waiting_final_dialogue = true
 	_dragging_sofa = false
-	var final_cue: Dictionary = {}
+	_set_dialogue(0, "")
+	var final_text := "走到这里了。"
 	for i in range(_dialogue_cues.size() - 1, -1, -1):
-		var cue: Dictionary = _dialogue_cues[i]
-		if not str(cue.text).strip_edges().is_empty():
-			final_cue = cue
+		var cue := _dialogue_cues[i]
+		if cue.actor == "player" and float(cue.time_sec) <= _song_time and not str(cue.text).strip_edges().is_empty():
+			final_text = str(cue.text)
 			break
-	_show_dialogue(final_cue)
+	_set_dialogue(1, final_text)
 
 
-func _show_dialogue(cue: Dictionary) -> void:
-	var target_speaker := str(cue.get("speaker", "主角"))
-	var target_text := str(cue.text) if not cue.is_empty() else _fallback_dialogue_for_current_turn()
-	var fallback_portrait := "res://assets/b1/36.png" if _is_player_turn() and cue.is_empty() else "res://assets/b1/34.png"
-	var target_portrait := str(cue.get("portrait_path", fallback_portrait))
-	if _dialogue_speaker_label != null:
-		_dialogue_speaker_label.text = target_speaker
-	if _dialogue_portrait != null and not target_portrait.is_empty():
-		var p_tex := _load_any_tex(target_portrait)
-		if p_tex != null:
-			_dialogue_portrait.texture = p_tex
-	if target_text != _active_dialogue_text:
-		_stop_dialogue_type_sfx()
-		_active_dialogue_text = target_text
-		_dialogue_visible_chars = 0.0
-		if _dialogue_body_label != null:
-			_dialogue_body_label.text = target_text
-			_dialogue_body_label.visible_characters = 0
-		if not target_text.is_empty():
-			_start_dialogue_type_sfx()
+func _set_dialogue(side: int, line: String) -> void:
+	if _shown_dialogues[side] == line:
+		return
+	_shown_dialogues[side] = line
+	var view := _phone_dialogue if side == 1 else _left_dialogue
+	if line.is_empty():
+		view.clear_timed_cue()
+	else:
+		view.show_timed_cue(line)
 
 
-func _fallback_dialogue_for_current_turn() -> String:
-	var is_player := _is_player_turn()
-	match _active_mode:
-		"click":
-			return "轮到你了，点一点画面让它接起来。" if is_player else "先看我点几下，跟着节奏接上这圈线。"
-		"drag":
-			return "到你啦，顺着拐角把沙发拖过去试试？" if is_player else "这个转角有点窄，我先试着推过去。"
-		"hop":
-			return "轮到你了，跟着节拍一步步跳过去。" if is_player else "最后是跳房子，每向前一步都要转弯。"
-	return ""
+func _clear_session_dialogues() -> void:
+	if _left_dialogue != null:
+		_set_dialogue(0, "")
+		_set_dialogue(1, "")
 
 
-func _update_dialogue_bubble_anim(delta: float) -> void:
-	if _dialogue_bubble != null and _reply_bubble_styles.size() >= 3:
-		_bubble_anim_time += delta
-		var next_idx := int(_bubble_anim_time / 0.28) % 3
-		if next_idx != _bubble_frame_idx:
-			_bubble_frame_idx = next_idx
-			_dialogue_bubble.add_theme_stylebox_override("panel", _reply_bubble_styles[_bubble_frame_idx])
-	if _dialogue_body_label != null and not _active_dialogue_text.is_empty():
-		_dialogue_visible_chars += delta * 36.0
-		if int(_dialogue_visible_chars) >= _active_dialogue_text.length():
-			_stop_dialogue_type_sfx()
-			_dialogue_body_label.visible_characters = -1
-		else:
-			_dialogue_body_label.visible_characters = int(_dialogue_visible_chars)
+func _update_music_progress(song_time: float, duration_sec: float) -> void:
+	_session_progress = clampf(song_time / duration_sec, 0.0, 1.0)
+	_phone_dialogue.set_timed_cue_tint(PHONE_GREEN, _session_progress)
 
 
 # ==============================================================================
 # 纯 PSD 美术渲染（严格使用 assets/b3/* 原画与 PSD 相对坐标）
 # ==============================================================================
 
-func _psd_to_screen_rect(psd_bbox: Rect2) -> Rect2:
-	var scale_f := minf(SCREEN_SIZE.x / PSD_BG_SIZE.x, SCREEN_SIZE.y / PSD_BG_SIZE.y)
-	var rendered_bg_size := PSD_BG_SIZE * scale_f
-	var origin := (SCREEN_SIZE - rendered_bg_size) * 0.5
-	var pos := origin + (psd_bbox.position - PSD_BG_ORIGIN) * scale_f
-	var sz := psd_bbox.size * scale_f
-	return Rect2(pos, sz)
+func _layer_rect(filename: String) -> Rect2:
+	var box: Rect2 = _psd_bboxes[filename]
+	return Rect2(box.position * _psd_scale, box.size * _psd_scale)
+
+
+func _draw_layer(canvas: CanvasItem, filename: String, tint := Color.WHITE) -> void:
+	var texture := _load_b3_tex(filename)
+	if texture != null:
+		canvas.draw_texture_rect(texture, _layer_rect(filename), false, tint)
+
+
+func _background_frame() -> String:
+	return B3_BG_FRAMES[int(_anim_clock * 3.5) % B3_BG_FRAMES.size()]
+
+
+func _background_tint() -> Color:
+	return Color(0.96, 1.0, 0.96).lerp(Color(0.54, 1.18, 1.28), _session_progress)
+
+
+func _redraw_stage() -> void:
+	_hop_mask.visible = _background_visible and _active_mode == "hop"
+	if _hop_mask.visible:
+		var frame := _background_frame()
+		var bounds := _layer_rect(frame)
+		_hop_mask.texture = _load_b3_tex(frame)
+		_hop_mask.position = bounds.position
+		_hop_mask.scale = Vector2.ONE * _psd_scale
+		_hop_board.position = -bounds.position / _psd_scale
+		_hop_board.scale = Vector2.ONE / _psd_scale
+		_hop_board.queue_redraw()
+	_stage_canvas.queue_redraw()
 
 
 func _draw_psd_stage(canvas: Control) -> void:
-	# 1. 背景：bg_0 / bg_1 / bg_2 三帧沸腾线 + 随进度渐变为青色
-	var t := clampf(_session_progress, 0.0, 1.0)
-	if _turns.size() > 1 and _current_turn_index >= 0:
-		t = maxf(t, float(_current_turn_index) / float(maxi(1, _turns.size() - 1)) * 0.85)
-	var bg_idx := int(floor(_anim_clock * 3.5)) % B3_BG_FRAMES.size()
-	var bg_tex := _load_b3_tex(B3_BG_FRAMES[bg_idx])
-	var bg_rect := _psd_to_screen_rect(PSD_BBOXES["bg_0"])
-	var bg_tint := Color(0.96, 1.0, 0.96, 1.0).lerp(Color(0.54, 1.18, 1.28, 1.0), t)
-	if bg_tex != null:
-		canvas.draw_texture_rect(bg_tex, bg_rect, false, bg_tint)
-
-	# 2. 根据当前回合模式仅绘制对应 PSD 原画图层
+	canvas.draw_rect(Rect2(Vector2.ZERO, SCREEN_SIZE), Color("#181b1e"))
+	if not _background_visible:
+		return
+	for layer: Dictionary in Layout.data.room_layers:
+		_draw_layer(canvas, layer.filename)
+	_draw_layer(canvas, _background_frame(), _background_tint())
 	match _active_mode:
 		"click":
 			_draw_psd_click_mode(canvas)
 		"drag":
 			_draw_psd_drag_mode(canvas)
-		"hop":
-			_draw_psd_hop_mode(canvas)
 
 
 func _draw_psd_click_mode(canvas: Control) -> void:
-	var key: String
-	if _mobius_frame_step < 8:
-		key = "click_%d" % clampi(_mobius_frame_step, 0, 7)
-	else:
-		var loop_idx := int(floor(_anim_clock * 4.5)) % B3_MOBIUS_LOOP_FRAMES.size()
-		key = B3_MOBIUS_LOOP_FRAMES[loop_idx].get_basename()
-	var tex := _load_b3_tex(key + ".png")
-	if tex != null and PSD_BBOXES.has(key):
-		canvas.draw_texture_rect(tex, _psd_to_screen_rect(PSD_BBOXES[key]), false, Color.WHITE)
+	var frame := int(_editor_visual.get("click_steps", _mobius_frame_step))
+	var filename := "click_%d.png" % frame
+	if frame >= 8:
+		filename = B3_MOBIUS_LOOP_FRAMES[int(_anim_clock * 4.5) % B3_MOBIUS_LOOP_FRAMES.size()]
+	_draw_layer(canvas, filename)
+
+
+func _sofa_pose() -> Transform2D:
+	var base := _layer_rect("drag_piece.png")
+	var path := [base.get_center(), Vector2(2110, 942) * _psd_scale,
+		Vector2(2158, 1085) * _psd_scale, Vector2(2130, 1242) * _psd_scale]
+	var angles := [0.0, 0.18, 0.9, PI * 0.5]
+	var step := clampi(int(_editor_visual.get("drag_steps", _completed_in_turn)), 0, 3)
+	return Transform2D(angles[step], path[step])
 
 
 func _draw_psd_drag_mode(canvas: Control) -> void:
-	var boil_idx := int(floor(_anim_clock * 3.5)) % B3_DRAG_BORDER_FRAMES.size()
-	var border_tex := _load_b3_tex(B3_DRAG_BORDER_FRAMES[boil_idx])
-	if border_tex != null:
-		canvas.draw_texture_rect(border_tex, _psd_to_screen_rect(PSD_BBOXES["drag_border"]), false, Color.WHITE)
-	var hint_tex := _load_b3_tex("drag_layer125.png")
-	if hint_tex != null:
-		canvas.draw_texture_rect(hint_tex, _psd_to_screen_rect(PSD_BBOXES["drag_layer125"]), false, Color.WHITE)
-	var piece_tex := _load_b3_tex("drag_piece.png")
-	if piece_tex != null:
-		var base_rect := _psd_to_screen_rect(PSD_BBOXES["drag_piece"])
-		var step_idx := clampi(_completed_in_turn, 0, 3)
-		var offsets: Array[Vector2] = [Vector2.ZERO, Vector2(54.0, 26.0), Vector2(88.0, 96.0), Vector2(84.0, 178.0)]
-		var angles: Array[float] = [0.0, 0.28, 1.05, 1.54]
-		var center := base_rect.get_center() + offsets[step_idx]
-		canvas.draw_set_transform(center, angles[step_idx], Vector2.ONE)
-		canvas.draw_texture_rect(piece_tex, Rect2(-base_rect.size * 0.5, base_rect.size), false, Color.WHITE)
-		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_layer(canvas, B3_DRAG_BORDER_FRAMES[int(_anim_clock * 3.5) % B3_DRAG_BORDER_FRAMES.size()])
+	var rect := _layer_rect("drag_piece.png")
+	var sofa := _load_b3_tex("drag_piece.png")
+	if sofa != null:
+		canvas.draw_set_transform_matrix(_sofa_pose())
+		canvas.draw_texture_rect(sofa, Rect2(-rect.size * 0.5, rect.size), false)
+		canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_layer(canvas, "drag_layer125.png")
 
 
-func _draw_psd_hop_mode(canvas: Control) -> void:
-	var header_name := "hop_layer117_a.png" if int(floor(_anim_clock * 2.5)) % 2 == 0 else "hop_layer117_b.png"
-	var header_tex := _load_b3_tex(header_name)
-	if header_tex != null:
-		canvas.draw_texture_rect(header_tex, _psd_to_screen_rect(PSD_BBOXES[header_name.get_basename()]), false, Color.WHITE)
-	var grid_tex := _load_b3_tex("hop_grid.png")
-	if grid_tex != null:
-		canvas.draw_texture_rect(grid_tex, _psd_to_screen_rect(PSD_BBOXES["hop_grid"]), false, Color.WHITE)
-	var turn_tex := _load_b3_tex("hop_turn.png")
-	if turn_tex != null:
-		canvas.draw_texture_rect(turn_tex, _psd_to_screen_rect(PSD_BBOXES["hop_turn"]), false, Color.WHITE)
-	var guide_tex := _load_b3_tex("hop_guide.png")
-	if guide_tex != null:
-		canvas.draw_texture_rect(guide_tex, _psd_to_screen_rect(PSD_BBOXES["hop_guide"]), false, Color.WHITE)
-	var pawn_tex := _load_b3_tex("hop_forward.png")
-	if pawn_tex != null:
-		var base_rect := _psd_to_screen_rect(PSD_BBOXES["hop_forward"])
-		var step_frac := float(_completed_in_turn) / float(maxi(1, _current_turn_steps))
-		var hop_offset := Vector2(-step_frac * 240.0, sin(step_frac * PI) * -28.0 - absf(sin(_anim_clock * 5.0)) * 8.0)
-		canvas.draw_texture_rect(pawn_tex, Rect2(base_rect.position + hop_offset, base_rect.size), false, Color.WHITE)
+func _hop_stride() -> Vector2:
+	return (HOP_FORWARD_PSD - HOP_HOME_PSD) * _psd_scale
+
+
+func _hop_target() -> Vector2:
+	return HOP_FORWARD_PSD * _psd_scale
+
+
+# A -> B -> C -> A, with C on the left of the first directed edge.
+# Each handoff pivots around the occupied cell, so the same screen-space stride advances the next edge.
+func _hop_cell(index: int) -> Vector2:
+	var a := HOP_HOME_PSD * _psd_scale
+	match posmod(index, 3):
+		1:
+			return _hop_target()
+		2:
+			return a + _hop_stride().rotated(-PI / 3.0)
+	return a
+
+
+func _hop_pose(song_time: float) -> Dictionary:
+	return _calculate_hop_pose(song_time, _hop_step_total, _hop_started_at, _hop_animation_sec)
+
+
+func _calculate_hop_pose(song_time: float, steps: int, started_at: float, animation_sec: float) -> Dictionary:
+	var home := _hop_cell(0)
+	var stride := _hop_stride()
+	var phase := posmod(steps, 3)
+	var elapsed := song_time - started_at
+	if steps == 0 or elapsed >= animation_sec:
+		return {"pawn": home, "facing": stride.angle(), "cell": phase,
+			"house": Transform2D(phase * HOP_ROTATION, home) * Transform2D(0.0, -_hop_cell(phase))}
+	var previous := posmod(phase - 1, 3)
+	var fraction := clampf(elapsed / animation_sec, 0.0, 1.0)
+	var angle := previous * HOP_ROTATION
+	if fraction < 0.4:
+		var forward := smoothstep(0.0, 0.4, fraction)
+		return {"pawn": home + stride * forward, "facing": stride.angle(), "cell": previous,
+			"house": Transform2D(angle, home) * Transform2D(0.0, -_hop_cell(previous))}
+	var back := smoothstep(0.4, 1.0, fraction)
+	var pawn := home + stride * (1.0 - back)
+	return {"pawn": pawn, "facing": stride.angle(), "cell": phase,
+		"house": Transform2D(angle + HOP_ROTATION * back, pawn) * Transform2D(0.0, -_hop_cell(phase))}
+
+
+func _draw_hop_board(canvas: Node2D) -> void:
+	var pose: Dictionary = _editor_visual.hop_pose if _editor_visual.has("hop_pose") else _hop_pose(_song_time)
+	canvas.draw_set_transform_matrix(pose.house)
+	_draw_layer(canvas, _background_frame(), _background_tint())
+	_draw_layer(canvas, "hop_turn.png")
+	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
+	var pawn_rect := _layer_rect("hop_forward.png")
+	pawn_rect.position += Vector2(pose.pawn) - _hop_cell(0)
+	var pawn := _load_b3_tex("hop_forward.png")
+	if pawn != null:
+		canvas.draw_texture_rect(pawn, pawn_rect, false)
+	_draw_layer(canvas, "hop_layer117_a.png" if int(_anim_clock * 2.5) % 2 == 0 else "hop_layer117_b.png")
+	canvas.draw_set_transform_matrix(pose.house)
+	_draw_layer(canvas, "hop_grid.png")
+	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
+	var guide := _load_b3_tex("hop_guide.png")
+	if guide != null:
+		var guide_rect := _layer_rect("hop_guide.png")
+		# The light spot underneath the PSD arrow marks the intended cell center.
+		var guide_pin := _hop_target()
+		var house: Transform2D = pose.house
+		guide_rect.position += house * _hop_cell(int(pose.cell) + 1) - guide_pin
+		canvas.draw_texture_rect(guide, guide_rect, false)
 
 
 # ==============================================================================
@@ -814,30 +823,44 @@ func toggle_timeline_editor() -> void:
 func open_timeline_editor() -> void:
 	_ensure_initialized()
 	_ensure_editor_ui()
-	_editor_turns = _turns.duplicate(true)
+	_editor_turns = _chart_turns.duplicate(true)
 	_editor_dialogues = _dialogue_cues.duplicate(true)
 	_editor_cues = _timeline_cues.duplicate(true)
-	_editor_duration_sec = maxf(10.0, _total_duration_sec)
+	_editor_duration_sec = _total_duration_sec
 	_editor_playhead_sec = 0.0
 	_editor_playing = false
 	_editor_sel_track = 0 if not _editor_turns.is_empty() else -1
 	_editor_sel_idx = 0 if not _editor_turns.is_empty() else -1
+	_editor_sel_step = -1
 	if _audio_clock != null:
 		_audio_clock.stop_and_reset()
 	if _editor_play_btn != null:
 		_editor_play_btn.text = "播放音乐"
 	_editor_panel.visible = true
+	_preview_stage_at_playhead(0.0)
 	move_child(_editor_panel, get_child_count() - 1)
 	_sync_editor_inspector()
 	_refresh_editor_canvas()
 
 
 func close_timeline_editor() -> void:
+	if _editor_panel == null or not _editor_panel.visible:
+		return
+	Sfx.play_hard_click(self)
 	_editor_playing = false
 	if _editor_play_btn != null:
 		_editor_play_btn.text = "播放音乐"
-	if _editor_panel != null:
-		_editor_panel.visible = false
+	_editor_panel.hide()
+	_editor_visual.clear()
+	if _session_active:
+		_background_visible = true
+		for cue: Dictionary in _timeline_cues.slice(0, _next_cue_index):
+			_apply_background_cue(cue)
+		_active_mode = _turns[_current_turn_index].mode if _current_turn_index >= 0 else "hop"
+		_audio_clock.start(_song_time)
+		_update_music_progress(_song_time, _total_duration_sec)
+		_sync_dialogue_at_time(_song_time)
+		_redraw_stage()
 
 
 func _ensure_editor_ui() -> void:
@@ -894,17 +917,13 @@ func _ensure_editor_ui() -> void:
 	)
 	top.add_child(_editor_snap_btn)
 
-	var del_btn := _make_editor_btn("删除选中", Color("#6b3333"))
-	del_btn.pressed.connect(_on_editor_delete_selected)
-	top.add_child(del_btn)
+	_editor_delete_btn = _make_editor_btn("删除选中", Color("#6b3333"))
+	_editor_delete_btn.pressed.connect(_on_editor_delete_selected)
+	top.add_child(_editor_delete_btn)
 
-	var save_user_btn := _make_editor_btn("保存预览", Color("#1e6b4d"))
-	save_user_btn.pressed.connect(_on_editor_save.bind(false))
-	top.add_child(save_user_btn)
-
-	var save_res_btn := _make_editor_btn("写入工程JSON", Color("#29587a"))
-	save_res_btn.pressed.connect(_on_editor_save.bind(true))
-	top.add_child(save_res_btn)
+	var save_slot_btn := _make_editor_btn("保存槽位 3", Color("#1e6b4d"))
+	save_slot_btn.pressed.connect(_on_editor_save)
+	top.add_child(save_slot_btn)
 
 	var apply_btn := _make_editor_btn("应用试玩", Color("#5f5222"))
 	apply_btn.pressed.connect(_on_editor_apply_and_play)
@@ -917,7 +936,7 @@ func _ensure_editor_ui() -> void:
 	# 三轨可视化时间轴
 	_editor_canvas = _Level3TimelineCanvas.new()
 	_editor_canvas.owner_overlay = self
-	_editor_canvas.custom_minimum_size = Vector2(968.0, 210.0)
+	_editor_canvas.custom_minimum_size = Vector2(968.0, 274.0)
 	_editor_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(_editor_canvas)
 
@@ -944,76 +963,45 @@ func _ensure_editor_ui() -> void:
 	_prop_steps_btn.pressed.connect(_on_cycle_turn_steps)
 	_prop_turn_box.add_child(_prop_steps_btn)
 
-	# 对话属性区
+	var cue_actions := HBoxContainer.new()
+	vbox.add_child(cue_actions)
+	for kind: String in ["bg_hide", "bg_show"]:
+		var caption := "插入背景全部消失" if kind == "bg_hide" else "插入背景全部出现"
+		var button := _make_editor_btn(caption, Color("#394c60"))
+		button.pressed.connect(_insert_background_cue.bind(kind))
+		cue_actions.add_child(button)
+
+	_prop_step_box = HBoxContainer.new()
+	vbox.add_child(_prop_step_box)
+	_prop_step_prev = _make_editor_btn("上一步", Color("#394c60"))
+	_prop_step_prev.pressed.connect(_select_adjacent_step.bind(-1))
+	_prop_step_box.add_child(_prop_step_prev)
+	_prop_step_label = Label.new()
+	_prop_step_box.add_child(_prop_step_label)
+	_prop_step_next = _make_editor_btn("下一步", Color("#394c60"))
+	_prop_step_next.pressed.connect(_select_adjacent_step.bind(1))
+	_prop_step_box.add_child(_prop_step_next)
+	_prop_step_time = SpinBox.new()
+	_prop_step_time.step = 0.001
+	_prop_step_time.suffix = "秒"
+	_prop_step_time.value_changed.connect(_on_step_time_edited)
+	_prop_step_box.add_child(_prop_step_time)
+	_prop_step_hint = LineEdit.new()
+	_prop_step_hint.placeholder_text = "下一步提示"
+	_prop_step_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_prop_step_hint.text_changed.connect(_on_step_hint_edited)
+	_prop_step_box.add_child(_prop_step_hint)
+
 	_prop_dlg_box = VBoxContainer.new()
-	_prop_dlg_box.add_theme_constant_override("separation", 6)
-	_prop_dlg_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_prop_dlg_box.visible = false
 	vbox.add_child(_prop_dlg_box)
-
-	var dlg_row := HBoxContainer.new()
-	dlg_row.add_theme_constant_override("separation", 10)
-	dlg_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_prop_dlg_box.add_child(dlg_row)
-
-	_prop_portrait_preview = TextureRect.new()
-	_prop_portrait_preview.custom_minimum_size = Vector2(74.0, 112.0)
-	_prop_portrait_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_prop_portrait_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	dlg_row.add_child(_prop_portrait_preview)
-
-	var p_scroll := ScrollContainer.new()
-	p_scroll.custom_minimum_size = Vector2(360.0, 112.0)
-	dlg_row.add_child(p_scroll)
-
-	var p_grid := GridContainer.new()
-	p_grid.columns = 6
-	p_grid.add_theme_constant_override("h_separation", 4)
-	p_grid.add_theme_constant_override("v_separation", 4)
-	p_scroll.add_child(p_grid)
-
-	_prop_portrait_buttons.clear()
-	for opt: Dictionary in PORTRAIT_OPTIONS:
-		var p_path := str(opt.get("path", ""))
-		var p_btn := Button.new()
-		p_btn.custom_minimum_size = Vector2(52.0, 52.0)
-		p_btn.tooltip_text = str(opt.get("label", ""))
-		p_btn.focus_mode = Control.FOCUS_NONE
-		var p_tex := _load_any_tex(p_path)
-		if p_tex != null:
-			p_btn.icon = p_tex
-			p_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			p_btn.expand_icon = true
-		p_btn.set_meta("portrait_path", p_path)
-		p_btn.pressed.connect(_play_ui_click)
-		p_btn.pressed.connect(_on_editor_portrait_picked.bind(p_path))
-		p_grid.add_child(p_btn)
-		_prop_portrait_buttons.append(p_btn)
-
-	var text_col := VBoxContainer.new()
-	text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	text_col.add_theme_constant_override("separation", 4)
-	dlg_row.add_child(text_col)
-
-	var sp_row := HBoxContainer.new()
-	sp_row.add_theme_constant_override("separation", 6)
-	text_col.add_child(sp_row)
-
-	var sp_lbl := Label.new()
-	sp_lbl.text = "说话人："
-	sp_lbl.add_theme_font_size_override("font_size", 13)
-	sp_row.add_child(sp_lbl)
-
-	_prop_speaker_edit = LineEdit.new()
-	_prop_speaker_edit.custom_minimum_size = Vector2(140.0, 28.0)
-	_prop_speaker_edit.text_changed.connect(_on_editor_speaker_changed)
-	sp_row.add_child(_prop_speaker_edit)
-
+	_prop_dialogue_side = _make_editor_btn("时钟侧", Color("#335a50"))
+	_prop_dialogue_side.pressed.connect(_on_editor_dialogue_side_toggled)
+	_prop_dlg_box.add_child(_prop_dialogue_side)
 	_prop_dlg_text_edit = TextEdit.new()
-	_prop_dlg_text_edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_prop_dlg_text_edit.custom_minimum_size.y = 66.0
 	_prop_dlg_text_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_prop_dlg_text_edit.text_changed.connect(_on_editor_dlg_text_changed)
-	text_col.add_child(_prop_dlg_text_edit)
+	_prop_dlg_box.add_child(_prop_dlg_text_edit)
 
 	# 触发器属性区
 	_prop_cue_box = HBoxContainer.new()
@@ -1034,8 +1022,16 @@ func _ensure_editor_ui() -> void:
 	_prop_cue_sfx_btn.pressed.connect(_on_cycle_cue_sfx)
 	_prop_cue_box.add_child(_prop_cue_sfx_btn)
 
+	_prop_cue_time = SpinBox.new()
+	_prop_cue_time.step = 0.001
+	_prop_cue_time.suffix = "秒"
+	_prop_cue_time.value_changed.connect(func(at: float) -> void:
+		if _prop_cue_box.visible:
+			_set_editor_cue_time(_editor_sel_idx, at))
+	_prop_cue_box.add_child(_prop_cue_time)
+
 	_editor_status_label = Label.new()
-	_editor_status_label.text = "点击三轨空白处添加回合/对白/触发器，拖拽移动或调整长度。"
+	_editor_status_label.text = "拖动步节点或在下方输入时间。背景显隐节点跟随播放头插入。"
 	_editor_status_label.add_theme_font_size_override("font_size", 13)
 	_editor_status_label.add_theme_color_override("font_color", Color("#e8d89e"))
 	vbox.add_child(_editor_status_label)
@@ -1060,7 +1056,7 @@ func _make_editor_btn(caption: String, bg_col: Color) -> Button:
 	return btn
 
 
-func _process_editor_playback(_delta: float) -> void:
+func _process_editor_playback() -> void:
 	if not _editor_playing or _audio_clock == null:
 		return
 	_editor_playhead_sec = _audio_clock.get_song_time_sec()
@@ -1074,19 +1070,49 @@ func _process_editor_playback(_delta: float) -> void:
 
 
 func _preview_stage_at_playhead(t_sec: float) -> void:
-	_session_progress = clampf(t_sec / maxf(0.01, _editor_duration_sec), 0.0, 1.0)
+	_update_music_progress(t_sec, _editor_duration_sec)
+	_background_visible = true
+	var latest := -1.0
+	for cue: Dictionary in _editor_cues:
+		var at := float(cue.time_sec)
+		if cue.type in ["bg_hide", "bg_show"] and at <= t_sec and at >= latest:
+			_apply_background_cue(cue)
+			latest = at
+	_active_mode = "hop"
+	var hop_steps := 0
+	var click_steps := 0
+	var drag_steps := 0
+	var hop_at := -1.0
+	var hop_duration := 0.0
 	for turn: Dictionary in _editor_turns:
-		var s := float(turn.get("start_sec", 0.0))
-		var e := float(turn.get("end_sec", _editor_duration_sec))
-		if t_sec >= s and t_sec < e:
-			_active_mode = _normalize_mode(str(turn.get("mode", "click")))
+		if t_sec < float(turn.start_sec):
 			break
-	var prev_dlgs := _dialogue_cues
-	_dialogue_cues = _editor_dialogues
-	_sync_dialogue_at_time(t_sec)
-	_dialogue_cues = prev_dlgs
-	if _stage_canvas != null:
-		_stage_canvas.queue_redraw()
+		_active_mode = str(turn.mode)
+		drag_steps = 0
+		var steps: Array = turn.step_nodes
+		for i in range(steps.size()):
+			var at := float(steps[i].time_sec)
+			if at > t_sec:
+				break
+			match _active_mode:
+				"hop":
+					hop_steps += 1
+					hop_at = at
+					hop_duration = minf(HOP_SETTLE_SEC, _step_deadline(turn, i) - at)
+				"click":
+					click_steps += 1
+				"drag":
+					drag_steps += 1
+	_editor_visual = {"click_steps": click_steps, "drag_steps": drag_steps,
+		"hop_pose": _calculate_hop_pose(t_sec, hop_steps, hop_at, hop_duration)}
+	var lines := ["", ""]
+	for dialogue: Dictionary in _editor_dialogues:
+		var at := float(dialogue.time_sec)
+		if t_sec >= at and t_sec < at + float(dialogue.duration_sec):
+			lines[1 if dialogue.actor == "player" else 0] = str(dialogue.text)
+	_set_dialogue(0, lines[0] if _background_visible else "")
+	_set_dialogue(1, lines[1])
+	_redraw_stage()
 
 
 func _on_editor_play_pressed() -> void:
@@ -1101,27 +1127,39 @@ func _on_editor_play_pressed() -> void:
 
 func _on_editor_add_item(track: int, at_sec: float) -> void:
 	var t := snappedf(at_sec, 0.5) if _editor_snap_enabled else at_sec
-	t = clampf(t, 0.0, maxf(0.0, _editor_duration_sec - 0.5))
+	t = clampf(t, 0.0, _editor_duration_sec)
 	if track == 0:
+		var actor := "player" if _editor_turns.size() % 2 == 1 else "protagonist"
+		if actor == "player" and t < _chart_start_time_sec + Chart.FIRST_INPUT_GUARD_SEC:
+			_editor_status_label.text = "发车保护区内不能放置玩家操作点。"
+			return
+		var end := minf(_editor_duration_sec, t + 4.0)
+		for existing: Dictionary in _editor_turns:
+			if t >= float(existing.start_sec) and t < float(existing.end_sec):
+				return
+			if float(existing.start_sec) > t:
+				end = minf(end, float(existing.start_sec))
+		if end - t < 4.0 * STEP_GAP_SEC:
+			return
 		var item := {
-			"id": "turn_%d" % (_editor_turns.size() + 1),
+			"id": "turn_%d" % Time.get_ticks_usec(),
 			"start_sec": t,
-			"end_sec": minf(_editor_duration_sec, t + 4.0),
-			"actor": "player" if _editor_turns.size() % 2 == 1 else "protagonist",
+			"end_sec": end,
+			"actor": actor,
 			"mode": MODES[_editor_turns.size() % MODES.size()],
 			"steps": 3,
 		}
+		_normalize_step_nodes(item)
 		_editor_turns.append(item)
 		_editor_turns.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["start_sec"]) < float(b["start_sec"]))
 		_editor_sel_track = 0
 		_editor_sel_idx = _editor_turns.find(item)
 	elif track == 1:
 		var dlg := {
-			"id": "dlg_%d" % (_editor_dialogues.size() + 1),
+			"id": "dlg_%d" % Time.get_ticks_usec(),
 			"time_sec": t,
 			"duration_sec": 3.5,
-			"speaker": "主角",
-			"portrait_path": "res://assets/b1/34.png",
+			"actor": "protagonist",
 			"text": "跟着节拍来吧。",
 		}
 		_editor_dialogues.append(dlg)
@@ -1130,7 +1168,7 @@ func _on_editor_add_item(track: int, at_sec: float) -> void:
 		_editor_sel_idx = _editor_dialogues.find(dlg)
 	elif track == 2:
 		var cue := {
-			"id": "cue_%d" % (_editor_cues.size() + 1),
+			"id": "cue_%d" % Time.get_ticks_usec(),
 			"time_sec": t,
 			"type": "sfx",
 			"sfx": "ui_click_soft",
@@ -1155,6 +1193,7 @@ func _on_editor_delete_selected() -> void:
 		_editor_cues.remove_at(_editor_sel_idx)
 		_editor_sel_idx = mini(_editor_sel_idx, _editor_cues.size() - 1)
 	_sync_editor_inspector()
+	_preview_stage_at_playhead(_editor_playhead_sec)
 	_refresh_editor_canvas()
 
 
@@ -1180,24 +1219,95 @@ func _on_cycle_turn_mode() -> void:
 func _on_cycle_turn_steps() -> void:
 	if _editor_sel_track != 0 or _editor_sel_idx < 0 or _editor_sel_idx >= _editor_turns.size():
 		return
-	var cur := clampi(int(_editor_turns[_editor_sel_idx].get("steps", 3)), 1, 3)
-	_editor_turns[_editor_sel_idx]["steps"] = (cur % 3) + 1
+	var turn := _editor_turns[_editor_sel_idx]
+	var nodes: Array = turn.step_nodes
+	turn.steps = (nodes.size() % 3) + 1
+	nodes.resize(turn.steps)
+	_normalize_step_nodes(turn)
 	_sync_editor_inspector()
 	_refresh_editor_canvas()
 
 
-func _on_editor_portrait_picked(p_path: String) -> void:
-	if _editor_sel_track != 1 or _editor_sel_idx < 0 or _editor_sel_idx >= _editor_dialogues.size():
-		return
-	_editor_dialogues[_editor_sel_idx]["portrait_path"] = p_path
+func _on_editor_dialogue_side_toggled() -> void:
+	var dialogue := _editor_dialogues[_editor_sel_idx]
+	dialogue.actor = "player" if dialogue.actor == "protagonist" else "protagonist"
 	_sync_editor_inspector()
+	_preview_stage_at_playhead(_editor_playhead_sec)
+
+
+func _insert_background_cue(kind: String) -> void:
+	_play_ui_click()
+	var at := clampf(_editor_playhead_sec, 0.0, _editor_duration_sec)
+	var cue := {"id": "bg_%d" % Time.get_ticks_usec(), "time_sec": at, "type": kind, "sfx": "none"}
+	_editor_cues.append(cue)
+	_editor_sel_track = 2
+	_editor_sel_idx = _editor_cues.size() - 1
+	_sync_editor_inspector()
+	_preview_stage_at_playhead(at)
 	_refresh_editor_canvas()
 
 
-func _on_editor_speaker_changed(new_text: String) -> void:
-	if _editor_sel_track != 1 or _editor_sel_idx < 0 or _editor_sel_idx >= _editor_dialogues.size():
+func _set_editor_cue_time(index: int, at: float) -> void:
+	var cue := _editor_cues[index]
+	cue.time_sec = clampf(at, 0.0, _editor_duration_sec)
+	_editor_playhead_sec = float(cue.time_sec)
+	_prop_cue_time.set_value_no_signal(_editor_playhead_sec)
+	_preview_stage_at_playhead(_editor_playhead_sec)
+	_refresh_editor_canvas()
+
+
+func _on_step_time_edited(value: float) -> void:
+	if not _updating_step_fields:
+		_set_editor_step_time(_editor_sel_idx, _editor_sel_step, value)
+
+
+func _on_step_hint_edited(value: String) -> void:
+	if not _updating_step_fields:
+		_editor_turns[_editor_sel_idx].step_nodes[_editor_sel_step].hint = value
+
+
+func _set_editor_step_time(turn_idx: int, step_idx: int, at: float) -> void:
+	var turn := _editor_turns[turn_idx]
+	var limits := _step_time_limits(turn, step_idx)
+	turn.step_nodes[step_idx].time_sec = clampf(at, limits.x, limits.y)
+	_editor_playhead_sec = float(turn.step_nodes[step_idx].time_sec)
+	_preview_stage_at_playhead(_editor_playhead_sec)
+	_update_step_fields()
+	_refresh_editor_canvas()
+
+
+func _select_adjacent_step(offset: int) -> void:
+	var turn := _editor_turns[_editor_sel_idx]
+	_editor_sel_step = clampi(_editor_sel_step + offset, 0, turn.step_nodes.size() - 1)
+	_editor_playhead_sec = float(turn.step_nodes[_editor_sel_step].time_sec)
+	_preview_stage_at_playhead(_editor_playhead_sec)
+	_update_step_fields()
+	_refresh_editor_canvas()
+
+
+func _update_step_fields() -> void:
+	if not _prop_step_box.visible:
 		return
-	_editor_dialogues[_editor_sel_idx]["speaker"] = new_text
+	var turn := _editor_turns[_editor_sel_idx]
+	var limits := _step_time_limits(turn, _editor_sel_step)
+	var step: Dictionary = turn.step_nodes[_editor_sel_step]
+	var count: int = turn.step_nodes.size()
+	_prop_step_label.text = "%d / %d" % [_editor_sel_step + 1, count]
+	_prop_step_prev.disabled = _editor_sel_step == 0
+	_prop_step_next.disabled = _editor_sel_step == count - 1
+	_updating_step_fields = true
+	_prop_step_time.min_value = limits.x
+	_prop_step_time.max_value = limits.y
+	_prop_step_time.set_value_no_signal(step.time_sec)
+	_prop_step_hint.text = step.hint
+	_updating_step_fields = false
+
+
+func _step_time_limits(turn: Dictionary, step_idx: int) -> Vector2:
+	var steps: Array = turn.step_nodes
+	var before := float(turn.start_sec) if step_idx == 0 else float(steps[step_idx - 1].time_sec)
+	var after := _step_deadline(turn, step_idx)
+	return Vector2(before + STEP_GAP_SEC, maxf(before + STEP_GAP_SEC, after - STEP_GAP_SEC))
 
 
 func _on_editor_dlg_text_changed() -> void:
@@ -1210,10 +1320,14 @@ func _on_editor_dlg_text_changed() -> void:
 func _on_cycle_cue_type() -> void:
 	if _editor_sel_track != 2 or _editor_sel_idx < 0 or _editor_sel_idx >= _editor_cues.size():
 		return
-	var types := ["sfx", "flash", "beat"]
+	var types := CUE_NAMES.keys()
 	var cur := str(_editor_cues[_editor_sel_idx].get("type", "sfx"))
-	_editor_cues[_editor_sel_idx]["type"] = types[(types.find(cur) + 1) % types.size()]
+	var cue := _editor_cues[_editor_sel_idx]
+	cue.type = types[(types.find(cur) + 1) % types.size()]
+	if cue.type in ["bg_hide", "bg_show"]:
+		cue.sfx = "none"
 	_sync_editor_inspector()
+	_preview_stage_at_playhead(_editor_playhead_sec)
 	_refresh_editor_canvas()
 
 
@@ -1230,6 +1344,10 @@ func _build_chart_export_dict() -> Dictionary:
 	return {
 		"schema_version": 1,
 		"level_id": "level_3_duty_room",
+		"station_name": "值班室",
+		"chart_mode": "home_turns",
+		"judgment_mode": "dual_match_direction_and_slot",
+		"start_time_sec": _chart_start_time_sec,
 		"bgm_path": _bgm_path,
 		"audio_offset_sec": _audio_offset_sec,
 		"duration_sec": _editor_duration_sec,
@@ -1240,32 +1358,41 @@ func _build_chart_export_dict() -> Dictionary:
 	}
 
 
-func _on_editor_save(write_to_project: bool) -> void:
-	var payload := JSON.stringify(_build_chart_export_dict(), "  ")
-	var target_path := RES_CHART_PATH if write_to_project else USER_CHART_PATH
-	var f := FileAccess.open(target_path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(payload + "\n")
-		f.close()
+func _on_editor_save() -> void:
+	var parsed := ChartLoaderScript.parse_dict(_build_chart_export_dict())
+	var chart := parsed.data
+	if chart == null:
 		if _editor_status_label != null:
-			_editor_status_label.text = "已保存至 %s" % target_path
+			_editor_status_label.text = "保存失败：无法生成槽位 %d 谱面" % CHART_SLOT
+		return
+	var warnings: Array[String] = []
+	var save_error := ChartLoaderScript.save_slot(chart, CHART_SLOT, warnings)
+	var target_path := ChartLoaderScript.slot_path(CHART_SLOT)
+	if _editor_status_label == null:
+		return
+	if save_error == OK:
+		var warning_text := "\n" + "；".join(warnings) if not warnings.is_empty() else ""
+		_editor_status_label.text = "已保存至 %s%s" % [target_path, warning_text]
 	else:
-		if _editor_status_label != null:
-			_editor_status_label.text = "保存失败：%s" % target_path
+		_editor_status_label.text = "保存失败：%s\n错误码 %d" % [target_path, save_error]
 
 
 func _on_editor_apply_and_play() -> void:
 	var chart_dict := _build_chart_export_dict()
 	close_timeline_editor()
-	start_session(chart_dict)
+	start_session(chart_dict, null, true)
 
 
 func _sync_editor_inspector() -> void:
 	if _prop_turn_box == null:
 		return
+	_prop_step_box.visible = _editor_sel_track == 3 and _editor_sel_step >= 0
+	_editor_delete_btn.disabled = _prop_step_box.visible or _editor_sel_idx < 0
+	_update_step_fields()
 	_prop_turn_box.visible = (_editor_sel_track == 0 and _editor_sel_idx >= 0 and _editor_sel_idx < _editor_turns.size())
 	_prop_dlg_box.visible = (_editor_sel_track == 1 and _editor_sel_idx >= 0 and _editor_sel_idx < _editor_dialogues.size())
-	_prop_cue_box.visible = (_editor_sel_track == 2 and _editor_sel_idx >= 0 and _editor_sel_idx < _editor_cues.size())
+	_prop_cue_box.hide()
+	var cue_selected := _editor_sel_track == 2 and _editor_sel_idx >= 0 and _editor_sel_idx < _editor_cues.size()
 
 	if _prop_turn_box.visible:
 		var t: Dictionary = _editor_turns[_editor_sel_idx]
@@ -1276,16 +1403,18 @@ func _sync_editor_inspector() -> void:
 		_prop_steps_btn.text = "步数：%d" % int(t.get("steps", 3))
 	elif _prop_dlg_box.visible:
 		var d: Dictionary = _editor_dialogues[_editor_sel_idx]
-		if _prop_speaker_edit.text != str(d.get("speaker", "主角")):
-			_prop_speaker_edit.text = str(d.get("speaker", "主角"))
-		if _prop_dlg_text_edit.text != str(d.get("text", "")):
-			_prop_dlg_text_edit.text = str(d.get("text", ""))
-		var p_path := str(d.get("portrait_path", "res://assets/b1/34.png"))
-		_prop_portrait_preview.texture = _load_any_tex(p_path)
-	elif _prop_cue_box.visible:
+		_prop_dialogue_side.text = "电话侧" if d.actor == "player" else "时钟侧"
+		if _prop_dlg_text_edit.text != str(d.text):
+			_prop_dlg_text_edit.text = str(d.text)
+	elif cue_selected:
 		var c: Dictionary = _editor_cues[_editor_sel_idx]
-		_prop_cue_type_btn.text = "类型：%s" % str(c.get("type", "sfx"))
+		_prop_cue_time.max_value = _editor_duration_sec
+		_prop_cue_time.set_value_no_signal(c.time_sec)
+		_prop_cue_box.show()
+		_prop_cue_type_btn.text = str(CUE_NAMES.get(c.type, c.type))
+		_prop_cue_sfx_btn.visible = c.type not in ["bg_hide", "bg_show"]
 		_prop_cue_sfx_btn.text = "音效：%s" % str(c.get("sfx", "ui_click_soft"))
+
 
 
 func _refresh_editor_canvas() -> void:
@@ -1298,6 +1427,7 @@ class _Level3TimelineCanvas extends Control:
 	var _drag_mode: String = "" # "scrub" | "move" | "resize"
 	var _drag_track: int = -1
 	var _drag_idx: int = -1
+	var _drag_step := -1
 	var _drag_offset_sec: float = 0.0
 	const RULER_H := 26.0
 	const TRACK_H := 56.0
@@ -1305,12 +1435,12 @@ class _Level3TimelineCanvas extends Control:
 	const PAD_X := 72.0
 
 	func _time_to_x(t_sec: float) -> float:
-		var dur := maxf(10.0, owner_overlay._editor_duration_sec) if owner_overlay != null else 48.0
+		var dur := maxf(0.01, owner_overlay._editor_duration_sec) if owner_overlay != null else 48.0
 		var w := maxf(60.0, size.x - PAD_X - 14.0)
 		return PAD_X + clampf(t_sec / dur, 0.0, 1.0) * w
 
 	func _x_to_time(x_px: float) -> float:
-		var dur := maxf(10.0, owner_overlay._editor_duration_sec) if owner_overlay != null else 48.0
+		var dur := maxf(0.01, owner_overlay._editor_duration_sec) if owner_overlay != null else 48.0
 		var w := maxf(60.0, size.x - PAD_X - 14.0)
 		return clampf((x_px - PAD_X) / w, 0.0, 1.0) * dur
 
@@ -1345,6 +1475,9 @@ class _Level3TimelineCanvas extends Control:
 			owner_overlay._preview_stage_at_playhead(owner_overlay._editor_playhead_sec)
 			queue_redraw()
 			return
+		if pos.y >= _track_y(3) and pos.y <= _track_y(3) + TRACK_H:
+			_select_step(pos.x)
+			return
 		for track_idx in range(3):
 			var ty := _track_y(track_idx)
 			if pos.y < ty or pos.y > ty + TRACK_H:
@@ -1354,10 +1487,12 @@ class _Level3TimelineCanvas extends Control:
 				var item: Dictionary = list[i]
 				var s := float(item.get("start_sec", item.get("time_sec", 0.0)))
 				var e := float(item.get("end_sec", s + float(item.get("duration_sec", 1.2))))
-				var r := _item_rect(track_idx, s, e)
+				var r := _cue_rect(item) if track_idx == 2 else _item_rect(track_idx, s, e)
 				if r.has_point(pos):
 					owner_overlay._editor_sel_track = track_idx
 					owner_overlay._editor_sel_idx = i
+					owner_overlay._editor_playhead_sec = s
+					owner_overlay._preview_stage_at_playhead(s)
 					owner_overlay._sync_editor_inspector()
 					_drag_track = track_idx
 					_drag_idx = i
@@ -1377,6 +1512,12 @@ class _Level3TimelineCanvas extends Control:
 			owner_overlay._preview_stage_at_playhead(owner_overlay._editor_playhead_sec)
 			queue_redraw()
 			return
+		if _drag_mode == "step":
+			var at := _x_to_time(pos.x)
+			if owner_overlay._editor_snap_enabled:
+				at = snappedf(at, 0.5)
+			owner_overlay._set_editor_step_time(_drag_idx, _drag_step, at)
+			return
 		var list: Array = owner_overlay._editor_turns if _drag_track == 0 else (owner_overlay._editor_dialogues if _drag_track == 1 else owner_overlay._editor_cues)
 		if _drag_idx < 0 or _drag_idx >= list.size():
 			return
@@ -1386,24 +1527,69 @@ class _Level3TimelineCanvas extends Control:
 			var new_s := _x_to_time(pos.x) - _drag_offset_sec
 			if owner_overlay._editor_snap_enabled:
 				new_s = snappedf(new_s, 0.5)
-			new_s = clampf(new_s, 0.0, maxf(0.0, dur - 0.5))
+			new_s = clampf(new_s, 0.0, dur)
 			if _drag_track == 0:
-				var span := float(item.get("end_sec", new_s + 4.0)) - float(item.get("start_sec", 0.0))
-				item["start_sec"] = new_s
-				item["end_sec"] = minf(dur, new_s + maxf(0.5, span))
+				var span := float(item.end_sec) - float(item.start_sec)
+				var earliest := float(list[_drag_idx - 1].end_sec) if _drag_idx > 0 else 0.0
+				if item.actor == "player":
+					earliest = maxf(earliest, owner_overlay._chart_start_time_sec + Chart.FIRST_INPUT_GUARD_SEC)
+				var latest := float(list[_drag_idx + 1].start_sec) if _drag_idx + 1 < list.size() else dur
+				new_s = clampf(new_s, earliest, maxf(earliest, latest - span))
+				var offset := new_s - float(item.start_sec)
+				item.start_sec = new_s
+				item.end_sec = new_s + span
+				for step: Dictionary in item.step_nodes:
+					step.time_sec = float(step.time_sec) + offset
+			elif _drag_track == 2:
+				owner_overlay._set_editor_cue_time(_drag_idx, new_s)
 			else:
-				item["time_sec"] = new_s
+				item.time_sec = new_s
 		elif _drag_mode == "resize":
 			var new_e := _x_to_time(pos.x)
 			if owner_overlay._editor_snap_enabled:
 				new_e = snappedf(new_e, 0.5)
 			if _drag_track == 0:
-				var s := float(item.get("start_sec", 0.0))
-				item["end_sec"] = clampf(new_e, s + 0.5, dur)
+				var latest := float(list[_drag_idx + 1].start_sec) if _drag_idx + 1 < list.size() else dur
+				var earliest := float(item.step_nodes.back().time_sec) + STEP_GAP_SEC
+				item.end_sec = clampf(new_e, earliest, maxf(earliest, latest))
 			elif _drag_track == 1:
 				var s := float(item.get("time_sec", 0.0))
 				item["duration_sec"] = clampf(new_e - s, 0.5, dur - s)
 		queue_redraw()
+
+	func _select_step(x: float) -> void:
+		var distance := 10.0
+		var best_turn := -1
+		var best_step := -1
+		for i in range(owner_overlay._editor_turns.size()):
+			var steps: Array = owner_overlay._editor_turns[i].step_nodes
+			for j in range(steps.size()):
+				var dx := absf(x - _time_to_x(float(steps[j].time_sec)))
+				if dx <= distance:
+					distance = dx
+					best_turn = i
+					best_step = j
+		if best_turn < 0:
+			return
+		_drag_idx = best_turn
+		_drag_step = best_step
+		_drag_mode = "step"
+		owner_overlay._editor_sel_track = 3
+		owner_overlay._editor_sel_idx = best_turn
+		owner_overlay._editor_sel_step = best_step
+		owner_overlay._editor_playhead_sec = owner_overlay._editor_turns[best_turn].step_nodes[best_step].time_sec
+		owner_overlay._preview_stage_at_playhead(owner_overlay._editor_playhead_sec)
+		owner_overlay._sync_editor_inspector()
+		queue_redraw()
+
+	func _cue_rect(cue: Dictionary) -> Rect2:
+		var lane := 2
+		match str(cue.type):
+			"bg_hide":
+				lane = 0
+			"bg_show":
+				lane = 1
+		return Rect2(_time_to_x(cue.time_sec) - 5.0, _track_y(2) + 3.0 + lane * 17.0, 10.0, 15.0)
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.08, 0.12, 0.15, 0.96), true)
@@ -1411,25 +1597,25 @@ class _Level3TimelineCanvas extends Control:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.32, 0.45, 0.48, 0.8), false, 1.5)
 		if owner_overlay == null:
 			return
-		var dur := maxf(10.0, owner_overlay._editor_duration_sec)
+		var dur := maxf(0.01, owner_overlay._editor_duration_sec)
 		var font: Font = owner_overlay._ui_font
-		var track_names := ["回合", "对白", "触发"]
-		for ti in range(3):
+		var track_names := ["回合", "对白", "触发", "步节点"]
+		for ti in range(4):
 			var ty := _track_y(ti)
 			draw_rect(Rect2(4.0, ty, size.x - 8.0, TRACK_H), Color(0.10, 0.15, 0.18, 0.72), true)
 			if font != null:
 				draw_string(font, Vector2(10.0, ty + 34.0), track_names[ti], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#9ec4be"))
 
-		var t := 0.0
-		while t <= dur + 0.001:
+		var minor_tick := maxf(0.5, ceilf(dur / 40.0 * 2.0) / 2.0)
+		for tick in range(floori(dur / minor_tick) + 1):
+			var t := tick * minor_tick
 			var x := _time_to_x(t)
-			var major := int(round(t)) % 4 == 0
+			var major := tick % 2 == 0
 			draw_line(Vector2(x, RULER_H - (10.0 if major else 5.0)), Vector2(x, RULER_H), Color("#85b5b0"), 1.5 if major else 1.0)
 			if major:
 				draw_line(Vector2(x, RULER_H), Vector2(x, size.y), Color(0.25, 0.34, 0.36, 0.3), 1.0)
 				if font != null:
 					draw_string(font, Vector2(x + 3.0, 16.0), "%ds" % int(round(t)), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#cde2de"))
-			t += 2.0
 
 		for i in range(owner_overlay._editor_turns.size()):
 			var turn: Dictionary = owner_overlay._editor_turns[i]
@@ -1455,11 +1641,28 @@ class _Level3TimelineCanvas extends Control:
 
 		for i in range(owner_overlay._editor_cues.size()):
 			var cue: Dictionary = owner_overlay._editor_cues[i]
-			var s := float(cue.get("time_sec", 0.0))
-			var r := _item_rect(2, s, s + 0.8)
+			var r := _cue_rect(cue)
 			var sel := (owner_overlay._editor_sel_track == 2 and owner_overlay._editor_sel_idx == i)
-			draw_rect(r, Color("#593a4e"), true)
-			draw_rect(r, Color("#f5b8e0") if sel else Color("#8a5d7c"), false, 2.5 if sel else 1.2)
+			var color := Color("#593a4e")
+			if cue.type == "bg_hide":
+				color = Color("#b36a50")
+			elif cue.type == "bg_show":
+				color = Color("#2f835f")
+			draw_rect(r, color, true)
+			draw_rect(r, Color("#f5b8e0") if sel else color.lightened(0.2), false, 2.0)
+			if font != null:
+				draw_string(font, Vector2(r.end.x + 3.0, r.position.y + 12.0), str(CUE_NAMES.get(cue.type, cue.type)), HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+
+		for i in range(owner_overlay._editor_turns.size()):
+			var turn: Dictionary = owner_overlay._editor_turns[i]
+			var steps: Array = turn.step_nodes
+			for j in range(steps.size()):
+				var position := Vector2(_time_to_x(steps[j].time_sec), _track_y(3) + 21.0)
+				var tint := Color("#76d7b4") if turn.actor == "player" else Color("#e7ba73")
+				var selected := owner_overlay._editor_sel_track == 3 and owner_overlay._editor_sel_idx == i and owner_overlay._editor_sel_step == j
+				draw_circle(position, 6.0 if selected else 4.0, Color.WHITE if selected else tint)
+				if font != null:
+					draw_string(font, position + Vector2(-3.0, 22.0), str(j + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tint)
 
 		var px := _time_to_x(owner_overlay._editor_playhead_sec)
 		draw_line(Vector2(px, 0.0), Vector2(px, size.y), Color("#f5c451"), 2.0)
@@ -1488,18 +1691,18 @@ func _extract_chart_info(chart_data: Variant) -> Dictionary:
 		"duration_sec": 48.0,
 		"audio_offset_sec": 0.0,
 		"bgm_path": DEFAULT_BGM_PATH,
-		"home_turns": [],
+		"home_turns": null,
 		"dialogue_cues": [],
 		"timeline_cues": [],
 	}
 	if chart_data is Dictionary:
 		var d := chart_data as Dictionary
-		for k: String in ["bpm", "duration_sec", "audio_offset_sec", "bgm_path", "home_turns", "dialogue_cues", "timeline_cues"]:
+		for k: String in ["bpm", "duration_sec", "start_time_sec", "audio_offset_sec", "bgm_path", "home_turns", "dialogue_cues", "timeline_cues"]:
 			if d.has(k):
 				out[k] = d[k]
 	elif chart_data is Object:
 		var obj := chart_data as Object
-		for k: String in ["bpm", "duration_sec", "audio_offset_sec", "bgm_path", "home_turns", "dialogue_cues", "timeline_cues"]:
+		for k: String in ["bpm", "duration_sec", "start_time_sec", "audio_offset_sec", "bgm_path", "home_turns", "dialogue_cues", "timeline_cues"]:
 			if k in obj:
 				out[k] = obj.get(k)
 	return out
@@ -1507,18 +1710,21 @@ func _extract_chart_info(chart_data: Variant) -> Dictionary:
 
 func _build_turns(raw_turns: Variant, bpm: float, total_duration: float) -> Array[Dictionary]:
 	var built: Array[Dictionary] = []
-	if raw_turns is Array and not (raw_turns as Array).is_empty():
+	if raw_turns is Array:
 		var arr := raw_turns as Array
 		for i in range(arr.size()):
 			var item: Variant = arr[i]
 			if not item is Dictionary:
 				continue
 			var d := item as Dictionary
-			var start_t := maxf(0.0, float(d.get("start_sec", d.get("time_sec", 0.0))))
+			var start_t := maxf(0.0, float(d.get("time_sec", d.get("start_sec", 0.0))))
 			var end_t := float(d.get("end_sec", -1.0))
 			var actor_raw := str(d.get("actor", "protagonist")).strip_edges().to_lower()
 			var actor := "player" if actor_raw in ["player", "user", "you", "玩家"] else "protagonist"
+			var raw_steps: Variant = d.get("step_nodes")
 			var steps := clampi(int(d.get("steps", 3)), 1, 3)
+			if raw_steps is Array and not raw_steps.is_empty():
+				steps = mini(3, raw_steps.size())
 			var mode_raw := _normalize_mode(str(d.get("mode", d.get("game", MODES[(i / 2) % MODES.size()]))))
 			built.append({
 				"id": str(d.get("id", "turn_%d" % (i + 1))),
@@ -1526,21 +1732,26 @@ func _build_turns(raw_turns: Variant, bpm: float, total_duration: float) -> Arra
 				"end_sec": end_t,
 				"actor": actor,
 				"steps": steps,
+				"step_nodes": raw_steps.duplicate(true) if raw_steps is Array else [],
 				"mode": mode_raw,
 			})
 		built.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["start_sec"]) < float(b["start_sec"]))
 		for i in range(built.size()):
 			var next_start := float(built[i + 1]["start_sec"]) if i + 1 < built.size() else total_duration
-			if float(built[i]["end_sec"]) <= float(built[i]["start_sec"]):
-				built[i]["end_sec"] = maxf(float(built[i]["start_sec"]) + 0.5, next_start)
-		if not built.is_empty():
-			return built
+			if float(built[i].end_sec) <= float(built[i].start_sec):
+				built[i].end_sec = next_start
+			built[i].end_sec = minf(float(built[i].end_sec), next_start)
+		built = built.filter(func(turn: Dictionary) -> bool:
+			return float(turn.end_sec) - float(turn.start_sec) >= 2.0 * STEP_GAP_SEC)
+		for turn: Dictionary in built:
+			_normalize_step_nodes(turn)
+		return built
 
 	var beat_sec := 60.0 / (bpm if is_finite(bpm) and bpm > 0.0 else 120.0)
 	var turn_len := beat_sec * 8.0
 	var cursor := 0.0
 	var idx := 0
-	while cursor < total_duration - 0.05:
+	while cursor <= total_duration - 2.0 * STEP_GAP_SEC:
 		var next_t := minf(total_duration, cursor + turn_len)
 		built.append({
 			"id": "turn_%d" % (idx + 1),
@@ -1550,9 +1761,31 @@ func _build_turns(raw_turns: Variant, bpm: float, total_duration: float) -> Arra
 			"steps": 3,
 			"mode": MODES[(idx / 2) % MODES.size()],
 		})
+		_normalize_step_nodes(built.back())
 		cursor = next_t
 		idx += 1
 	return built
+
+
+func _normalize_step_nodes(turn: Dictionary) -> void:
+	var previous := float(turn.start_sec)
+	var end := float(turn.end_sec)
+	var raw_steps: Array = turn.get("step_nodes", [])
+	var max_steps := maxi(1, floori((end - previous + 0.00001) / STEP_GAP_SEC) - 1)
+	var count := mini(int(turn.steps), max_steps)
+	var nodes: Array[Dictionary] = []
+	for i in range(count):
+		var item: Dictionary = raw_steps[i].duplicate(true) if i < raw_steps.size() and raw_steps[i] is Dictionary else {}
+		var default_time := lerpf(float(turn.start_sec), end, (float(i) + 0.5) / float(count))
+		var at := float(item.get("time_sec", default_time))
+		if not is_finite(at):
+			at = default_time
+		item.time_sec = clampf(at, previous + STEP_GAP_SEC, maxf(previous + STEP_GAP_SEC, end - (count - i) * STEP_GAP_SEC))
+		item.hint = str(item.get("hint", ""))
+		nodes.append(item)
+		previous = item.time_sec
+	turn.steps = count
+	turn.step_nodes = nodes
 
 
 func _parse_dialogue_cues(raw: Variant) -> Array[Dictionary]:
@@ -1568,8 +1801,7 @@ func _parse_dialogue_cues(raw: Variant) -> Array[Dictionary]:
 			"id": str(d.get("id", "dlg_%d" % (i + 1))),
 			"time_sec": maxf(0.0, float(d.get("time_sec", 0.0))),
 			"duration_sec": maxf(0.5, float(d.get("duration_sec", 3.2))),
-			"speaker": str(d.get("speaker", "主角")),
-			"portrait_path": str(d.get("portrait_path", "res://assets/b1/34.png")),
+			"actor": "player" if str(d.get("actor", d.get("speaker", ""))).to_lower() in ["player", "玩家"] else "protagonist",
 			"text": str(d.get("text", "")),
 		})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time_sec"]) < float(b["time_sec"]))
@@ -1586,13 +1818,17 @@ func _parse_timeline_cues(raw: Variant) -> Array[Dictionary]:
 			continue
 		var d := item as Dictionary
 		out.append({
+			"_source_index": i,
 			"id": str(d.get("id", "cue_%d" % (i + 1))),
 			"time_sec": maxf(0.0, float(d.get("time_sec", 0.0))),
 			"type": str(d.get("type", "sfx")),
-			"sfx": str(d.get("sfx", "ui_click_soft")),
+			"sfx": str(d.get("sfx", "none" if str(d.get("type", "")).begins_with("bg_") else "ui_click_soft")),
 			"text": str(d.get("text", "")),
 		})
-	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time_sec"]) < float(b["time_sec"]))
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a._source_index) < int(b._source_index) if a.time_sec == b.time_sec else float(a.time_sec) < float(b.time_sec))
+	for cue: Dictionary in out:
+		cue.erase("_source_index")
 	return out
 
 
@@ -1607,8 +1843,8 @@ func _load_b3_tex(filename: String) -> Texture2D:
 func _load_any_tex(res_path: String) -> Texture2D:
 	if res_path.is_empty():
 		return null
-	if _portrait_cache.has(res_path):
-		return _portrait_cache[res_path] as Texture2D
+	if _texture_cache.has(res_path):
+		return _texture_cache[res_path] as Texture2D
 	var tex: Texture2D = null
 	if ResourceLoader.exists(res_path):
 		tex = ResourceLoader.load(res_path) as Texture2D
@@ -1618,24 +1854,9 @@ func _load_any_tex(res_path: String) -> Texture2D:
 			var img := Image.load_from_file(abs_path)
 			if img != null and not img.is_empty():
 				tex = ImageTexture.create_from_image(img)
-	_portrait_cache[res_path] = tex
+	_texture_cache[res_path] = tex
 	return tex
 
 
 func _play_ui_click() -> void:
-	Sfx.play(self, "ui_click_soft", false, 1.0, -6.0)
-
-
-func _start_dialogue_type_sfx() -> void:
-	_stop_dialogue_type_sfx()
-	_dialogue_type_sfx = Sfx.play(self, "dialogue_type", true, 1.5, -9.0)
-
-
-func _stop_dialogue_type_sfx() -> void:
-	if _dialogue_type_sfx != null:
-		Sfx.stop(_dialogue_type_sfx)
-	_dialogue_type_sfx = null
-
-
-func _exit_tree() -> void:
-	_stop_dialogue_type_sfx()
+	Sfx.play_soft_click(self)

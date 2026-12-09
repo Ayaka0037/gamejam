@@ -1,5 +1,7 @@
 extends Control
 
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
+
 ## 开发者版首页 F2 剧情编辑器
 ## 层级结构：第一大分类（时间段）-> 两个独立小框：
 ##   小框 1：主线剧情（无睡眠表达，含蓝色光标位置配置）
@@ -141,6 +143,8 @@ func open_editor() -> void:
 
 
 func close_editor() -> void:
+	if visible:
+		Sfx.play_hard_click(self)
 	_commit_inline_edit()
 	hide()
 
@@ -866,6 +870,8 @@ func _refresh_pool_ui() -> void:
 func _add_btn(parent: Control, caption: String, handler: Callable) -> Button:
 	var btn := Button.new()
 	btn.text = caption
+	if handler == close_editor:
+		btn.set_meta("button_sfx_override", "handled")
 	btn.pressed.connect(handler)
 	parent.add_child(btn)
 	return btn

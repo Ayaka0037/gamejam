@@ -60,6 +60,7 @@ var _built: bool = false
 var _source_textures: Dictionary = {}
 var _slice_cache: Dictionary = {}
 var _slices_by_type: Dictionary = {}
+static var _texture_cache: Dictionary = {}
 
 var _slice_overlay_root: Node2D
 var _slice_sprites: Array[Polygon2D] = []
@@ -70,7 +71,6 @@ var _turn_indicator_layer: TurnIndicatorLayer
 
 var _active_segment_type: String = SEGMENT_STRAIGHT
 var _active_transitions: Array[Dictionary] = []
-var _seam_highlights: Array[Dictionary] = []
 var _song_time_sec: float = 0.0
 var _scroll_phase: float = 0.0
 
@@ -205,6 +205,7 @@ class TurnIndicatorLayer extends Node2D:
 		draw_rect(fill_rect, Color(bar_color, 0.95 * intensity))
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_ensure_built()
 
 
@@ -327,7 +328,6 @@ func reset_state() -> void:
 	_active_transitions.clear()
 	_brush_spans.clear()
 	queue_redraw()
-	_seam_highlights.clear()
 	_song_time_sec = 0.0
 	_scroll_phase = 0.0
 	_hide_all_slice_sprites()
@@ -335,9 +335,7 @@ func reset_state() -> void:
 		_cliff_sprite.visible = false
 	if _repair_sprite != null:
 		_repair_sprite.visible = false
-	_seam_overlay.highlights = []
-	_seam_overlay.song_time = _song_time_sec
-	_seam_overlay.queue_redraw()
+	_seam_overlay.visible = false
 	if _turn_indicator_layer != null:
 		_turn_indicator_layer.configure_state(false, "left", 0, 0.0, 0.0, false, 0.0, train_nose_contact_anchor)
 
@@ -355,7 +353,6 @@ func sync_timeline(
 	_scroll_phase = scroll_phase
 	_sync_visual_brush(chart)
 	_hide_all_slice_sprites()
-	_seam_highlights.clear()
 	_cliff_sprite.visible = false
 	_repair_sprite.visible = false
 
@@ -426,27 +423,6 @@ func sync_timeline(
 		else:
 			_render_locked_turn_seam(turn_z, turn_direction)
 
-	# Render any auto-brush transition seams approaching within 1.8s.
-	for transition: Dictionary in _active_transitions:
-		var t_sec: float = float(transition.get("transition_time_sec", -999.0))
-		var dt_tr: float = t_sec - _song_time_sec
-		if dt_tr >= -0.15 and dt_tr <= 1.8:
-			var tz: float = clampf(1.0 - dt_tr / 1.8, 0.05, 0.98)
-			var dir_hint: String = "left" if String(transition.get("to_type", "")) == SEGMENT_LEFT_TURN else "right"
-			var pt: Vector2 = _project_rail(tz, dir_hint)
-			_seam_highlights.append({
-				"x": pt.x,
-				"y": pt.y,
-				"half_width": lerpf(120.0, 42.0, tz),
-				"color": transition.get("accent_color", LEFT_ACCENT),
-				"fx_mode": String(transition.get("fx_mode", "seam_smooth")),
-				"alpha": smoothstep(0.0, 0.15, tz) * smoothstep(0.0, 0.12, 1.0 - tz),
-			})
-
-	_seam_overlay.highlights = _seam_highlights
-	_seam_overlay.song_time = _song_time_sec
-	_seam_overlay.queue_redraw()
-
 	# Keep the sign aligned with the current perspective projection.
 	_turn_indicator_layer.configure_state(
 		has_turn or normalized_lever != "center",
@@ -487,28 +463,9 @@ func _render_prelay_branch_slices(track_type: String, approach_z: float, directi
 		sp.modulate = Color(tint.r, tint.g, tint.b, alpha)
 		sp.visible = alpha > 0.03
 
-	var seam_pt: Vector2 = _project_rail(clampf(approach_z, 0.05, 0.96), direction)
-	_seam_highlights.append({
-		"x": seam_pt.x,
-		"y": seam_pt.y,
-		"half_width": lerpf(118.0, 40.0, clampf(approach_z, 0.0, 1.0)),
-		"color": accent,
-		"fx_mode": "turn_feather",
-		"alpha": 0.72,
-	})
 
-
-func _render_locked_turn_seam(approach_z: float, direction: String) -> void:
-	var accent: Color = LEFT_ACCENT if direction == "left" else RIGHT_ACCENT
-	var seam_pt: Vector2 = _project_rail(clampf(approach_z, 0.05, 0.96), direction)
-	_seam_highlights.append({
-		"x": seam_pt.x,
-		"y": seam_pt.y,
-		"half_width": lerpf(104.0, 34.0, clampf(approach_z, 0.0, 1.0)),
-		"color": accent,
-		"fx_mode": "seam_smooth",
-		"alpha": 0.55,
-	})
+func _render_locked_turn_seam(_approach_z: float, _direction: String) -> void:
+	return
 
 
 func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool) -> void:
@@ -520,16 +477,6 @@ func _render_cliff_overlay(cliff_z: float, lever_state: String, is_falling: bool
 		_cliff_sprite.scale = Vector2.ONE * (depth_scale * 0.85)
 		_cliff_sprite.modulate = Color(1.0, 0.88, 0.85, 0.95 if is_falling else 0.82)
 		_cliff_sprite.visible = true
-
-	_seam_highlights.append({
-		"x": proj_pt.x,
-		"y": proj_pt.y,
-		"half_width": lerpf(135.0, 52.0, cliff_z),
-		"color": CLIFF_ACCENT,
-		"fx_mode": "cliff_warning_cut",
-		"alpha": 0.95,
-	})
-
 
 func _render_repair_overlay(_repair_z: float, _lever_state: String, _is_recovering: bool) -> void:
 	if _repair_sprite != null:
@@ -752,27 +699,29 @@ func _sync_visual_brush(chart: _CHART_DATA) -> void:
 
 
 func _draw() -> void:
+	var bed_color := Color(0.24, 0.22, 0.20, 0.56)
+	var repair_bed := Color("#635143")
+	var cliff_bed := Color("#231a20")
+	var rail_color := Color("#9a9281")
+	var repair_rail := Color("#d1a98a")
 	for span: Dictionary in _brush_spans:
 		var lane: int = span["lane"]
 		var depths: Vector2 = span["depths"]
 		var style: String = span["style"]
-		var bed := Color(0.24, 0.22, 0.20, 0.56)
+		var bed := bed_color
 		var bed_width := 1.0
 		if style == "cliff_gap":
-			bed = Color("#231a20")
+			bed = cliff_bed
 			bed_width = 1.85
 		elif style == "repair_bridge":
-			bed = Color("#635143")
-		var rail_color := Color("#d1a98a") if style == "repair_bridge" else Color("#9a9281")
+			bed = repair_bed
+		var stripe_color := repair_rail if style == "repair_bridge" else rail_color
 		var steps := maxi(1, ceili((depths.y - depths.x) * 28.0))
 		# Back-to-front strips track the curved painted rail and its changing width.
 		for i: int in range(steps, 0, -1):
 			var far_z := lerpf(depths.x, depths.y, float(i) / steps)
 			var near_z := lerpf(depths.x, depths.y, float(i - 1) / steps)
-			_draw_brush_strip(lane, near_z, far_z, -bed_width, bed_width, bed)
-			if style != "cliff_gap":
-				for rail: float in [-0.63, 0.63]:
-					_draw_brush_strip(lane, near_z, far_z, rail - 0.10, rail + 0.10, rail_color)
+			_draw_brush_step(lane, near_z, far_z, bed_width, bed, stripe_color, style != "cliff_gap")
 		if style == "cliff_gap":
 			var segment_near: float = span["segment_near"]
 			if is_equal_approx(depths.x, segment_near):
@@ -785,12 +734,49 @@ func _draw() -> void:
 func _draw_brush_sleepers(lane: int, depths: Vector2, segment_near: float, bridge: bool) -> void:
 	var step := (0.11 if bridge else 0.19) * perspective_config.scroll_multiplier()
 	var far_z := depths.x + fposmod(segment_near - depths.x, step)
+	var color := Color("#d2a36a") if bridge else Color("#8a7661")
 	while far_z < depths.y:
 		var point := project_lane(far_z, lane)
 		var width := _brush_half_width(far_z) * (0.98 if bridge else 0.86)
-		var color := Color("#d2a36a") if bridge else Color("#8a7661")
 		draw_line(point - Vector2(width, 0.0), point + Vector2(width, 0.0), color, maxf(1.0, width * 0.11), true)
 		far_z += step
+
+
+func _draw_brush_step(
+	lane: int,
+	near_z: float,
+	far_z: float,
+	bed_width: float,
+	bed_color: Color,
+	rail_color: Color,
+	draw_rails: bool
+) -> void:
+	var near := project_lane(near_z, lane)
+	var far := project_lane(far_z, lane)
+	if absf(near.y - far.y) < 0.02:
+		return
+	var near_width := _brush_half_width(near_z)
+	var far_width := _brush_half_width(far_z)
+	_draw_brush_quad(near, far, near_width, far_width, -bed_width, bed_width, bed_color)
+	if not draw_rails:
+		return
+	for rail: float in [-0.63, 0.63]:
+		_draw_brush_quad(near, far, near_width, far_width, rail - 0.10, rail + 0.10, rail_color)
+
+
+func _draw_brush_quad(
+	near: Vector2,
+	far: Vector2,
+	near_width: float,
+	far_width: float,
+	left: float,
+	right: float,
+	color: Color
+) -> void:
+	draw_colored_polygon(PackedVector2Array([
+		near + Vector2(left * near_width, 0.0), near + Vector2(right * near_width, 0.0),
+		far + Vector2(right * far_width, 0.0), far + Vector2(left * far_width, 0.0),
+	]), color)
 
 
 func _draw_brush_strip(lane: int, near_z: float, far_z: float, left: float, right: float, color: Color) -> void:
@@ -862,6 +848,10 @@ static func _extract_chart_segments(chart: _CHART_DATA) -> Array:
 	return chart.segments if chart != null else []
 
 
+static func load_cached_texture(res_path: String, prefer_source: bool = false) -> Texture2D:
+	return _load_tex(res_path, prefer_source)
+
+
 static func _read_prop(item: Variant, key: String, fallback: Variant) -> Variant:
 	if item is Dictionary:
 		var dict: Dictionary = item
@@ -876,9 +866,23 @@ static func _read_prop(item: Variant, key: String, fallback: Variant) -> Variant
 
 
 static func _load_tex(res_path: String, prefer_source: bool = false) -> Texture2D:
-	var source_path: String = ProjectSettings.globalize_path(res_path)
+	var cache_key := "%d:%s" % [1 if prefer_source else 0, res_path]
+	if _texture_cache.has(cache_key):
+		return _texture_cache[cache_key] as Texture2D
+	var source_path := ProjectSettings.globalize_path(res_path)
+	var image: Image
 	if prefer_source and FileAccess.file_exists(source_path):
-		var image: Image = Image.load_from_file(source_path)
-		if image != null and not image.is_empty():
-			return ImageTexture.create_from_image(image)
-	return _ASSET_PROVIDER.load_texture(res_path)
+		image = Image.load_from_file(source_path)
+	var texture: Texture2D
+	if image == null or image.is_empty():
+		texture = _ASSET_PROVIDER.load_texture(res_path)
+		if texture != null and res_path.begins_with(TRACK_PATH):
+			image = texture.get_image()
+	if image != null and not image.is_empty():
+		if res_path.begins_with(TRACK_PATH) and not image.has_mipmaps() and (
+			not image.is_compressed() or image.decompress() == OK
+		):
+			image.generate_mipmaps()
+		texture = ImageTexture.create_from_image(image)
+	_texture_cache[cache_key] = texture
+	return texture

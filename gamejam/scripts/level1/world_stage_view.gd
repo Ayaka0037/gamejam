@@ -25,6 +25,7 @@ const TURN_TOTAL_SEC: float = 0.62
 
 var _built: bool = false
 var _loaded_tex_paths: Dictionary[String, Texture2D] = {}
+static var _stage_texture_cache: Dictionary = {}
 var _scroll_phase: float = 0.0
 var _lever_state: String = "center"
 var _hazard_state: String = "normal"
@@ -77,6 +78,7 @@ const WEED_TEXTURES := [
 var _prop_textures: Dictionary[String, Texture2D] = {}
 var _node_prop_pool: Dictionary[String, Sprite2D] = {}
 var _track_prop_pool: Dictionary[String, Sprite2D] = {}
+var _weed_layout_cache: Dictionary = {}
 var _startup_gate: Node2D
 var _connect_fx: Sprite2D
 var _cliff_break: Sprite2D
@@ -369,14 +371,32 @@ func _refresh_timeline() -> void:
 
 func _show_weed_cluster(id: String, point: Vector2, depth_scale: float, z: float) -> void:
 	var first := posmod(hash(id), WEED_TEXTURES.size())
-	for index in WEED_TEXTURES.size():
-		var art: Texture2D = WEED_TEXTURES[(index + first) % WEED_TEXTURES.size()]
-		var key := "%s/blade%d" % [id, index]
-		var seed := posmod(hash(key), 100)
-		var width := 34.0 + float(seed) * 0.25
-		var offset := Vector2((index - 1) * 16.0, float(seed % 11) - 5.0) * depth_scale
-		_show_prop(_track_prop_pool, _track_props_root, key, art, point + offset, depth_scale * width / art.get_width(), z)
-		_track_prop_pool[key].flip_h = seed % 2 == 0
+	var layout: Array = _weed_layout_cache.get(id, [])
+	if layout.is_empty():
+		for index in WEED_TEXTURES.size():
+			var key := "%s/blade%d" % [id, index]
+			var seed := posmod(hash(key), 100)
+			layout.append({
+				"key": key,
+				"texture_index": (index + first) % WEED_TEXTURES.size(),
+				"width": 34.0 + float(seed) * 0.25,
+				"offset": Vector2((index - 1) * 16.0, float(seed % 11) - 5.0),
+				"flip_h": seed % 2 == 0,
+			})
+		_weed_layout_cache[id] = layout
+	for blade: Dictionary in layout:
+		var art: Texture2D = WEED_TEXTURES[int(blade.texture_index)]
+		var offset: Vector2 = blade.offset * depth_scale
+		_show_prop(
+			_track_prop_pool,
+			_track_props_root,
+			String(blade.key),
+			art,
+			point + offset,
+			depth_scale * float(blade.width) / art.get_width(),
+			z
+		)
+		_track_prop_pool[String(blade.key)].flip_h = bool(blade.flip_h)
 
 
 func _show_prop(
@@ -877,10 +897,18 @@ func _update_track_fx() -> void:
 
 
 func _load_stage_tex(path: String, prefer_source: bool = false) -> Texture2D:
+	var cache_key := "%d:%s" % [1 if prefer_source else 0, path]
+	if _stage_texture_cache.has(cache_key):
+		var cached := _stage_texture_cache[cache_key] as Texture2D
+		if cached != null:
+			_loaded_tex_paths[path] = cached
+		return cached
 	var texture: Texture2D
+	if path.begins_with(TRACK_PATH):
+		texture = _PROCEDURAL_TRACK_SCRIPT.load_cached_texture(path, prefer_source)
 	# Use the recut PNG when running from source even if the editor import predates it.
 	var source_path := ProjectSettings.globalize_path(path)
-	if prefer_source and FileAccess.file_exists(source_path):
+	if texture == null and prefer_source and FileAccess.file_exists(source_path):
 		var image := Image.load_from_file(source_path)
 		if image != null and not image.is_empty():
 			texture = ImageTexture.create_from_image(image)
@@ -888,6 +916,7 @@ func _load_stage_tex(path: String, prefer_source: bool = false) -> Texture2D:
 		texture = _ASSET_PROVIDER.load_texture(path)
 	if texture != null:
 		_loaded_tex_paths[path] = texture
+		_stage_texture_cache[cache_key] = texture
 	return texture
 
 

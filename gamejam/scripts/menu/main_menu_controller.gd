@@ -27,12 +27,14 @@ var overwrite := false
 var foliage_silhouette: TextureRect
 var _foliage_time := 0.0
 var _glow_tweens: Dictionary = {}
+var _train_sfx: AudioStreamPlayer
 
 func _ready() -> void:
 	get_tree().node_added.connect(_bind_button_sound)
 	for node in find_children("*", "BaseButton", true, false):
 		_bind_button_sound(node)
 	Sfx.play(self, "light_fx", true)
+	_train_sfx = Sfx.play_train_pass(self, true)
 	apply_font()
 	background = art(self,"menu22",SCREEN)
 	var glow_rects: Array[Rect2] = [
@@ -43,6 +45,8 @@ func _ready() -> void:
 	for i in 3:
 		var area: Rect2 = [Rect2(317,358,119,50),Rect2(317,408,77,50),Rect2(317,458,77,43)][i]
 		var b := hit(self,["开始游戏","继续","设置"][i],area,[enter_level,show_saves,show_settings][i])
+		if i == 2:
+			_set_button_sfx(b, "silent")
 		var shade := art(b,"pressed"+str(i),Rect2(0,0,119,area.size.y))
 		shade.hide()
 		b.button_down.connect(shade.show)
@@ -77,7 +81,10 @@ func _ready() -> void:
 	foliage_silhouette.pivot_offset = Vector2(36, 330)
 	foliage_silhouette.modulate = Color(0.82, 0.86, 0.80, 0.42)
 	paint(self,"B70")
-	hit(self,"制作信息",Rect2(972,633,64,41),func(): credits_page.show())
+	var credits_button := hit(self,"制作信息",Rect2(972,633,64,41),func() -> void:
+		Sfx.play_popup(self)
+		credits_page.show())
+	_set_button_sfx(credits_button, "silent")
 	settings = settings_page()
 	saves = overlay()
 	paint(saves,"B80")
@@ -260,6 +267,18 @@ func _sync_dev_ui() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		if prompt.visible:
+			Sfx.play_hard_click(self)
+			dismiss()
+			get_viewport().set_input_as_handled()
+			return
+		for page: Control in [credits_page, settings, saves]:
+			if page.visible:
+				Sfx.play_hard_click(self)
+				page.hide()
+				get_viewport().set_input_as_handled()
+				return
 	if not _is_authoring_build() or entering or story_editor == null:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
@@ -325,18 +344,45 @@ func _build_credits_page() -> Control:
 	b2_title.material = ink_mat
 	b2_title.modulate.a = 0.88
 	_v2_art(page, "credits_options", Rect2(519, 399, 277, 96))
-	hit(page, "我已知晓", Rect2(519, 399, 277, 48), page.hide)
-	hit(page, "分不清退出游戏", Rect2(519, 447, 277, 48), _quit_with_sound)
+	_set_button_sfx(hit(page, "我已知晓", Rect2(519, 399, 277, 48), page.hide), "hard")
+	var quit_button := hit(page, "分不清退出游戏", Rect2(519, 447, 277, 48), _quit_with_sound)
+	_set_button_sfx(quit_button, "hard")
 	return page
 
 
 func _bind_button_sound(node: Node) -> void:
-	if node is BaseButton and is_ancestor_of(node) and not node.pressed.is_connected(_play_button_sound):
-		node.pressed.connect(_play_button_sound)
+	if node is BaseButton \
+			and is_ancestor_of(node) \
+			and not node.has_meta("button_sfx_override") \
+			and not node.pressed.is_connected(_play_button_sound) \
+			and not node.pressed.is_connected(_play_hard_click):
+		var caption: String = node.accessibility_name
+		if caption.is_empty() and node is Button:
+			caption = node.text
+		if caption.contains("关闭") or caption.begins_with("返回") or caption.begins_with("退出"):
+			node.pressed.connect(_play_hard_click)
+		else:
+			node.pressed.connect(_play_button_sound)
 
 
 func _play_button_sound() -> void:
-	Sfx.play(self, "rose")
+	Sfx.play_soft_click(self)
+
+
+func _play_hard_click() -> void:
+	Sfx.play_hard_click(self)
+
+
+func _set_button_sfx(button: BaseButton, mode: String) -> void:
+	if button == null:
+		return
+	button.set_meta("button_sfx_override", mode)
+	if button.pressed.is_connected(_play_button_sound):
+		button.pressed.disconnect(_play_button_sound)
+	if button.pressed.is_connected(_play_hard_click):
+		button.pressed.disconnect(_play_hard_click)
+	if mode == "hard":
+		button.pressed.connect(_play_hard_click)
 
 
 func _quit_with_sound() -> void:
@@ -385,11 +431,16 @@ func ask(title:String, option:String, action:Callable, cancel_action:Callable = 
 		lbl.add_theme_constant_override("shadow_offset_y", 1)
 		lbl.mouse_filter = MOUSE_FILTER_IGNORE
 		prompt.add_child(lbl)
-	hit(prompt, option, Rect2(445, 358, 74, 42), action)
-	hit(prompt, "否", Rect2(521, 358, 74, 42), cancel_action)
+	var yes_button := hit(prompt, option, Rect2(445, 358, 74, 42), action)
+	var no_button := hit(prompt, "否", Rect2(521, 358, 74, 42), cancel_action)
+	if title.contains("退出") or option == "是":
+		_set_button_sfx(yes_button, "silent")
+	_set_button_sfx(no_button, "hard")
 	prompt.show()
+	Sfx.play_popup(self)
 
 func show_settings():
+	Sfx.play_page_turn(self)
 	settings.show()
 
 func show_saves():

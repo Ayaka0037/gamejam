@@ -377,17 +377,18 @@ func reset(chart: Chart = null) -> void:
 	_update_segment_label()
 
 
-func seek_to_start(time_sec: float, chart: Chart) -> void:
+func seek_to_start(time_sec: float, chart: Chart, first_input_sec := 0.0) -> void:
 	train_pos_sec = time_sec
 	var beat_sec := chart.get_beat_sec()
 	var latest_direction_sec := -1.0
 	for item: Dictionary in chart.dropoff_nodes:
 		var target_sec := float(item.get("target_beat", 0.0)) * beat_sec
-		if target_sec >= time_sec:
+		var kind := str(item.get("node_type", "dropoff"))
+		var is_direction := kind in ["forward", "backward"]
+		if target_sec >= time_sec and (not is_direction or target_sec >= first_input_sec):
 			continue
 		resolved_ids[str(item.get("id", ""))] = "skipped"
-		var kind := str(item.get("node_type", "dropoff"))
-		if kind in ["forward", "backward"] and target_sec >= latest_direction_sec:
+		if is_direction and target_sec < time_sec and target_sec >= latest_direction_sec:
 			latest_direction_sec = target_sec
 			train_direction = 1 if kind == "forward" else -1
 	current_segment_index = _segment_for_beat(time_sec / beat_sec)

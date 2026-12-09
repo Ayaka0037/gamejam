@@ -15,9 +15,12 @@ static func place(parent: Node, id: String, at: Vector2) -> TextureRect:
 
 static func blend(parent: Node, id: String, at: Vector2, mode: int, strength: float) -> TextureRect:
 	var copy := BackBufferCopy.new()
-	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	copy.copy_mode = BackBufferCopy.COPY_MODE_RECT
 	parent.add_child(copy)
 	var item := place(parent, id, at)
+	if item.texture != null:
+		copy.rect = Rect2(at, item.texture.get_size()).grow(4.0)
+	copy.visible = item.is_visible_in_tree()
 	var material := ShaderMaterial.new()
 	material.shader = ScreenBlend
 	material.set_shader_parameter("blend_mode", mode)
@@ -32,7 +35,8 @@ static func blend_sprite(parent: Node, sprite: Sprite2D, mode: int = 1, strength
 	if parent == null or sprite == null:
 		return sprite
 	var copy := BackBufferCopy.new()
-	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	copy.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	copy.rect = _sprite_copy_rect(sprite)
 	parent.add_child(copy)
 	if sprite.get_parent() == parent:
 		parent.move_child(copy, sprite.get_index())
@@ -41,8 +45,26 @@ static func blend_sprite(parent: Node, sprite: Sprite2D, mode: int = 1, strength
 	material.set_shader_parameter("blend_mode", mode)
 	material.set_shader_parameter("strength", strength)
 	sprite.material = material
+	copy.visible = sprite.is_visible_in_tree()
 	sprite.visibility_changed.connect(func() -> void: copy.visible = sprite.is_visible_in_tree())
 	return sprite
+
+
+static func _sprite_copy_rect(sprite: Sprite2D) -> Rect2:
+	var local_rect := sprite.get_rect()
+	var transform := sprite.transform
+	var corners: Array[Vector2] = [
+		transform * local_rect.position,
+		transform * Vector2(local_rect.end.x, local_rect.position.y),
+		transform * local_rect.end,
+		transform * Vector2(local_rect.position.x, local_rect.end.y),
+	]
+	var minimum := Vector2(INF, INF)
+	var maximum := Vector2(-INF, -INF)
+	for point: Vector2 in corners:
+		minimum = minimum.min(point)
+		maximum = maximum.max(point)
+	return Rect2(minimum, maximum - minimum).grow(4.0)
 
 
 static func tex(id:String)->Texture2D:

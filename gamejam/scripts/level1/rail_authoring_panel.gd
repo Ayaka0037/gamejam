@@ -320,6 +320,20 @@ func preview_connections() -> Dictionary:
 	return connected
 
 
+func _first_input_time_sec() -> float:
+	return chart.get_first_input_time_sec() if chart != null else 0.5
+
+
+func _before_first_input(time_sec: float) -> bool:
+	return chart != null and time_sec + 0.000001 < chart.get_first_input_time_sec()
+
+
+func _reject_before_first_input(event_name: String) -> void:
+	_status.text = "%s需放在谱面起点后至少 0.5 秒（最早 %.3f 秒）。" % [
+		event_name, _first_input_time_sec()
+	]
+
+
 func _update_preview_connections() -> void:
 	_map.decisions = preview_connections()
 	_map.queue_redraw()
@@ -391,6 +405,11 @@ func refresh() -> void:
 		return
 	_refreshing = true
 	var sequence: RefCounted = chart.rail_sequence
+	for event: Dictionary in sequence.events:
+		if event.has("start_slot") and event.has("piece") and sequence.valid_event(event):
+			event.start_slot = sequence.start_slot_for_target(
+				event, int(event.piece), chart.get_beat_sec()
+			)
 	_map.sequence = sequence
 	_map.duration = duration
 	_map.lane = preview_lane
@@ -407,8 +426,10 @@ func refresh() -> void:
 	var issues: PackedStringArray = chart.validate_rail_sequence(duration)
 	_status.text = issues[0] if not issues.is_empty() else ""
 	if _page == 1 and _status.text.is_empty() and sequence.valid_event(_event):
-		var slot: int = sequence.target_slot(slot_order, _event)
-		var intervals: Array[Vector2] = sequence.hit_intervals(_event, chart.get_beat_sec(), chart.timing.judge_window_sec, slot)
+		var slot: int = sequence.target_slot(slot_order, _event, chart.get_beat_sec())
+		var intervals: Array[Vector2] = sequence.hit_intervals(
+			_event, chart.get_beat_sec(), chart.timing.judge_window_sec, slot, slot_order
+		)
 		var ranges := PackedStringArray()
 		for interval: Vector2 in intervals:
 			ranges.append("%.3f–%.3f" % [interval.x, interval.y])
@@ -1180,7 +1201,7 @@ func _fill_free_props() -> void:
 		return
 	var item: Dictionary = chart.rail_sequence.modes[_mode_index]
 	var index := 0
-	var at := float(item.start) + 0.75
+	var at := maxf(float(item.start) + 0.75, chart.get_first_input_time_sec())
 	while at < float(item.end) - 0.15:
 		var id := "free_%d" % roundi(at * 1000.0)
 		if not chart.track_props.any(func(prop: RefCounted) -> bool: return prop.id == id):
@@ -1195,6 +1216,7 @@ func _fill_free_props() -> void:
 		at += 0.9
 	chart.sort_track_props()
 	_edit()
+	_status.text = "已避开谱面起点后 0.5 秒，填入可交互的草丛与蝙蝠。"
 
 
 func _build_events(pane: Control) -> void:
@@ -1212,10 +1234,14 @@ func _build_events(pane: Control) -> void:
 	_slot_speed = _spin(toolbar, 0.4, 60, 0.01, 2.0)
 	_slot_speed.value_changed.connect(func(value: float) -> void:
 		if chart != null and not _refreshing:
+			var target_piece: int = chart.rail_sequence.resolved_event_slot(_event, chart.get_beat_sec()) if chart.rail_sequence.valid_event(_event) else clampi(int(_event.get("piece", 1)), 1, 4)
 			_event.cycle_sec = value
 			if _event_index >= 0 and _event_index < chart.rail_sequence.events.size():
 				chart.rail_sequence.events[_event_index].cycle_sec = value
-				_edit()
+			if chart.rail_sequence.valid_event(_event):
+				_event.piece = target_piece
+				_event.start_slot = chart.rail_sequence.start_slot_for_target(_event, target_piece, chart.get_beat_sec())
+			_edit()
 			_slot_speed.tooltip_text = "单格 %.3f 秒" % (value/4.0))
 	_puzzle_switch = CheckBox.new()
 	_puzzle_switch.text = "拼图段"
@@ -1240,6 +1266,10 @@ func _build_events(pane: Control) -> void:
 	_piece = _options(pieces, ["1", "2", "3", "4"])
 	_piece.item_selected.connect(func(index: int) -> void:
 		_event.piece = index + 1
+		if chart.rail_sequence.valid_event(_event):
+			_event.start_slot = chart.rail_sequence.start_slot_for_target(
+				_event, index + 1, chart.get_beat_sec()
+			)
 		refresh())
 	_button(pieces, "保存此组", _save_event)
 
@@ -1250,7 +1280,8 @@ func _refresh_event_list(sequence: RefCounted) -> void:
 	for index in sequence.events.size():
 		_events.add_item("第 %d 组  %.1f 秒" % [index + 1, int(sequence.events[index].pick_tick) * Sequence.STEP])
 	_events.select(_event_index + 1)
-	_piece.select(clampi(int(_event.get("piece", 1)), 1, 4) - 1)
+	var displayed_piece: int = sequence.resolved_event_slot(_event, chart.get_beat_sec()) if sequence.valid_event(_event) else clampi(int(_event.get("piece", 1)), 1, 4)
+	_piece.select(displayed_piece - 1)
 	_slot_speed.set_value_no_signal(4.0*sequence.slot_step(chart.get_beat_sec(),_event))
 	_slot_speed.tooltip_text = "单格 %.3f 秒" % (_slot_speed.value/4.0)
 	_puzzle_switch.set_pressed_no_signal(_event.get("puzzle", false))
@@ -1587,8 +1618,8 @@ func _auto_gap(point: Vector3) -> void:
 		_status.text = "请在选定路线的弯道之后双击断点。"
 		return
 	var pick := int(bend.start)
-	if pick < 1:
-		_status.text = "第一个弯道需要预留至少 0.1 秒给四槽出现。"
+	if pick * Sequence.STEP + 0.000001 < chart.get_first_input_time_sec():
+		_reject_before_first_input("选轨拐点")
 		return
 	for existing: Dictionary in seq.active_events():
 		if tick >= int(existing.show_tick) and pick <= int(existing.break_tick):
@@ -1613,11 +1644,13 @@ func _auto_gap(point: Vector3) -> void:
 	elif int(target.start) != tick:
 		_status.text = "断点可放在直轨上，或放在另一段弯道的入口。"
 		return
-	var slot_duration: float = seq.slot_step(chart.get_beat_sec())
-	var piece := posmod(floori((pick - show) * Sequence.STEP / slot_duration + 0.000001), 4) + 1
+	var draft := {"show_tick": show, "pick_tick": pick}
+	var piece: int = seq.computed_event_slot(draft, chart.get_beat_sec())
+	var start_slot: int = seq.start_slot_for_target(draft, piece, chart.get_beat_sec())
 	_event = {"show_tick":show, "pick_tick":pick, "break_tick":tick,
 		"show_lane":int(approach.from), "pick_lane":int(bend.from), "break_lane":int(gap.from),
-		"pick_section":Sequence.section_id(bend), "break_section":Sequence.section_id(gap), "piece":piece}
+		"pick_section":Sequence.section_id(bend), "break_section":Sequence.section_id(gap),
+		"piece":piece, "start_slot":start_slot}
 	_event_index = -1
 	_save_event()
 	_select_event(_event_index + 1)
@@ -1674,6 +1707,10 @@ func pick_world_track(point: Vector3) -> void:
 func _place_point(key: String) -> void:
 	var sequence: RefCounted = chart.rail_sequence
 	var tick := roundi(time / Sequence.STEP)
+	var previous_target: int = sequence.resolved_event_slot(_event, chart.get_beat_sec()) if sequence.valid_event(_event) else clampi(int(_event.get("piece", 1)), 1, 4)
+	if key == "pick_tick" and _before_first_input(tick * Sequence.STEP):
+		_reject_before_first_input("选轨拐点")
+		return
 	var lane := _pick_lane.selected + Sequence.MIN_LANE if key == "pick_tick" else _break_lane.selected + Sequence.MIN_LANE
 	if key == "pick_tick" and not _section.is_empty() and not Sequence.turn_direction(_section).is_empty():
 		tick = int(_section.start)
@@ -1698,10 +1735,18 @@ func _place_point(key: String) -> void:
 		_event["pick_lane" if key == "pick_tick" else "break_lane"] = lane
 		_event["pick_section" if key == "pick_tick" else "break_section"] = Sequence.section_id(section)
 	_event[key] = tick
+	if _event.has("show_tick") and _event.has("pick_tick") and int(_event.pick_tick) >= int(_event.show_tick):
+		var target_piece: int = clampi(int(_event.get("piece", previous_target)), 1, 4)
+		_event.piece = target_piece
+		_event.start_slot = sequence.start_slot_for_target(_event, target_piece, chart.get_beat_sec())
 	refresh()
 
 
 func _save_event() -> void:
+	if chart != null and _event_index < 0 and int(_event.get("pick_tick", -1)) >= 0 \
+			and _before_first_input(int(_event.pick_tick) * Sequence.STEP):
+		_reject_before_first_input("选轨事件")
+		return
 	_commit_event_draft()
 	_edit()
 

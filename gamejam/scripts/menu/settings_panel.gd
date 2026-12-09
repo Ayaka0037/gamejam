@@ -8,6 +8,7 @@ signal dev_inventory_changed
 const Progress = preload("res://scripts/core/progress_store.gd")
 const FeelTuningConfigScript = preload("res://scripts/core/feel_tuning_config.gd")
 const RenderQuality = preload("res://scripts/core/render_quality.gd")
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_PATH := "res://assets/fonts/SumrSans.ttf"
@@ -113,6 +114,7 @@ func set_open(opened: bool) -> void:
 	if opened:
 		_capture_previous_focus()
 		_is_open = true
+		Sfx.play_page_turn(self)
 		if _popup_panel != null:
 			_popup_panel.visible = true
 		visible = true
@@ -148,6 +150,7 @@ func reload_feel_from_file() -> bool:
 
 
 func _close_panel() -> void:
+	Sfx.play_hard_click(self)
 	set_open(false)
 
 
@@ -230,6 +233,8 @@ func _ensure_ui_built() -> void:
 	_close_button.custom_minimum_size = Vector2(72.0, 32.0)
 	_close_button.focus_mode = Control.FOCUS_ALL
 	_style_button(_close_button, false)
+	_close_button.pressed.disconnect(_play_ui_click)
+	_close_button.set_meta("button_sfx_override", "handled")
 	_close_button.pressed.connect(_close_panel)
 	header.add_child(_close_button)
 
@@ -443,6 +448,7 @@ func _add_toggle_row(parent: Control, label_text: String, control_name: String) 
 	var toggle: CheckButton = CheckButton.new()
 	toggle.name = control_name
 	toggle.focus_mode = Control.FOCUS_ALL
+	toggle.pressed.connect(_play_ui_click)
 	row.add_child(toggle)
 	return toggle
 
@@ -641,6 +647,7 @@ func open_dev_menu() -> void:
 	_ensure_ui_built()
 	_ensure_dev_menu_built()
 	_refresh_dev_menu()
+	Sfx.play_popup(self)
 	if _popup_panel != null:
 		_popup_panel.visible = _is_open
 	_dev_menu_overlay.visible = true
@@ -650,7 +657,8 @@ func open_dev_menu() -> void:
 
 
 func close_dev_menu() -> void:
-	if _dev_menu_overlay != null:
+	if _dev_menu_overlay != null and _dev_menu_overlay.visible:
+		Sfx.play_hard_click(self)
 		_dev_menu_overlay.visible = false
 	if not _is_open:
 		visible = false
@@ -690,6 +698,8 @@ func _ensure_dev_menu_built() -> void:
 	hdr.add_child(title)
 
 	var close_btn := _make_dev_btn("关闭", close_dev_menu, false)
+	close_btn.pressed.disconnect(_play_ui_click)
+	close_btn.set_meta("button_sfx_override", "handled")
 	hdr.add_child(close_btn)
 
 	_dev_menu_info_label = Label.new()
@@ -829,6 +839,7 @@ func _make_dev_btn(caption: String, handler: Callable, accent: bool) -> Button:
 	var btn := Button.new()
 	btn.text = caption
 	btn.pressed.connect(handler)
+	btn.pressed.connect(_play_ui_click)
 	btn.add_theme_font_size_override("font_size", 13)
 	btn.add_theme_color_override("font_color", COLOR_TEXT)
 	var fill := Color("#2b6156") if accent else Color("#28393e")
@@ -901,6 +912,8 @@ func _set_status(message: String, color: Color) -> void:
 
 
 func _style_button(button: Button, accent: bool) -> void:
+	if not button.pressed.is_connected(_play_ui_click):
+		button.pressed.connect(_play_ui_click)
 	var fill: Color = Color("#1d5067") if accent else Color("#1b2d3c")
 	var border: Color = COLOR_ACCENT if accent else COLOR_BORDER
 	button.add_theme_font_size_override("font_size", 14)
@@ -920,6 +933,10 @@ func _style_button(button: Button, accent: bool) -> void:
 		"focus",
 		_make_box_style(Color.TRANSPARENT, COLOR_ACCENT, 2, 5)
 	)
+
+
+func _play_ui_click() -> void:
+	Sfx.play_soft_click(self)
 
 
 func _apply_ui_font() -> void:

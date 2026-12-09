@@ -8,10 +8,7 @@ const StoryEditorOverlay = preload("res://scripts/menu/story_editor_overlay.gd")
 const HomeTurnMinigameOverlayScript = preload("res://scripts/duty_room/home_turn_minigame_overlay.gd")
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const Sfx = preload("res://scripts/core/scene_sfx.gd")
-const LEVEL2_USER_CHART_PATH := "user://level2_chart.json"
-const LEVEL2_RES_CHART_PATH := "res://data/level2_chart.json"
-const LEVEL3_USER_CHART_PATH := "user://level3_chart.json"
-const LEVEL3_RES_CHART_PATH := "res://data/level3_chart.json"
+const ChartLoaderScript = preload("res://scripts/data/chart_loader.gd")
 const DIALOGUE_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const DIALOGUE_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
@@ -25,6 +22,8 @@ const CORD_EXPANDED_Y := 64.0
 const AUTOSAVE_COIN_SIZE := Vector2(56.0, 56.0)
 const AUTOSAVE_COIN_START_POS := Vector2(964.0, 638.0)
 const AUTOSAVE_COIN_TARGET_POS := Vector2(832.0, 646.0)
+const MONOLOGUE_BUBBLE_RECT := Rect2(207.0, 209.0, 246.0, 116.0)
+const MONOLOGUE_TEXT_RECT := Rect2(225.0, 224.0, 210.0, 86.0)
 const POSE_NAME_MAP := {
 	"open_door": 20,
 	"depart_back": 21,
@@ -254,7 +253,6 @@ func _ready() -> void:
 	_wire_soft_click(pull_cord_btn)
 	_wire_hover_sound(pull_cord_btn)
 	arrow = icon(room_controls,"arrow","接听 / 出门",Rect2(108,294,48,63),_advance_phone)
-	arrow.pressed.connect(_play_result_popup)
 	arrow.pivot_offset = arrow.size * 0.5
 	arrow.hide()
 	monologue = Control.new()
@@ -264,12 +262,12 @@ func _ready() -> void:
 		var mf := _load_v2_tex("mono_bubble_%d" % i)
 		if mf != null:
 			monologue_frames.append(mf)
-	monologue_bg = art(monologue,"B66",Rect2(109,199,211,101))
+	monologue_bg = art(monologue,"B66",MONOLOGUE_BUBBLE_RECT)
 	if not monologue_frames.is_empty():
 		monologue_bg.texture = monologue_frames[0]
 	monologue_text = Label.new()
-	monologue_text.position = Vector2(124, 215)
-	monologue_text.size = Vector2(148, 74)
+	monologue_text.position = MONOLOGUE_TEXT_RECT.position
+	monologue_text.size = MONOLOGUE_TEXT_RECT.size
 	monologue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	monologue_text.add_theme_font_size_override("font_size", 20)
 	var dialogue_font := _load_dialogue_font()
@@ -313,20 +311,20 @@ func _ready() -> void:
 	var frame_border := paint(right_bar_controls,"B85")
 	frame_border.mouse_filter = MOUSE_FILTER_IGNORE
 	icon(right_bar_controls,"bulb","提示",Rect2(942,45,65,83),func():
-		_play_result_popup()
+		Sfx.play_popup(self)
 		hint_page.show())
 	icon(right_bar_controls,"shop","商店",Rect2(940,159,83,40),func():
 		if shop_page.visible:
-			_play_ui_click()
 			if shop_page.has_method("close_animated"):
 				shop_page.close_animated()
 			elif shop_page.has_method("close_shop"):
 				shop_page.close_shop()
 			else:
+				Sfx.play_hard_click(self)
 				shop_page.hide()
 		else:
 			shop_page.show())
-	icon(right_bar_controls,"phone","电话",Rect2(955,548,80,132),_ring)
+	icon(right_bar_controls,"phone","电话",Rect2(955,548,80,132),_ring.bind(true))
 	exit_idle_tex = _add_v2_tex(right_bar_controls, "exit_idle", Rect2(977, 0, 63, 64))
 	exit_dropdown = Control.new()
 	exit_dropdown.name = "ExitOpenOverlay"
@@ -362,9 +360,9 @@ func _ready() -> void:
 	exit_btn = hit(right_bar_controls, "退出", Rect2(970, 0, 70, 64), func():
 		if departing:
 			return
-		_play_result_popup()
 		exit_dropdown.hide()
-		exit_page.show())
+		exit_page.show()
+		Sfx.play_popup(self))
 	exit_btn.mouse_entered.connect(func():
 		if departing or exit_page.visible:
 			return
@@ -372,7 +370,7 @@ func _ready() -> void:
 	exit_btn.mouse_exited.connect(func():
 		exit_dropdown.hide())
 	var settings_btn := hit(right_bar_controls, "设置", Rect2(982, 222, 52, 86), func():
-		Sfx.play(self, "sfx_lever_switch", false, 1.0, -4.0)
+		Sfx.play_page_turn(self)
 		settings.show())
 	var settings_sw := _add_v2_tex(settings_btn, "settings_switch", Rect2(8, 4, 39, 78))
 	if settings_sw.texture == null:
@@ -382,7 +380,7 @@ func _ready() -> void:
 	blend(paint(hint_page,"B87"),"hard")
 	paint(hint_page,"B88")
 	hit(hint_page,"关闭",Rect2(930,35,90,105),func():
-		_play_result_popup()
+		Sfx.play_hard_click(self)
 		hint_page.hide())
 	settings = settings_page()
 	_wire_soft_clicks(settings)
@@ -390,6 +388,12 @@ func _ready() -> void:
 	missing_level2_modal = _build_missing_level2_modal()
 	home_minigame = HomeTurnMinigameOverlayScript.new()
 	add_child(home_minigame)
+	home_minigame.visibility_changed.connect(func() -> void:
+		# 第三关使用独立的 PSD 舞台，演出期间收起值班室原场景。
+		carriage.visible = not home_minigame.visible
+		ambient_layer.visible = not home_minigame.visible
+		post_layer.visible = not home_minigame.visible
+	)
 	home_minigame.session_finished.connect(_on_home_minigame_finished)
 	move_child(dialogue, -1)
 	dialogue.action_requested.connect(_dialogue_done)
@@ -610,6 +614,15 @@ func _on_story_editor_visibility_changed() -> void:
 			interaction_pools = reloaded.interaction_pools if "interaction_pools" in reloaded else {}
 
 func _unhandled_input(event: InputEvent) -> void:
+	if home_minigame != null and home_minigame.visible:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		for page: Control in [exit_page, settings, hint_page, missing_level2_modal]:
+			if is_instance_valid(page) and page.visible:
+				Sfx.play_hard_click(self)
+				page.hide()
+				get_viewport().set_input_as_handled()
+				return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
 		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
@@ -893,10 +906,9 @@ func _message(title: String, text: String, exits := false) -> Control:
 		lbl.mouse_filter = MOUSE_FILTER_IGNORE
 		page.add_child(lbl)
 	hit(page,"是",Rect2(445,358,74,42),func() -> void:
-		_play_ui_click()
 		fade_to(MENU))
 	hit(page,"否",Rect2(521,358,74,42),func() -> void:
-		_play_ui_click()
+		Sfx.play_hard_click(self)
 		page.hide())
 	return page
 
@@ -1051,7 +1063,8 @@ func _record_dialogue_event(kind: String, key: String) -> void:
 	bucket[key] = int(bucket.get(key, 0)) + 1
 
 func _has_level2_chart() -> bool:
-	return FileAccess.file_exists(LEVEL2_USER_CHART_PATH) or FileAccess.file_exists(LEVEL2_RES_CHART_PATH)
+	var loaded := ChartLoaderScript.load_slot(2, true)
+	return loaded.ok and loaded.data != null
 
 func _build_missing_level2_modal() -> Control:
 	var page := overlay()
@@ -1083,7 +1096,7 @@ func _build_missing_level2_modal() -> Control:
 	panel.add_child(title)
 
 	var body := Label.new()
-	body.text = "未找到第 2 关谱面（user://level2_chart.json 或 res://data/level2_chart.json）。\n为避免误播第 1 关，已拦截直接发车。\n开发/制谱模式下可按 F2 打开剧情编辑器，或点击下方进入第 2 槽空白制谱。"
+	body.text = "未能读取第 2 关谱面（标准路径：%s）。\n为避免误播第 1 关，已拦截直接发车。\n开发/制谱模式下可按 F2 打开剧情编辑器，或点击下方进入第 2 槽空白制谱。" % ChartLoaderScript.slot_path(2)
 	body.position = Vector2(28, 68)
 	body.size = Vector2(444, 118)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1095,6 +1108,7 @@ func _build_missing_level2_modal() -> Control:
 
 	var back_btn := _make_modal_button(panel, "返回值班室", Rect2(44, 204, 186, 44), Color("#233235"), Color("#8ba4a2"))
 	back_btn.pressed.connect(func() -> void:
+		Sfx.play_hard_click(self)
 		page.hide()
 		phone_state = Phone.IDLE
 	)
@@ -1137,11 +1151,13 @@ func _make_modal_button(parent: Control, caption: String, bounds: Rect2, fill: C
 	parent.add_child(btn)
 	return btn
 
-func _ring() -> void:
+func _ring(play_click := false) -> void:
 	if phone_state != Phone.IDLE or dialogue.visible or departing:
 		return
 	if (home_minigame != null and home_minigame.visible) or (missing_level2_modal != null and missing_level2_modal.visible):
 		return
+	if play_click:
+		Sfx.play_hard_click(self)
 	phone_state = Phone.RINGING
 	_start_phone_ring_sound()
 	set_arrow_target("phone", false)
@@ -1198,6 +1214,7 @@ func _open_phone_dialogue_for_slot(slot: int) -> void:
 
 func _advance_phone() -> void:
 	if phone_state == Phone.RINGING:
+		Sfx.play_hard_click(self)
 		phone_state = Phone.TALKING
 		_stop_phone_ring_sound()
 		handset_dragging = false
@@ -1293,6 +1310,7 @@ func _finish_phone_call(action: String, _completed: bool) -> void:
 				set_arrow_target("none", false)
 				if missing_level2_modal != null:
 					missing_level2_modal.show()
+					Sfx.play_popup(self)
 				return
 			phone_state = Phone.DEPART
 			set_arrow_target("phone", false)
@@ -1308,16 +1326,34 @@ func _finish_phone_call(action: String, _completed: bool) -> void:
 			set_arrow_target("phone", false)
 			set_arrow_target("door", true)
 
-func _load_level3_chart_dict() -> Dictionary:
-	for path: String in [LEVEL3_USER_CHART_PATH, LEVEL3_RES_CHART_PATH]:
-		if FileAccess.file_exists(path):
-			var f := FileAccess.open(path, FileAccess.READ)
-			if f != null:
-				var parsed: Variant = JSON.parse_string(f.get_as_text())
-				f.close()
-				if parsed is Dictionary:
-					return parsed as Dictionary
-	return {}
+func _load_level3_session_data() -> Dictionary:
+	var loaded := ChartLoaderScript.load_slot(3, true)
+	if not loaded.ok or loaded.data == null:
+		var details := "\n".join(loaded.errors)
+		_show_chart_load_error(3, details)
+		return {}
+	return ChartLoaderScript.to_dict(loaded.data)
+
+
+func _show_chart_load_error(slot: int, details: String) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "谱面读取失败"
+	dialog.ok_button_text = "返回"
+	dialog.dialog_text = "槽位 %d 无法读取。\n%s\n\n标准路径：%s" % [
+		slot,
+		details if not details.is_empty() else "谱面数据无效。",
+		ChartLoaderScript.slot_path(slot),
+	]
+	add_child(dialog)
+	dialog.get_label().theme = theme
+	dialog.get_ok_button().theme = theme
+	var dismiss := func() -> void:
+		Sfx.play_hard_click(self)
+		dialog.queue_free()
+	dialog.confirmed.connect(dismiss)
+	dialog.canceled.connect(dismiss)
+	Sfx.play_popup(self)
+	dialog.popup_centered(Vector2i(520, 240))
 
 func _start_level3_home_minigame() -> void:
 	if home_minigame == null:
@@ -1325,7 +1361,9 @@ func _start_level3_home_minigame() -> void:
 	monologue.hide()
 	if slots_open:
 		_toggle_slots()
-	var chart_dict := _load_level3_chart_dict()
+	var chart_dict := _load_level3_session_data()
+	if chart_dict.is_empty():
+		return
 	var stream: AudioStream = null
 	var bgm_path := str(chart_dict.get("bgm_path", ""))
 	if not bgm_path.is_empty():
@@ -1333,10 +1371,12 @@ func _start_level3_home_minigame() -> void:
 	home_minigame.start_session(chart_dict, stream)
 
 func _on_home_minigame_finished(result: Dictionary) -> void:
-	_pending_level3_result = result.duplicate(true)
+	var preview := bool(result.get("is_chart_preview", false))
+	if not preview:
+		_pending_level3_result = result.duplicate(true)
 	var receipt := AcceptDialog.new()
-	receipt.title = "第三关结算"
-	receipt.ok_button_text = "继续"
+	receipt.title = "制谱试玩结算" if preview else "第三关结算"
+	receipt.ok_button_text = "关闭" if preview else "继续"
 	receipt.dialog_text = "完成步数  %d / %d\n补齐步数  %d\n正确率  %.1f%%" % [
 		int(result.get("completed_steps", 0)), int(result.get("total_steps", 0)),
 		int(result.get("auto_filled_steps", 0)), float(result.get("accuracy", 0.0)) * 100.0,
@@ -1346,6 +1386,9 @@ func _on_home_minigame_finished(result: Dictionary) -> void:
 	receipt.get_ok_button().theme = theme
 	var continue_story := func() -> void:
 		receipt.queue_free()
+		if preview:
+			Sfx.play_hard_click(self)
+			return
 		if _is_multi_loop():
 			_finalize_level3_completion(_pending_level3_result)
 		else:
@@ -1481,7 +1524,7 @@ func _drag_handset(event: InputEvent) -> void:
 		handset.position = (handset.position+event.relative).clamp(handset_home-Vector2(4,32),handset_home+Vector2(33,30))
 
 func _play_ui_click() -> void:
-	Sfx.play(self, "ui_click_soft", false, 1.0, -6.0)
+	Sfx.play_soft_click(self)
 
 
 func _play_blank_click_sound(pos: Vector2) -> void:
@@ -1496,6 +1539,8 @@ func _play_blank_click_sound(pos: Vector2) -> void:
 	var hovered_control := get_viewport().gui_get_hovered_control()
 	if hovered_control is BaseButton:
 		return
+	if handset != null and handset.visible and handset.get_global_rect().has_point(pos):
+		return
 	if _over(pos) or _is_point_in_active_dialogue_box(pos):
 		return
 	if arrow != null and arrow.visible and arrow.get_global_rect().has_point(pos):
@@ -1504,18 +1549,21 @@ func _play_blank_click_sound(pos: Vector2) -> void:
 
 
 func _play_result_popup() -> void:
-	Sfx.play(self, "sfx_result_popup", false, 1.0, -4.0)
+	Sfx.play_popup(self)
 
 
 func _play_pet_head_sound() -> void:
-	Sfx.play(self, "rose", false, 1.0, -5.0)
+	Sfx.play_pet_head(self)
 
 
 func _wire_soft_click(button: BaseButton) -> void:
 	if button == null or button.has_meta("duty_soft_click"):
 		return
 	button.set_meta("duty_soft_click", true)
-	button.pressed.connect(_play_ui_click)
+	if button.accessibility_name.begins_with("关闭"):
+		button.pressed.connect(func() -> void: Sfx.play_hard_click(self))
+	else:
+		button.pressed.connect(_play_ui_click)
 
 
 func _wire_hover_sound(control: Control) -> void:
@@ -1523,7 +1571,7 @@ func _wire_hover_sound(control: Control) -> void:
 		return
 	control.set_meta("duty_hover_start", true)
 	control.mouse_entered.connect(func() -> void:
-		Sfx.play(self, "start", false, 1.0, -6.0)
+		Sfx.play(self, "start")
 	)
 
 
@@ -1562,7 +1610,7 @@ func _update_phone_ring_sound(delta: float) -> void:
 	if _phone_ring_wait > 0.0:
 		return
 	var pitch := _phone_ring_rng.randf_range(0.94, 1.06)
-	_phone_ring_player = Sfx.play(self, "sfx_lever_switch", false, pitch, -4.0)
+	_phone_ring_player = Sfx.play_phone_ring(self, pitch)
 	_phone_ring_wait = _phone_ring_rng.randf_range(0.18, 0.65)
 
 

@@ -19,6 +19,7 @@ const DENSE_PAD_SEC: float = 0.5
 const EFFECT_GROUP_GAP_SEC: float = 2.5
 const EFFECT_PAD_SEC: float = 0.5
 const MAX_SWING_RAD: float = 0.64
+const BEAT_BOUNDARY_EPSILON: float = 0.000000001
 
 const LABEL_LEAD_IN: String = "前方悬崖 · 准备卡点"
 const LABEL_ACTIVE: String = "悬崖补道 · 节拍同步"
@@ -202,7 +203,7 @@ func sync_timeline(
 		_:
 			_phase_label = ""
 
-	var exact_beat: float = song_time_sec / _active_beat_sec
+	var exact_beat: float = song_time_sec / _active_beat_sec + BEAT_BOUNDARY_EPSILON
 	var beat_index: int = floori(exact_beat)
 	var beat_frac: float = fposmod(exact_beat, 1.0)
 	_current_beat_index = beat_index

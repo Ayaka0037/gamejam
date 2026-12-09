@@ -1,0 +1,371 @@
+{
+  "canvas_size": [
+    4501,
+    2285
+  ],
+  "room_layers": [
+    {
+      "filename": "room_wall_base.png",
+      "bbox": [
+        0,
+        87,
+        3110,
+        2183
+      ],
+      "layer_id": 2
+    },
+    {
+      "filename": "room_wall.png",
+      "bbox": [
+        0,
+        0,
+        3197,
+        2285
+      ],
+      "layer_id": 4
+    },
+    {
+      "filename": "room_door.png",
+      "bbox": [
+        732,
+        302,
+        4244,
+        2067
+      ],
+      "layer_id": 6
+    },
+    {
+      "filename": "room_chair.png",
+      "bbox": [
+        1828,
+        0,
+        3019,
+        2113
+      ],
+      "layer_id": 12
+    },
+    {
+      "filename": "room_desk.png",
+      "bbox": [
+        0,
+        1745,
+        3604,
+        2183
+      ],
+      "layer_id": 15
+    },
+    {
+      "filename": "room_desk_shading.png",
+      "bbox": [
+        70,
+        1831,
+        1222,
+        2160
+      ],
+      "layer_id": 18
+    },
+    {
+      "filename": "room_papers.png",
+      "bbox": [
+        242,
+        1590,
+        3164,
+        2089
+      ],
+      "layer_id": 30
+    },
+    {
+      "filename": "room_handset.png",
+      "bbox": [
+        65,
+        555,
+        453,
+        1560
+      ],
+      "layer_id": 34
+    },
+    {
+      "filename": "room_phone_base.png",
+      "bbox": [
+        28,
+        522,
+        323,
+        1628
+      ],
+      "layer_id": 35
+    },
+    {
+      "filename": "room_clock_segments_off.png",
+      "bbox": [
+        287,
+        221,
+        761,
+        490
+      ],
+      "layer_id": 42
+    },
+    {
+      "filename": "room_clock_segments_on.png",
+      "bbox": [
+        290,
+        216,
+        765,
+        486
+      ],
+      "layer_id": 43
+    },
+    {
+      "filename": "room_right_post.png",
+      "bbox": [
+        2277,
+        0,
+        3268,
+        2285
+      ],
+      "layer_id": 64
+    }
+  ],
+  "game_layers": [
+    {
+      "filename": "bg_0.png",
+      "bbox": [
+        688,
+        457,
+        2542,
+        1787
+      ],
+      "layer_id": 54
+    },
+    {
+      "filename": "bg_1.png",
+      "bbox": [
+        695,
+        470,
+        2544,
+        1777
+      ],
+      "layer_id": 55
+    },
+    {
+      "filename": "bg_2.png",
+      "bbox": [
+        695,
+        475,
+        2555,
+        1780
+      ],
+      "layer_id": 56
+    },
+    {
+      "filename": "hop_turn.png",
+      "bbox": [
+        974,
+        990,
+        2063,
+        1485
+      ]
+    },
+    {
+      "filename": "hop_forward.png",
+      "bbox": [
+        1921,
+        1056,
+        2063,
+        1268
+      ]
+    },
+    {
+      "filename": "hop_layer117_a.png",
+      "bbox": [
+        891,
+        653,
+        2333,
+        881
+      ]
+    },
+    {
+      "filename": "hop_layer117_b.png",
+      "bbox": [
+        895,
+        653,
+        2330,
+        879
+      ]
+    },
+    {
+      "filename": "hop_grid.png",
+      "bbox": [
+        842,
+        1060,
+        2395,
+        1555
+      ]
+    },
+    {
+      "filename": "hop_guide.png",
+      "bbox": [
+        1734,
+        941,
+        2283,
+        1172
+      ]
+    },
+    {
+      "filename": "drag_layer122_a.png",
+      "bbox": [
+        1497,
+        716,
+        2367,
+        1496
+      ]
+    },
+    {
+      "filename": "drag_layer122_b.png",
+      "bbox": [
+        1500,
+        710,
+        2365,
+        1495
+      ]
+    },
+    {
+      "filename": "drag_border.png",
+      "bbox": [
+        1492,
+        708,
+        2385,
+        1497
+      ]
+    },
+    {
+      "filename": "drag_piece.png",
+      "bbox": [
+        1678,
+        810,
+        2192,
+        1044
+      ]
+    },
+    {
+      "filename": "drag_layer125.png",
+      "bbox": [
+        1158,
+        1331,
+        1861,
+        1590
+      ]
+    },
+    {
+      "filename": "click_0.png",
+      "bbox": [
+        921,
+        753,
+        1433,
+        1611
+      ]
+    },
+    {
+      "filename": "click_1.png",
+      "bbox": [
+        1024,
+        799,
+        1558,
+        1526
+      ]
+    },
+    {
+      "filename": "click_2.png",
+      "bbox": [
+        1139,
+        899,
+        1606,
+        1477
+      ]
+    },
+    {
+      "filename": "click_3.png",
+      "bbox": [
+        877,
+        864,
+        1697,
+        1477
+      ]
+    },
+    {
+      "filename": "click_4.png",
+      "bbox": [
+        876,
+        815,
+        1726,
+        1482
+      ]
+    },
+    {
+      "filename": "click_5.png",
+      "bbox": [
+        1027,
+        786,
+        1637,
+        1453
+      ]
+    },
+    {
+      "filename": "click_6.png",
+      "bbox": [
+        1117,
+        896,
+        1514,
+        1567
+      ]
+    },
+    {
+      "filename": "click_7.png",
+      "bbox": [
+        1064,
+        893,
+        1601,
+        1531
+      ]
+    },
+    {
+      "filename": "click_8.png",
+      "bbox": [
+        1057,
+        821,
+        1717,
+        1553
+      ],
+      "layer_id": 79
+    },
+    {
+      "filename": "click_loop1.png",
+      "bbox": [
+        1000,
+        796,
+        1728,
+        1536
+      ],
+      "layer_id": 80
+    },
+    {
+      "filename": "click_loop2.png",
+      "bbox": [
+        1006,
+        795,
+        1709,
+        1536
+      ],
+      "layer_id": 81
+    },
+    {
+      "filename": "progress_ref.png",
+      "bbox": [
+        702,
+        360,
+        2603,
+        1725
+      ],
+      "layer_id": 82
+    }
+  ]
+}

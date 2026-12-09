@@ -15,6 +15,8 @@ const GRASS_GAP_LABELS: Array[String] = [
 const SPEED := 8.0
 const MIN_SPEED := 1.0
 const MAX_SPEED := 32.0
+const SLOT_BOUNDARY_EPSILON := 0.000000001
+const DEFAULT_SLOT_ORDER: Array[int] = [1, 2, 3, 4]
 const SHAPES := ["straight", "left", "right", "s_left", "s_right"]
 const LABELS := ["直轨", "左弯", "右弯", "左绕行", "右绕行"]
 const DEFAULT_VIEW := Vector3(0.0, 22.0, 52.0)
@@ -150,6 +152,8 @@ static func _parse_entry(field: String, entry: Dictionary, duration: float) -> D
 				item.cycle_sec = clampf(_number(item.cycle_sec, 2.0), 0.4, 60.0)
 			if item.has("piece"):
 				item.piece = int(clampf(_number(item.piece, 1), 1, 4))
+			if item.has("start_slot"):
+				item.start_slot = int(clampf(_number(item.start_slot, 1), 1, 4))
 			if item.has("puzzle"):
 				item.puzzle = item.puzzle == true
 		"cameras":
@@ -312,29 +316,87 @@ func show_event(time: float) -> Dictionary:
 func slot_step(beat: float, event := {}) -> float:
 	if event.has("cycle_sec"):
 		return clampf(float(event.cycle_sec),0.4,60.0)/4.0
-	return beat / slots_per_beat
+	return maxf(0.000001, beat / slots_per_beat)
 
 
 func slot_elapsed(event: Dictionary, time: float) -> float:
 	return maxf(0.0, time - int(event.show_tick) * STEP)
 
 
-func candidates(event: Dictionary) -> Array:
+func elapsed_slot_count(event: Dictionary, time: float, beat: float) -> int:
+	var step := slot_step(beat, event)
+	return maxi(0, floori(slot_elapsed(event, time) / step + SLOT_BOUNDARY_EPSILON))
+
+
+func selection_slot_at_time(event: Dictionary, time: float, beat: float) -> int:
+	var start_slot := resolved_event_start_slot(event)
+	return 1 + posmod(start_slot - 1 + elapsed_slot_count(event, time, beat), 4)
+
+
+func computed_event_slot(event: Dictionary, beat: float) -> int:
+	return selection_slot_at_time(event, int(event.get("pick_tick", -1)) * STEP, beat)
+
+
+func resolved_event_start_slot(event: Dictionary) -> int:
+	if event.has("start_slot"):
+		return int(clampf(float(event.get("start_slot", 1)), 1, 4))
+	# Legacy sheets had no phase field; their pointer always began on physical slot 1.
+	return 1
+
+
+func start_slot_for_target(event: Dictionary, target_piece: int, beat: float) -> int:
+	var elapsed := elapsed_slot_count(event, int(event.get("pick_tick", -1)) * STEP, beat)
+	return 1 + posmod(clampi(target_piece, 1, 4) - 1 - elapsed, 4)
+
+
+func physical_slot_at_time(order: Array[int], event: Dictionary, time: float, beat: float) -> int:
+	var elapsed := elapsed_slot_count(event, time, beat)
+	if not event.has("start_slot"):
+		# Legacy sheets advanced the pointer over physical slots from slot 1.
+		return 1 + posmod(elapsed, 4)
+	var piece := clampi(int(event.get("piece", 1)), 1, 4)
+	var order_index := order.find(piece)
+	if order_index < 0:
+		order_index = piece - 1
+	# Keep the pointer contiguous in screen positions while compensating its
+	# persisted phase so it lands on the custom-order slot for this piece.
+	var physical_start := resolved_event_start_slot(event) - 1 \
+		+ order_index - (piece - 1)
+	return 1 + posmod(physical_start + elapsed, 4)
+
+
+func resolved_event_slot(event: Dictionary, beat: float = 0.5) -> int:
+	if not event.has("start_slot"):
+		return clampi(int(event.get("piece", 1)), 1, 4)
+	return computed_event_slot(event, beat)
+
+
+func candidates(event: Dictionary, beat: float = 0.5, order: Array[int] = DEFAULT_SLOT_ORDER) -> Array:
 	var section := break_section(event)
 	var shape := str(section.get("shape", "straight"))
 	var pieces: Array = []
 	for option: String in SHAPES:
 		if option != shape and pieces.size() < 3:
 			pieces.append(option)
-	pieces.insert(clampi(int(event.get("piece", 1)), 1, 4) - 1, shape)
+	pieces.insert(target_slot(order, event, beat) - 1, shape)
 	return pieces
 
 
-func target_slot(order: Array[int], event: Dictionary) -> int:
-	return order.find(clampi(int(event.get("piece", 1)), 1, 4)) + 1
+func target_slot(order: Array[int], event: Dictionary, beat: float = 0.5) -> int:
+	if not event.has("start_slot"):
+		var piece := clampi(int(event.get("piece", 1)), 1, 4)
+		var order_index := order.find(piece)
+		return order_index + 1 if order_index >= 0 else piece
+	return physical_slot_at_time(order, event, int(event.get("pick_tick", -1)) * STEP, beat)
 
 
-func hit_intervals(event: Dictionary, beat: float, window: float, slot: int) -> Array[Vector2]:
+func hit_intervals(
+	event: Dictionary,
+	beat: float,
+	window: float,
+	slot: int,
+	order: Array[int] = DEFAULT_SLOT_ORDER
+) -> Array[Vector2]:
 	var centre := int(event.pick_tick) * STEP
 	var show_time := int(event.show_tick) * STEP
 	var end := minf(centre + window, int(event.break_tick) * STEP)
@@ -342,10 +404,11 @@ func hit_intervals(event: Dictionary, beat: float, window: float, slot: int) -> 
 	var intervals: Array[Vector2] = []
 	var first := maxi(0, floori((centre - window - show_time) / step))
 	for index in range(first, ceili((end - show_time) / step)):
-		if index % 4 != slot - 1:
+		var interval_time := show_time + index * step
+		if physical_slot_at_time(order, event, interval_time, beat) != slot:
 			continue
-		var start := maxf(centre - window, show_time + index * step)
-		var stop := minf(end, show_time + (index + 1) * step)
+		var start := maxf(centre - window, interval_time)
+		var stop := minf(end, interval_time + step)
 		if stop > start:
 			intervals.append(Vector2(start, stop))
 	return intervals

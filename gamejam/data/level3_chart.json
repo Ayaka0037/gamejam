@@ -6,33 +6,378 @@
   "duration_sec": 48.0,
   "bpm": 120.0,
   "home_turns": [
-    {"id": "turn_1", "start_sec": 0.0, "end_sec": 4.0, "actor": "protagonist", "mode": "click", "steps": 3},
-    {"id": "turn_2", "start_sec": 4.0, "end_sec": 8.0, "actor": "player", "mode": "click", "steps": 3},
-    {"id": "turn_3", "start_sec": 8.0, "end_sec": 12.0, "actor": "protagonist", "mode": "click", "steps": 3},
-    {"id": "turn_4", "start_sec": 12.0, "end_sec": 16.0, "actor": "player", "mode": "click", "steps": 3},
-    {"id": "turn_5", "start_sec": 16.0, "end_sec": 20.0, "actor": "protagonist", "mode": "drag", "steps": 3},
-    {"id": "turn_6", "start_sec": 20.0, "end_sec": 24.0, "actor": "player", "mode": "drag", "steps": 3},
-    {"id": "turn_7", "start_sec": 24.0, "end_sec": 28.0, "actor": "protagonist", "mode": "drag", "steps": 3},
-    {"id": "turn_8", "start_sec": 28.0, "end_sec": 32.0, "actor": "player", "mode": "drag", "steps": 3},
-    {"id": "turn_9", "start_sec": 32.0, "end_sec": 36.0, "actor": "protagonist", "mode": "hop", "steps": 3},
-    {"id": "turn_10", "start_sec": 36.0, "end_sec": 40.0, "actor": "player", "mode": "hop", "steps": 3},
-    {"id": "turn_11", "start_sec": 40.0, "end_sec": 44.0, "actor": "protagonist", "mode": "hop", "steps": 3},
-    {"id": "turn_12", "start_sec": 44.0, "end_sec": 48.0, "actor": "player", "mode": "hop", "steps": 3}
+    {
+      "id": "turn_1",
+      "start_sec": 0.0,
+      "end_sec": 4.0,
+      "actor": "protagonist",
+      "mode": "hop",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 0.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 1.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 2.5,
+          "hint": "跟着箭头，走前一格。"
+        }
+      ]
+    },
+    {
+      "id": "turn_2",
+      "start_sec": 4.0,
+      "end_sec": 8.0,
+      "actor": "player",
+      "mode": "hop",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 4.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 5.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 6.5,
+          "hint": "跟着箭头，走前一格。"
+        }
+      ]
+    },
+    {
+      "id": "turn_3",
+      "start_sec": 8.0,
+      "end_sec": 12.0,
+      "actor": "protagonist",
+      "mode": "hop",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 8.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 9.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 10.5,
+          "hint": "跟着箭头，走前一格。"
+        }
+      ]
+    },
+    {
+      "id": "turn_4",
+      "start_sec": 12.0,
+      "end_sec": 16.0,
+      "actor": "player",
+      "mode": "hop",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 12.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 13.5,
+          "hint": "跟着箭头，走前一格。"
+        },
+        {
+          "time_sec": 14.5,
+          "hint": "跟着箭头，走前一格。"
+        }
+      ]
+    },
+    {
+      "id": "turn_5",
+      "start_sec": 16.0,
+      "end_sec": 20.0,
+      "actor": "protagonist",
+      "mode": "drag",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 16.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 17.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 18.5,
+          "hint": "沿着边框拖动沙发。"
+        }
+      ]
+    },
+    {
+      "id": "turn_6",
+      "start_sec": 20.0,
+      "end_sec": 24.0,
+      "actor": "player",
+      "mode": "drag",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 20.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 21.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 22.5,
+          "hint": "沿着边框拖动沙发。"
+        }
+      ]
+    },
+    {
+      "id": "turn_7",
+      "start_sec": 24.0,
+      "end_sec": 28.0,
+      "actor": "protagonist",
+      "mode": "drag",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 24.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 25.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 26.5,
+          "hint": "沿着边框拖动沙发。"
+        }
+      ]
+    },
+    {
+      "id": "turn_8",
+      "start_sec": 28.0,
+      "end_sec": 32.0,
+      "actor": "player",
+      "mode": "drag",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 28.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 29.5,
+          "hint": "沿着边框拖动沙发。"
+        },
+        {
+          "time_sec": 30.5,
+          "hint": "沿着边框拖动沙发。"
+        }
+      ]
+    },
+    {
+      "id": "turn_9",
+      "start_sec": 32.0,
+      "end_sec": 36.0,
+      "actor": "protagonist",
+      "mode": "click",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 32.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 33.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 34.5,
+          "hint": "踩着节拍轻点一下。"
+        }
+      ]
+    },
+    {
+      "id": "turn_10",
+      "start_sec": 36.0,
+      "end_sec": 40.0,
+      "actor": "player",
+      "mode": "click",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 36.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 37.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 38.5,
+          "hint": "踩着节拍轻点一下。"
+        }
+      ]
+    },
+    {
+      "id": "turn_11",
+      "start_sec": 40.0,
+      "end_sec": 44.0,
+      "actor": "protagonist",
+      "mode": "click",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 40.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 41.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 42.5,
+          "hint": "踩着节拍轻点一下。"
+        }
+      ]
+    },
+    {
+      "id": "turn_12",
+      "start_sec": 44.0,
+      "end_sec": 48.0,
+      "actor": "player",
+      "mode": "click",
+      "steps": 3,
+      "step_nodes": [
+        {
+          "time_sec": 44.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 45.5,
+          "hint": "踩着节拍轻点一下。"
+        },
+        {
+          "time_sec": 46.5,
+          "hint": "踩着节拍轻点一下。"
+        }
+      ]
+    }
   ],
   "dialogue_cues": [
-    {"id": "dlg_1", "time_sec": 0.2, "duration_sec": 3.5, "speaker": "主角", "portrait_path": "res://assets/b1/34.png", "text": "先看我点几下，把这圈线条接起来。"},
-    {"id": "dlg_2", "time_sec": 4.1, "duration_sec": 3.6, "speaker": "主角", "portrait_path": "res://assets/b1/36.png", "text": "现在轮到你了，点一点画面让它继续转下去。"},
-    {"id": "dlg_3", "time_sec": 12.1, "duration_sec": 3.6, "speaker": "主角", "portrait_path": "res://assets/b1/37.png", "text": "快接上了，再点几下就能转起来。"},
-    {"id": "dlg_4", "time_sec": 16.2, "duration_sec": 3.5, "speaker": "主角", "portrait_path": "res://assets/b1/35.png", "text": "这次要拐个弯，我先试着把沙发推过去。"},
-    {"id": "dlg_5", "time_sec": 20.1, "duration_sec": 3.6, "speaker": "主角", "portrait_path": "res://assets/b1/36.png", "text": "到你啦，按住它顺着走廊拖过去试试？"},
-    {"id": "dlg_6", "time_sec": 28.1, "duration_sec": 3.6, "speaker": "主角", "portrait_path": "res://assets/b1/37.png", "text": "拐过这个弯就顺畅多了，继续推过去。"},
-    {"id": "dlg_7", "time_sec": 32.2, "duration_sec": 3.5, "speaker": "主角", "portrait_path": "res://assets/b1/34.png", "text": "最后是跳房子，每次向前都要转个弯哦。"},
-    {"id": "dlg_8", "time_sec": 36.1, "duration_sec": 3.6, "speaker": "主角", "portrait_path": "res://assets/b1/36.png", "text": "轮到你了，点格子跟着节拍跳过去。"},
-    {"id": "dlg_9", "time_sec": 44.1, "duration_sec": 3.6, "speaker": "主角", "portrait_path": "res://assets/b1/37.png", "text": "最后三步就能回到初始的位置了！"}
+    {
+      "id": "dlg_1",
+      "time_sec": 0.2,
+      "duration_sec": 3.4,
+      "actor": "protagonist",
+      "text": "先看我走一遍。向前一格，房子就会转弯。"
+    },
+    {
+      "id": "dlg_2",
+      "time_sec": 4.1,
+      "duration_sec": 3.4,
+      "actor": "player",
+      "text": "箭头指到哪，我就跳到哪。"
+    },
+    {
+      "id": "dlg_3",
+      "time_sec": 8.1,
+      "duration_sec": 3.4,
+      "actor": "protagonist",
+      "text": "走完三步，就会回到原来的格子。"
+    },
+    {
+      "id": "dlg_4",
+      "time_sec": 12.1,
+      "duration_sec": 3.4,
+      "actor": "player",
+      "text": "再走三步，回到起点。"
+    },
+    {
+      "id": "dlg_5",
+      "time_sec": 16.2,
+      "duration_sec": 3.4,
+      "actor": "protagonist",
+      "text": "这个转角有点窄，我先把沙发推过去。"
+    },
+    {
+      "id": "dlg_6",
+      "time_sec": 20.1,
+      "duration_sec": 3.4,
+      "actor": "player",
+      "text": "沿着弯道，把沙发拖过去。"
+    },
+    {
+      "id": "dlg_7",
+      "time_sec": 28.1,
+      "duration_sec": 3.4,
+      "actor": "player",
+      "text": "过了转角，继续往前推。"
+    },
+    {
+      "id": "dlg_8",
+      "time_sec": 32.2,
+      "duration_sec": 3.4,
+      "actor": "protagonist",
+      "text": "最后跟着节拍，把这圈线条接起来。"
+    },
+    {
+      "id": "dlg_9",
+      "time_sec": 36.1,
+      "duration_sec": 3.4,
+      "actor": "player",
+      "text": "我来接上下一段。"
+    },
+    {
+      "id": "dlg_10",
+      "time_sec": 44.1,
+      "duration_sec": 3.4,
+      "actor": "player",
+      "text": "这圈线接起来了。"
+    }
   ],
   "timeline_cues": [
-    {"id": "cue_1", "time_sec": 4.0, "type": "sfx", "sfx": "prop_good", "text": "交接拍"},
-    {"id": "cue_2", "time_sec": 16.0, "type": "flash", "sfx": "start", "text": "切换拖动"},
-    {"id": "cue_3", "time_sec": 32.0, "type": "flash", "sfx": "start", "text": "切换跳房子"}
+    {
+      "id": "cue_1",
+      "time_sec": 4.0,
+      "type": "sfx",
+      "sfx": "prop_good",
+      "text": "交接拍"
+    },
+    {
+      "id": "room_out",
+      "time_sec": 15.5,
+      "type": "bg_hide",
+      "sfx": "none",
+      "text": "背景全部消失"
+    },
+    {
+      "id": "room_in",
+      "time_sec": 16.0,
+      "type": "bg_show",
+      "sfx": "none",
+      "text": "背景全部出现"
+    },
+    {
+      "id": "cue_2",
+      "time_sec": 16.0,
+      "type": "flash",
+      "sfx": "start",
+      "text": "切换拖动"
+    },
+    {
+      "id": "cue_3",
+      "time_sec": 32.0,
+      "type": "flash",
+      "sfx": "start",
+      "text": "切换点击"
+    }
   ]
 }

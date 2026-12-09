@@ -73,11 +73,16 @@ func update_cycle(song_time_sec: float, slot_step_sec: float, active: bool) -> v
 	_teleported_on_last_update = false
 	if not active:
 		return
+	update_active_slot(get_slot_at_time(song_time_sec, slot_step_sec))
+
+
+func update_active_slot(next_slot: int) -> void:
 	var prev_slot: int = _active_slot
-	var next_slot: int = get_slot_at_time(song_time_sec, slot_step_sec)
+	_teleported_on_last_update = next_slot < prev_slot
+	if next_slot == prev_slot:
+		return
 	_active_slot = next_slot
 	_pointer_slot = float(next_slot)
-	_teleported_on_last_update = next_slot < prev_slot
 	queue_redraw()
 
 

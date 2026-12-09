@@ -64,6 +64,7 @@ const VALID_DROPOFF_NODE_TYPES: PackedStringArray = [
 ]
 
 const MAX_START_TIME_SEC: float = 86400.0
+const FIRST_INPUT_GUARD_SEC: float = 0.5
 
 
 class ChartTiming extends RefCounted:
@@ -162,6 +163,8 @@ var track_props: Array[TrackPropData] = []
 var bound_events: Array[Dictionary] = []
 var dropoff_nodes: Array[Dictionary] = []
 var home_turns: Array[Dictionary] = []
+var dialogue_cues: Array[Dictionary] = []
+var timeline_cues: Array[Dictionary] = []
 var rail_sequence := preload("res://scripts/data/rail_sequence.gd").new()
 
 
@@ -379,12 +382,13 @@ static func normalize_home_turn(raw: Dictionary, fallback_id: String = "") -> Di
 	var t := float(raw.get("time_sec", 0.0))
 	if not is_finite(t) or t < 0.0:
 		t = 0.0
-	var out := {
+	var out := raw.duplicate(true)
+	out.merge({
 		"id": str(raw.get("id", fallback_id)).strip_edges(),
 		"time_sec": t,
 		"actor": actor,
 		"locked_end": bool(raw.get("locked_end", false)),
-	}
+	}, true)
 	if out["id"].is_empty() and not fallback_id.is_empty():
 		out["id"] = fallback_id
 	return out
@@ -440,6 +444,10 @@ static func rebuild_home_turn_actors_list(turns: Array[Dictionary], end_time_sec
 
 
 func rebuild_home_turn_actors(end_time_sec: float = -1.0) -> void:
+	if home_turns.any(func(turn: Dictionary) -> bool: return turn.has("end_sec")):
+		home_turns.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a.get("time_sec", 0.0)) < float(b.get("time_sec", 0.0)))
+		return
 	var target_end := end_time_sec
 	if target_end <= 0.0 and is_finite(duration_sec) and duration_sec > 0.0:
 		target_end = duration_sec
@@ -464,6 +472,11 @@ func get_node_score_sub(node: ChartNodeData) -> int:
 
 func get_beat_sec() -> float:
 	return 60.0 / bpm if is_finite(bpm) and bpm > 0.0 else 0.5
+
+
+func get_first_input_time_sec() -> float:
+	var safe_start := start_time_sec if is_finite(start_time_sec) else 0.0
+	return maxf(0.0, safe_start) + FIRST_INPUT_GUARD_SEC
 
 
 func get_effective_duration_sec(fallback_min: float = 22.0) -> float:

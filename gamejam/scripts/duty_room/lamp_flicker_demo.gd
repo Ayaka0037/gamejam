@@ -1,5 +1,8 @@
 extends Control
 
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
+var _quitting := false
+
 enum FlickerPhase {
 	BRIGHT,
 	DARKEN,
@@ -318,6 +321,10 @@ func _input(event: InputEvent) -> void:
 		if _dev_panel != null:
 			_dev_panel.visible = not _dev_panel.visible
 		get_viewport().set_input_as_handled()
-	elif key_event.keycode == KEY_ESCAPE:
+	elif key_event.keycode == KEY_ESCAPE and not _quitting:
 		get_viewport().set_input_as_handled()
+		_quitting = true
+		var click := Sfx.play_hard_click(self)
+		if click != null:
+			await click.finished
 		get_tree().quit()

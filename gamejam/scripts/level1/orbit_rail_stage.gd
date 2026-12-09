@@ -129,6 +129,8 @@ var _passenger_tex: ImageTexture
 var _passenger_groups: Array = []
 var _passenger_assets_loaded := false
 static var _b2_tex_cache: Dictionary = {}
+static var _grass_material_cache: Dictionary = {}
+static var _grass_quad_meshes: Dictionary = {}
 var _switch_fx_root: Node3D
 var _switch_orig_mesh: MeshInstance3D
 var _switch_target_mesh: MeshInstance3D
@@ -303,6 +305,7 @@ void fragment() {
 func set_rendering(active: bool) -> void:
 	visible = active
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
+	set_process(active)
 
 
 func set_render_scale(scale: int) -> void:
@@ -1178,6 +1181,126 @@ func _stable_side(text: String) -> float:
 	return -1.0 if (_stable_key(text) & 1) == 0 else 1.0
 
 
+func _begin_grass_batch(parent: Node3D) -> Dictionary:
+	return {"parent": parent, "instances": {}}
+
+
+func _append_grass_cluster(
+	batch: Dictionary,
+	location: Vector3,
+	seed_value: int,
+	target_width: float,
+	sprite_count: int = 2
+) -> void:
+	if _standing_grass_textures.is_empty():
+		return
+	var count := maxi(1, mini(sprite_count, _standing_grass_textures.size()))
+	var instances: Dictionary = batch.instances
+	for sprite_index in count:
+		var texture_index := (seed_value + sprite_index * 5) % _standing_grass_textures.size()
+		var texture: Texture2D = _standing_grass_textures[texture_index]
+		if texture == null:
+			continue
+		var sprite_seed := _stable_key("%d:%d" % [seed_value, sprite_index])
+		var width_mul := 0.82 + float(sprite_seed % 37) / 100.0
+		var blade_width := target_width * width_mul
+		var pixel_size := blade_width / maxf(1.0, float(texture.get_width()))
+		var sprite_height := float(texture.get_height()) * pixel_size
+		var spread := target_width * 0.24
+		var offset_x := (float((sprite_seed >> 5) % 101) / 100.0 - 0.5) * spread
+		var offset_z := (float((sprite_seed >> 11) % 101) / 100.0 - 0.5) * 0.26
+		var rotation_y := (float((sprite_seed >> 19) % 100) / 100.0 - 0.5) * 0.52
+		var basis := Basis(Vector3.UP, rotation_y).scaled(Vector3(blade_width, sprite_height, 1.0))
+		var origin := Vector3(
+			location.x + offset_x,
+			sprite_height * 0.44 - 0.06,
+			location.z + offset_z
+		)
+		var flip_h := ((sprite_seed >> 17) & 1) == 1
+		var instance_key := "%d:%d" % [texture_index, 1 if flip_h else 0]
+		var transforms: Array = instances.get(instance_key, [])
+		transforms.append(Transform3D(basis, origin))
+		instances[instance_key] = transforms
+
+
+func _commit_grass_batch(batch: Dictionary) -> void:
+	var parent: Node3D = batch.get("parent")
+	if not is_instance_valid(parent):
+		return
+	var instances: Dictionary = batch.instances
+	for instance_key: Variant in instances:
+		var transforms: Array = instances[instance_key]
+		if transforms.is_empty():
+			continue
+		var key_parts := String(instance_key).split(":")
+		var texture_index := int(key_parts[0])
+		var flip_h := int(key_parts[1]) == 1
+		var texture: Texture2D = _standing_grass_textures[texture_index]
+		var multimesh := MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.mesh = _get_grass_quad_mesh(flip_h)
+		multimesh.instance_count = transforms.size()
+		for instance_index in transforms.size():
+			multimesh.set_instance_transform(instance_index, transforms[instance_index])
+		var batch_node := MultiMeshInstance3D.new()
+		batch_node.name = "GrassBatch_%d_%d" % [texture_index, 1 if flip_h else 0]
+		batch_node.multimesh = multimesh
+		batch_node.material_override = _get_grass_material(texture)
+		batch_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(batch_node)
+
+
+static func _get_grass_quad_mesh(flip_h: bool) -> ArrayMesh:
+	var key := 1 if flip_h else 0
+	if _grass_quad_meshes.has(key):
+		return _grass_quad_meshes[key] as ArrayMesh
+	var u0 := 1.0 if flip_h else 0.0
+	var u1 := 0.0 if flip_h else 1.0
+	var vertices: Array[Vector3] = [
+		Vector3(-0.5, 0.5, 0.0),
+		Vector3(0.5, 0.5, 0.0),
+		Vector3(0.5, -0.5, 0.0),
+		Vector3(-0.5, -0.5, 0.0),
+	]
+	var uvs: Array[Vector2] = [
+		Vector2(u0, 0.0),
+		Vector2(u1, 0.0),
+		Vector2(u1, 1.0),
+		Vector2(u0, 1.0),
+	]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for index: int in [0, 1, 2, 0, 2, 3]:
+		surface.set_uv(uvs[index])
+		surface.add_vertex(vertices[index])
+	var mesh := surface.commit()
+	_grass_quad_meshes[key] = mesh
+	return mesh
+
+
+static func _get_grass_material(texture: Texture2D) -> StandardMaterial3D:
+	var key := texture.get_instance_id()
+	if _grass_material_cache.has(key):
+		return _grass_material_cache[key] as StandardMaterial3D
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = texture
+	var image := texture.get_image()
+	if image != null and not image.is_empty() and (not image.is_compressed() or image.decompress() == OK):
+		var scale_factor := minf(1.0, 256.0 / maxf(image.get_width(), image.get_height()))
+		if scale_factor < 1.0:
+			image.resize(maxi(1, roundi(image.get_width() * scale_factor)),
+				maxi(1, roundi(image.get_height() * scale_factor)), Image.INTERPOLATE_LANCZOS)
+		image.generate_mipmaps()
+		material.albedo_texture = ImageTexture.create_from_image(image)
+		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	material.alpha_scissor_threshold = 0.25
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_grass_material_cache[key] = material
+	return material
+
+
 func _spawn_grass_cluster(
 	parent: Node3D,
 	location: Vector3,
@@ -1239,7 +1362,7 @@ func _build_weed_cluster(
 	return root
 
 
-func _spawn_background_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
+func _spawn_background_grass_for_chunk(batch: Dictionary, lo: float, hi: float) -> void:
 	if _monorail_enabled or hi <= lo:
 		return
 	_ensure_standing_grass_textures()
@@ -1259,8 +1382,8 @@ func _spawn_background_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> 
 				var z_world := -(float(world_index) * SIDE_GRASS_SPACING + z_jitter)
 				var target_width := 1.22 + float(row_seed % 43) * 0.012
 				var sprite_count := 2 + row_seed % 2
-				_spawn_grass_cluster(
-					parent,
+				_append_grass_cluster(
+					batch,
 					Vector3(world_x, 0.0, z_world),
 					row_seed,
 					target_width,
@@ -1285,7 +1408,7 @@ func _build_ceiling_block(block: int) -> Node3D:
 	return rig
 
 
-func _spawn_standing_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> void:
+func _spawn_standing_grass_for_chunk(batch: Dictionary, lo: float, hi: float) -> void:
 	if _monorail_enabled or hi <= lo:
 		return
 	_ensure_standing_grass_textures()
@@ -1339,7 +1462,7 @@ func _spawn_standing_grass_for_chunk(parent: Node3D, lo: float, hi: float) -> vo
 				var z_world := -(float(idx) * step_z + z_jitter)
 				var scale_var := 0.82 + float((h >> 10) % 45) * 0.01
 				var target_w := (1.55 if absf(gap) >= 2.4 else 1.18) * scale_var
-				_spawn_grass_cluster(parent, Vector3(world_x, 0.0, z_world), h, target_w, 2)
+				_append_grass_cluster(batch, Vector3(world_x, 0.0, z_world), h, target_w, 2)
 
 
 func _stream(distance:float):
@@ -1369,22 +1492,36 @@ func _stream(distance:float):
 				var free_chunk := Node3D.new()
 				band.parent.add_child(free_chunk)
 				chunks[block].append(free_chunk)
+				var free_rails: Array[Dictionary] = []
 				for lane_idx: int in Sequence.LANE_INDICES:
-					_build_rail(free_chunk, {"corridor": c, "lane": lane_idx}, lo, hi, false)
-				_spawn_standing_grass_for_chunk(free_chunk, lo, hi)
-				_spawn_background_grass_for_chunk(free_chunk, lo, hi)
+					free_rails.append({
+						"section": {"corridor": c, "lane": lane_idx},
+						"start": lo,
+						"end": hi,
+						"buried": false,
+					})
+				_build_rail_batch(free_chunk, free_rails)
+				var free_grass := _begin_grass_batch(free_chunk)
+				_spawn_standing_grass_for_chunk(free_grass, lo, hi)
+				_spawn_background_grass_for_chunk(free_grass, lo, hi)
+				_commit_grass_batch(free_grass)
 				continue
 			var chunk := Node3D.new()
 			band.parent.add_child(chunk)
 			chunks[block].append(chunk)
 			var g_lo := maxf(begin, band.start)
 			var g_hi := minf(end, band.end)
+			var chunk_rails: Array[Dictionary] = []
 			for section:Dictionary in map_sections:
 				var a := maxf(begin,maxf(band.start,int(section.start)*Sequence.STEP))
 				var b := minf(end,minf(band.end,Sequence.section_end(section)))
-				if b>a: _build_rail(chunk,section,a,b,false)
-			_spawn_standing_grass_for_chunk(chunk, g_lo, g_hi)
-			_spawn_background_grass_for_chunk(chunk, g_lo, g_hi)
+				if b>a:
+					chunk_rails.append({"section": section, "start": a, "end": b, "buried": false})
+			_build_rail_batch(chunk, chunk_rails)
+			var chunk_grass := _begin_grass_batch(chunk)
+			_spawn_standing_grass_for_chunk(chunk_grass, g_lo, g_hi)
+			_spawn_background_grass_for_chunk(chunk_grass, g_lo, g_hi)
+			_commit_grass_batch(chunk_grass)
 
 func _rail_right_vector(section: Dictionary, t: float, half_width: float) -> Vector3:
 	var eps := 0.008
@@ -1403,28 +1540,53 @@ func _rail_right_vector(section: Dictionary, t: float, half_width: float) -> Vec
 	return dir.cross(Vector3.UP).normalized() * half_width
 
 
-func _build_rail(parent: Node3D, section: Dictionary, start: float, end: float, buried: bool) -> void:
-	var count := maxi(1, ceili((end - start) / 0.08))
+func _build_rail_batch(parent: Node3D, rails: Array[Dictionary]) -> void:
+	if rails.is_empty():
+		return
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for rail: Dictionary in rails:
+		_append_rail_geometry(
+			surface,
+			rail.section,
+			float(rail.start),
+			float(rail.end),
+			bool(rail.get("buried", false))
+		)
+	var mesh := MeshInstance3D.new()
+	mesh.name = "RailBatch"
+	mesh.mesh = surface.commit()
+	mesh.material_override = _rail_ink_mat if _rail_ink_mat != null else ink("rail")
+	parent.add_child(mesh)
+
+
+func _append_rail_geometry(
+	surface: SurfaceTool,
+	section: Dictionary,
+	start: float,
+	end: float,
+	buried: bool
+) -> void:
+	var count := maxi(1, ceili((end - start) / 0.08))
+	var points: Array[Vector3] = []
+	var rights: Array[Vector3] = []
+	var rail_height := -0.04 if buried else 0.08
+	for index in range(count + 1):
+		var t := lerpf(start, end, float(index) / count)
+		points.append(_world_point(section, t) + Vector3.UP * rail_height)
+		rights.append(_rail_right_vector(section, t, 0.83))
 	for index in count:
 		var t := lerpf(start, end, float(index) / count)
 		var u := lerpf(start, end, float(index + 1) / count)
-		var a := _world_point(section, t) + Vector3.UP * 0.08
-		var b := _world_point(section, u) + Vector3.UP * 0.08
-		var right_a := _rail_right_vector(section, t, 0.83)
-		var right_b := _rail_right_vector(section, u, 0.83)
+		var a := points[index]
+		var b := points[index + 1]
+		var right_a := rights[index]
+		var right_b := rights[index + 1]
 		for k in [0, 1, 2, 2, 1, 3]:
 			var sign_x := -1.0 if k % 2 == 0 else 1.0
 			var uv_v := -(t if k < 2 else u) * _speed / 8.3
 			surface.set_uv(Vector2(k % 2, uv_v))
 			surface.add_vertex(a + right_a * sign_x if k < 2 else b + right_b * sign_x)
-	var mesh := MeshInstance3D.new()
-	mesh.mesh = surface.commit()
-	mesh.material_override = _rail_ink_mat if _rail_ink_mat != null else ink("rail")
-	if buried:
-		mesh.position.y = -0.12
-	parent.add_child(mesh)
 
 func ink(id:String) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()

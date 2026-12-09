@@ -145,10 +145,7 @@ func _build_ui() -> void:
 	dim.flat = true
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		dim.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-	dim.pressed.connect(func() -> void:
-		_play_ui_click()
-		close_animated()
-	)
+	dim.pressed.connect(close_animated)
 	add_child(dim)
 
 	_drawer = Control.new()
@@ -190,10 +187,7 @@ func _build_ui() -> void:
 	_shop_sign.pivot_offset = Vector2(56, 22)
 	_shop_sign.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_shop_sign.tooltip_text = "收起兑换柜"
-	_shop_sign.pressed.connect(func() -> void:
-		_play_ui_click()
-		close_animated()
-	)
+	_shop_sign.pressed.connect(close_animated)
 	_drawer.add_child(_shop_sign)
 
 	# 6 个货架道具点击与悬停热区（日心游记不在商店显示）
@@ -293,7 +287,6 @@ func _build_confirm_modal() -> void:
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		yes_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	yes_btn.pressed.connect(func() -> void:
-		_play_ui_click()
 		_confirm_root.hide()
 		if _confirm_yes_cb.is_valid():
 			_confirm_yes_cb.call()
@@ -307,7 +300,7 @@ func _build_confirm_modal() -> void:
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		no_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	no_btn.pressed.connect(func() -> void:
-		_play_ui_click()
+		Sfx.play_hard_click(self)
 		_confirm_root.hide()
 	)
 	_confirm_root.add_child(no_btn)
@@ -315,6 +308,7 @@ func _build_confirm_modal() -> void:
 
 func _on_visibility_changed() -> void:
 	if visible:
+		Sfx.play_page_turn(self)
 		_start_shop_light_sfx()
 		_closing = false
 		_hovered_item = ""
@@ -362,6 +356,7 @@ func close_shop() -> void:
 func close_animated() -> void:
 	if not visible or _closing:
 		return
+	Sfx.play_hard_click(self)
 	_stop_shop_light_sfx()
 	_closing = true
 	_hovered_item = ""
@@ -369,6 +364,16 @@ func close_animated() -> void:
 	_desc_box.hide()
 	_toast_panel.hide()
 	_animate_drawer(false)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if visible and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		if _confirm_root.visible:
+			Sfx.play_hard_click(self)
+			_confirm_root.hide()
+		else:
+			close_animated()
 
 
 func _process(delta: float) -> void:
@@ -470,7 +475,13 @@ func _update_desc_box(item_id: String) -> void:
 	if item.is_empty():
 		return
 	if item_id == Progress.ITEM_CELESTIAL_RECEIVER:
-		_desc_label.text = "%s\n\n接受指引。" % str(item.get("name", "天体接收器模型"))
+		var owned_receiver := Progress.has_item(item_id)
+		if owned_receiver:
+			var code := Progress.get_or_create_editor_unlock_code()
+			var unlock_status := "本存档制谱器已永久解锁。" if Progress.is_chart_editor_unlocked() else "到列车页按 F2，输入代码：%s，即可永久解锁制谱器。" % code
+			_desc_label.text = "%s\n\n%s" % [str(item.get("name", "天体接收器模型")), unlock_status]
+		else:
+			_desc_label.text = "%s\n\n接受指引。" % str(item.get("name", "天体接收器模型"))
 		return
 	if item_id == Progress.ITEM_RED_SCARF:
 		_desc_label.text = "%s\n\n腐殖质。\n需要前置道具以解锁购买" % str(item.get("name", "红围巾"))
@@ -501,6 +512,7 @@ func _open_confirm(prompt_text: String, on_yes: Callable) -> void:
 	_confirm_label.text = prompt_text
 	_confirm_yes_cb = on_yes
 	_confirm_root.show()
+	Sfx.play_popup(self)
 
 
 func _on_item_clicked(item_id: String) -> void:
@@ -518,7 +530,7 @@ func _on_item_clicked(item_id: String) -> void:
 			if not Progress.is_espresso_used():
 				_open_confirm("是否主动使用「浓缩咖啡」？\n本存档内将不再出现睡觉的列车员。", _on_use_espresso)
 		elif item_id == Progress.ITEM_CELESTIAL_RECEIVER:
-			_on_show_unlock_code()
+			_update_desc_box(item_id)
 		return
 
 	if bool(item.get("requires_trio", false)) and not Progress.has_all_trio_items():
@@ -536,10 +548,7 @@ func _on_item_clicked(item_id: String) -> void:
 
 	refresh_shop()
 	if item_id == Progress.ITEM_CELESTIAL_RECEIVER:
-		var code := str(result.get("unlock_code", ""))
-		if code.is_empty():
-			code = Progress.get_or_create_editor_unlock_code()
-		_show_toast("到列车页按 F2，输入代码：%s，就可以永久解锁制谱器。" % code)
+		_update_desc_box(item_id)
 
 
 func _on_use_espresso() -> void:
@@ -550,21 +559,13 @@ func _on_use_espresso() -> void:
 	refresh_shop()
 
 
-func _on_show_unlock_code() -> void:
-	var code := Progress.get_or_create_editor_unlock_code()
-	if Progress.is_chart_editor_unlocked():
-		_show_toast("本存档制谱器已永久解锁（代码：%s）。\n到列车页按 F2 即可进入。" % code)
-	else:
-		_show_toast("到列车页按 F2，输入代码：%s，就可以永久解锁制谱器。" % code)
-
-
 func _play_ui_click() -> void:
-	Sfx.play(self, "ui_click_soft", false, 1.0, -6.0)
+	Sfx.play_soft_click(self)
 
 
 func _start_shop_light_sfx() -> void:
 	_stop_shop_light_sfx()
-	_shop_light_sfx = Sfx.play(self, "light_fx", true, 1.0, -10.0)
+	_shop_light_sfx = Sfx.play(self, "light_fx", true)
 
 
 func _restart_shop_light_sfx() -> void:

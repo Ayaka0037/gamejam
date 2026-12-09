@@ -4,6 +4,7 @@ extends RefCounted
 const Chart = preload("res://scripts/data/chart_data.gd")
 const JUDGMENT_MODE: String = "dual_match_direction_and_slot"
 const SCOREBOARD_ANCHOR: String = "top_right_below_combo"
+const CHART_DIRECTORY := "user://charts"
 
 
 class LoadResult extends RefCounted:
@@ -11,6 +12,85 @@ class LoadResult extends RefCounted:
 	var data: Chart
 	var errors: PackedStringArray = []
 	var warnings: PackedStringArray = []
+	var source_path: String = ""
+
+
+static func slot_path(slot: int) -> String:
+	if slot == 0:
+		return CHART_DIRECTORY + "/tutorial_chart.json"
+	if slot < 1 or slot > 4:
+		return ""
+	return CHART_DIRECTORY + "/slot_%d.json" % slot
+
+
+static func load_slot(slot: int, include_builtin := true) -> LoadResult:
+	var path := slot_path(slot)
+	var failure := LoadResult.new()
+	if path.is_empty():
+		failure.errors.append("无效的谱面槽位：%d" % slot)
+		return failure
+	var filename := "level1_tutorial_chart.json" if slot == 0 else "level%d_chart.json" % slot
+	var candidates: PackedStringArray = [path]
+	if slot != 3:
+		candidates.append("user://" + filename)
+	if include_builtin:
+		candidates.append("res://data/" + filename)
+	for candidate: String in candidates:
+		if not FileAccess.file_exists(candidate):
+			continue
+		if failure.source_path.is_empty():
+			failure.source_path = candidate
+		var loaded := load_from_file(candidate)
+		if loaded.ok:
+			if not failure.errors.is_empty():
+				push_warning("谱面读取已回退到 %s · %s" % [candidate, "；".join(failure.errors)])
+			loaded.warnings.append_array(failure.errors)
+			return loaded
+		failure.errors.append_array(loaded.errors)
+	if failure.errors.is_empty():
+		failure.errors.append("第 %d 槽没有可读取的谱面" % slot)
+	return failure
+
+
+static func save_slot(chart: Chart, slot: int, warnings: Array[String] = []) -> Error:
+	var path := slot_path(slot)
+	if path.is_empty():
+		return ERR_INVALID_PARAMETER
+	var error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CHART_DIRECTORY))
+	if error != OK:
+		return error
+	if chart != null:
+		_warn_about_departure_inputs(chart, warnings)
+	error = save_to_file(chart, path, warnings)
+	if error != OK:
+		warnings.push_front("无法写入 %s（%s）" % [path, error_string(error)])
+	return error
+
+
+static func prop_requires_input(prop: Chart.TrackPropData) -> bool:
+	return prop.prop_type not in ["station", "decor"] \
+		and not bool(prop.ext.get("decorative", false)) \
+		and (prop.prop_type != "weed" or prop.shatterable)
+
+
+static func _warn_about_departure_inputs(chart: Chart, warnings: Array[String]) -> void:
+	var limit := chart.get_first_input_time_sec()
+	var count := 0
+	for note: Chart.ChartNodeData in chart.nodes:
+		count += int(note != null and note.time_sec < limit and not Chart.is_startup_gate_part(note.part_id))
+	for event: Dictionary in chart.rail_sequence.active_events():
+		count += int(int(event.pick_tick) * chart.rail_sequence.STEP < limit)
+	for prop: Chart.TrackPropData in chart.track_props:
+		count += int(prop != null and prop.time_sec < limit and prop_requires_input(prop))
+	var beat_sec := chart.get_beat_sec()
+	for node: Dictionary in chart.dropoff_nodes:
+		if str(node.get("node_type", "")) in ["forward", "backward"]:
+			count += int(float(node.get("target_beat", 0.0)) * beat_sec < limit)
+	for turn: Dictionary in chart.home_turns:
+		if str(turn.get("actor", "")) == "player":
+			count += int(float(turn.get("time_sec", turn.get("start_sec", 0.0))) < limit)
+	if count > 0:
+		warnings.append("发车保护区内有 %d 个操作器件（%.3f 秒前），行车会跳过判定" % [count, limit])
 
 
 static func load_from_file(path: String) -> LoadResult:
@@ -28,15 +108,24 @@ static func load_from_file(path: String) -> LoadResult:
 			path, json.get_error_line(), json.get_error_message()
 		])
 		return result
-	return parse_dict(json.data)
+	var parsed := parse_dict(json.data)
+	parsed.source_path = path
+	if not parsed.ok:
+		parsed.errors.append("谱面格式无效：%s" % path)
+	return parsed
 
 
 static func parse_dict(raw: Variant) -> LoadResult:
 	var result: LoadResult = LoadResult.new()
 	if not raw is Dictionary:
-		result.warnings.append("谱面根结构必须是对象")
+		result.errors.append("谱面根结构必须是对象")
+		return result
 
-	var fields: Dictionary = raw if raw is Dictionary else {}
+	var fields: Dictionary = raw
+	if not (fields.has("level_id") or fields.has("nodes") or fields.has("home_turns")
+			or fields.has("dropoff_nodes") or fields.has("rail_sequence")):
+		result.errors.append("未找到有效谱面字段")
+		return result
 	var chart: Chart = Chart.new()
 	chart.schema_version = _integer(fields, "schema_version", "", result)
 	if chart.schema_version != 1:
@@ -52,6 +141,8 @@ static func parse_dict(raw: Variant) -> LoadResult:
 		chart.chart_mode = _nonempty_string(fields, "chart_mode", "", result)
 		if not chart.chart_mode.is_empty() and chart.chart_mode not in Chart.VALID_CHART_MODES:
 			result.warnings.append("chart_mode 必须为 %s 之一" % "/".join(Chart.VALID_CHART_MODES))
+	elif chart.level_id == "level_3_duty_room":
+		chart.chart_mode = "home_turns"
 	if chart.chart_mode not in Chart.VALID_CHART_MODES:
 		chart.chart_mode = "drive"
 	chart.bgm_path = _nonempty_string(fields, "bgm_path", "", result)
@@ -101,6 +192,8 @@ static func parse_dict(raw: Variant) -> LoadResult:
 		_parse_dropoff_nodes(fields.get("dropoff_nodes"), chart, result)
 	if fields.has("home_turns"):
 		_parse_home_turns(fields.get("home_turns"), chart, result)
+	_parse_cues(fields.get("dialogue_cues", []), chart.dialogue_cues, "dialogue_cues", chart.duration_sec, result)
+	_parse_cues(fields.get("timeline_cues", []), chart.timeline_cues, "timeline_cues", chart.duration_sec, result)
 	if fields.has("rail_sequence"):
 		var rail_warnings: Array[String] = []
 		if not chart.rail_sequence.from_dict(fields.rail_sequence, rail_warnings, chart.duration_sec):
@@ -246,8 +339,12 @@ static func to_dict(chart: Chart) -> Dictionary:
 		payload["bound_events"] = chart.bound_events.duplicate(true)
 	if not chart.dropoff_nodes.is_empty():
 		payload["dropoff_nodes"] = chart.dropoff_nodes.duplicate(true)
-	if not chart.home_turns.is_empty():
+	if chart.chart_mode == "home_turns" or not chart.home_turns.is_empty():
 		payload["home_turns"] = chart.home_turns.duplicate(true)
+	if not chart.dialogue_cues.is_empty():
+		payload["dialogue_cues"] = chart.dialogue_cues.duplicate(true)
+	if not chart.timeline_cues.is_empty():
+		payload["timeline_cues"] = chart.timeline_cues.duplicate(true)
 	if not chart.rail_sequence.is_empty():
 		payload["rail_sequence"] = chart.rail_sequence.to_dict()
 	return payload
@@ -266,13 +363,14 @@ static func save_to_file(chart: Chart, path: String, warnings: Array[String] = [
 	if file == null:
 		return FileAccess.get_open_error()
 	var written := file.store_string(serialized)
+	file.flush()
 	file.close()
 	var verified := written and FileAccess.get_file_as_string(temporary) == serialized
 	var error := DirAccess.rename_absolute(temporary, path) if verified else ERR_FILE_CANT_WRITE
 	if error != OK:
 		DirAccess.remove_absolute(temporary)
 		return error
-	return OK if FileAccess.get_file_as_string(path) == serialized else ERR_FILE_CORRUPT
+	return OK
 
 
 static func _is_valid_bgm_path(path: String) -> bool:
@@ -679,7 +777,8 @@ static func _parse_home_turns(raw: Variant, chart: Chart, result: LoadResult) ->
 		var fields: Dictionary = raw_list[index]
 		var turn_id: String = _nonempty_string(fields, "id", prefix, result)
 		turn_id = _unique_id(turn_id, "turn", index, ids, result)
-		var time_sec: float = _number(fields, "time_sec", prefix, result)
+		var time_key := "start_sec" if fields.has("start_sec") and not fields.has("time_sec") else "time_sec"
+		var time_sec: float = _number(fields, time_key, prefix, result)
 		if is_finite(time_sec) and time_sec < 0.0:
 			result.warnings.append("%stime_sec 必须大于或等于 0" % prefix)
 		if fields.has("actor"):
@@ -691,7 +790,28 @@ static func _parse_home_turns(raw: Variant, chart: Chart, result: LoadResult) ->
 		var safe := fields.duplicate()
 		safe["id"] = turn_id
 		safe["time_sec"] = _clamp_time(time_sec, chart.duration_sec)
+		if safe.has("start_sec"):
+			safe["start_sec"] = safe["time_sec"]
+		if safe.has("end_sec"):
+			var end_sec := _number(fields, "end_sec", prefix, result, safe["time_sec"])
+			safe["end_sec"] = maxf(safe["time_sec"], _clamp_time(end_sec, chart.duration_sec))
 		chart.home_turns.append(Chart.normalize_home_turn(safe, turn_id))
+
+
+static func _parse_cues(raw: Variant, cues: Array[Dictionary], key: String, duration: float, result: LoadResult) -> void:
+	if not raw is Array:
+		result.warnings.append("%s 必须是数组" % key)
+		return
+	var ids: Dictionary[String, bool] = {}
+	for index: int in range(raw.size()):
+		if not raw[index] is Dictionary:
+			result.warnings.append("%s[%d] 必须是对象" % [key, index])
+			continue
+		var cue: Dictionary = raw[index].duplicate(true)
+		var prefix := "%s[%d]." % [key, index]
+		cue["id"] = _unique_id(_nonempty_string(cue, "id", prefix, result), key, index, ids, result)
+		cue["time_sec"] = _clamp_time(_number(cue, "time_sec", prefix, result), duration)
+		cues.append(cue)
 
 
 static func _nonempty_string(

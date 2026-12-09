@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+const Sfx = preload("res://scripts/core/scene_sfx.gd")
+
 const PAGES = [
 	["抬头看光", "回头看玩家", "破防表情"],
 	["猫", "上班族", "玫瑰"],
@@ -45,7 +47,9 @@ func _ready() -> void:
 	var back := Button.new()
 	back.text = "关闭"
 	back.position = Vector2(740, 620)
-	back.pressed.connect(cover.hide)
+	back.pressed.connect(func() -> void:
+		Sfx.play_hard_click(self)
+		cover.hide())
 	cover.add_child(back)
 	refresh()
 
