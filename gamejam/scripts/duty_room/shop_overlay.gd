@@ -287,6 +287,7 @@ func _build_confirm_modal() -> void:
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		yes_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	yes_btn.pressed.connect(func() -> void:
+		Sfx.play_hard_click(self)
 		_confirm_root.hide()
 		if _confirm_yes_cb.is_valid():
 			_confirm_yes_cb.call()

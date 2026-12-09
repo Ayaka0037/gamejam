@@ -34,14 +34,12 @@ var overwrite := false
 var foliage_silhouette: TextureRect
 var _foliage_time := 0.0
 var _glow_tweens: Dictionary = {}
-var _train_sfx: AudioStreamPlayer
 
 func _ready() -> void:
 	get_tree().node_added.connect(_bind_button_sound)
 	for node in find_children("*", "BaseButton", true, false):
 		_bind_button_sound(node)
 	Sfx.play(self, "light_fx", true)
-	_train_sfx = Sfx.play_train_pass(self, true)
 	apply_font()
 	# The menu labels are baked into the background, so their hit areas share its transform.
 	_menu_art = Control.new()
@@ -463,7 +461,7 @@ func ask(title:String, option:String, action:Callable, cancel_action:Callable = 
 	Sfx.play_popup(self)
 
 func show_settings():
-	Sfx.play_page_turn(self)
+	Sfx.play_settings_open(self)
 	settings.show()
 
 func show_saves():

@@ -3,7 +3,7 @@
   "level_id": "level_3_duty_room",
   "bgm_path": "res://assets/audio/bgm/level3_bgm.mp3",
   "audio_offset_sec": 0.0,
-  "duration_sec": 48.0,
+  "duration_sec": 219.405,
   "bpm": 120.0,
   "home_turns": [
     {

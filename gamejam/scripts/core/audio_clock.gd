@@ -50,7 +50,10 @@ func setup_stream(stream: AudioStream, audio_offset_sec: float = 0.0, end_sec: f
 	stop_metronome_tick()
 	stop_and_reset()
 	_audio_offset_sec = audio_offset_sec if is_finite(audio_offset_sec) else 0.0
+	# Negative offsets insert silence before the stream, so its tail is later in chart time.
 	_duration_sec = minf(end_sec, stream.get_length()) if end_sec > 0.0 else stream.get_length()
+	if end_sec <= 0.0:
+		_duration_sec += maxf(0.0, -_audio_offset_sec)
 	_bgm_player.stream = stream
 
 

@@ -28,7 +28,7 @@ const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const UI_FONT_PATH := "res://assets/fonts/KeinanMaruPopJP.ttf"
 const UI_FONT_FALLBACK_PATH := "res://assets/fonts/KeinanPop.ttf"
 const SHOP_FONT_FALLBACK_PATH := "res://assets/fonts/SumrSans.ttf"
-const DEFAULT_BGM_PATH := "res://assets/audio/bgm/level3_bgm.mp3"
+const DEFAULT_BGM_PATH := ChartLoaderScript.LEVEL3_BGM_PATH
 const CHART_SLOT := 3
 
 const B3_ART_DIR := "res://assets/b3/"
@@ -239,12 +239,13 @@ func _build_psd_stage_and_dialogue() -> void:
 	_stage_canvas.owner_overlay = self
 	_stage_canvas.name = "B3PsdStageCanvas"
 	_stage_canvas.size = SCREEN_SIZE
+	_stage_canvas.z_index = -1
 	_stage_canvas.mouse_filter = MOUSE_FILTER_STOP
 	add_child(_stage_canvas)
 
 	_hop_mask = Sprite2D.new()
 	_hop_mask.centered = false
-	_hop_mask.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+	_hop_mask.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	_hop_mask.hide()
 	_stage_canvas.add_child(_hop_mask)
 	_hop_board = _HopBoard.new()
@@ -321,7 +322,7 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null,
 		resolved_stream = AudioClockScript.load_audio_from_any_path(_bgm_path)
 
 	if resolved_stream != null and is_finite(resolved_stream.get_length()) and resolved_stream.get_length() > 0.0:
-		_audio_clock.setup_stream(resolved_stream, _audio_offset_sec, chart_dur)
+		_audio_clock.setup_stream(resolved_stream, _audio_offset_sec)
 		_total_duration_sec = _audio_clock.get_duration_sec()
 	else:
 		_total_duration_sec = chart_dur if is_finite(chart_dur) and chart_dur > 0.0 else 48.0
@@ -714,9 +715,10 @@ func _background_tint() -> Color:
 func _redraw_stage() -> void:
 	_hop_mask.visible = _background_visible and _active_mode == "hop"
 	if _hop_mask.visible:
-		var frame := _background_frame()
+		var frame := B3_BG_FRAMES[0]
 		var bounds := _layer_rect(frame)
 		_hop_mask.texture = _load_b3_tex(frame)
+		_hop_mask.self_modulate = _background_tint()
 		_hop_mask.position = bounds.position
 		_hop_mask.scale = Vector2.ONE * _psd_scale
 		_hop_board.position = -bounds.position / _psd_scale
@@ -726,11 +728,8 @@ func _redraw_stage() -> void:
 
 
 func _draw_psd_stage(canvas: Control) -> void:
-	canvas.draw_rect(Rect2(Vector2.ZERO, SCREEN_SIZE), Color("#181b1e"))
-	if not _background_visible:
+	if not _background_visible or _active_mode == "hop":
 		return
-	for layer: Dictionary in Layout.data.room_layers:
-		_draw_layer(canvas, layer.filename)
 	_draw_layer(canvas, _background_frame(), _background_tint())
 	match _active_mode:
 		"click":
@@ -815,7 +814,6 @@ func _calculate_hop_pose(song_time: float, steps: int, started_at: float, animat
 func _draw_hop_board(canvas: Node2D) -> void:
 	var pose: Dictionary = _editor_visual.hop_pose if _editor_visual.has("hop_pose") else _hop_pose(_song_time)
 	canvas.draw_set_transform_matrix(pose.house)
-	_draw_layer(canvas, _background_frame(), _background_tint())
 	_draw_layer(canvas, "hop_turn.png")
 	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
 	var pawn_rect := _layer_rect("hop_forward.png")
@@ -824,9 +822,7 @@ func _draw_hop_board(canvas: Node2D) -> void:
 	if pawn != null:
 		canvas.draw_texture_rect(pawn, pawn_rect, false)
 	_draw_layer(canvas, "hop_layer117_a.png" if int(_anim_clock * 2.5) % 2 == 0 else "hop_layer117_b.png")
-	canvas.draw_set_transform_matrix(pose.house)
 	_draw_layer(canvas, "hop_grid.png")
-	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
 	var guide := _load_b3_tex("hop_guide.png")
 	if guide != null:
 		var guide_rect := _layer_rect("hop_guide.png")
@@ -855,6 +851,7 @@ func open_timeline_editor() -> void:
 	_editor_dialogues = _dialogue_cues.duplicate(true)
 	_editor_cues = _timeline_cues.duplicate(true)
 	_editor_duration_sec = _total_duration_sec
+	_editor_canvas.reset_view()
 	_editor_playhead_sec = 0.0
 	_editor_playing = false
 	_editor_sel_track = 0 if not _editor_turns.is_empty() else -1
@@ -963,6 +960,7 @@ func _ensure_editor_ui() -> void:
 
 	# 三轨可视化时间轴
 	_editor_canvas = _Level3TimelineCanvas.new()
+	_editor_canvas.clip_contents = true
 	_editor_canvas.owner_overlay = self
 	_editor_canvas.custom_minimum_size = Vector2(968.0, 274.0)
 	_editor_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1059,7 +1057,7 @@ func _ensure_editor_ui() -> void:
 	_prop_cue_box.add_child(_prop_cue_time)
 
 	_editor_status_label = Label.new()
-	_editor_status_label.text = "拖动步节点或在下方输入时间。背景显隐节点跟随播放头插入。"
+	_editor_status_label.text = "滚轮缩放，Shift + 滚轮平移。拖动步节点或在下方输入时间。"
 	_editor_status_label.add_theme_font_size_override("font_size", 13)
 	_editor_status_label.add_theme_color_override("font_color", Color("#e8d89e"))
 	vbox.add_child(_editor_status_label)
@@ -1457,34 +1455,59 @@ class _Level3TimelineCanvas extends Control:
 	var _drag_idx: int = -1
 	var _drag_step := -1
 	var _drag_offset_sec: float = 0.0
+	var _view_start_sec := 0.0
+	var _view_span_sec := 48.0
 	const RULER_H := 26.0
 	const TRACK_H := 56.0
 	const TRACK_GAP := 4.0
 	const PAD_X := 72.0
 
+	func reset_view() -> void:
+		_view_start_sec = 0.0
+		_view_span_sec = maxf(0.01, owner_overlay._editor_duration_sec)
+
 	func _time_to_x(t_sec: float) -> float:
-		var dur := maxf(0.01, owner_overlay._editor_duration_sec) if owner_overlay != null else 48.0
 		var w := maxf(60.0, size.x - PAD_X - 14.0)
-		return PAD_X + clampf(t_sec / dur, 0.0, 1.0) * w
+		return PAD_X + (t_sec - _view_start_sec) / _view_span_sec * w
 
 	func _x_to_time(x_px: float) -> float:
-		var dur := maxf(0.01, owner_overlay._editor_duration_sec) if owner_overlay != null else 48.0
 		var w := maxf(60.0, size.x - PAD_X - 14.0)
-		return clampf((x_px - PAD_X) / w, 0.0, 1.0) * dur
+		return _view_start_sec + clampf((x_px - PAD_X) / w, 0.0, 1.0) * _view_span_sec
+
+	func _change_view(event: InputEventMouseButton) -> void:
+		var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+		var duration := maxf(0.01, owner_overlay._editor_duration_sec)
+		if event.shift_pressed:
+			_view_start_sec += direction * _view_span_sec * 0.2
+		else:
+			var anchor := _x_to_time(event.position.x)
+			var fraction := (anchor - _view_start_sec) / _view_span_sec
+			_view_span_sec = clampf(_view_span_sec * pow(1.5, direction), minf(8.0, duration), duration)
+			_view_start_sec = anchor - fraction * _view_span_sec
+		_view_start_sec = clampf(_view_start_sec, 0.0, duration - _view_span_sec)
+		queue_redraw()
 
 	func _track_y(track_idx: int) -> float:
 		return RULER_H + 6.0 + float(track_idx) * (TRACK_H + TRACK_GAP)
 
 	func _item_rect(track_idx: int, start_sec: float, end_sec: float) -> Rect2:
+		if end_sec < _view_start_sec or start_sec > _view_start_sec + _view_span_sec:
+			return Rect2()
 		var x1 := _time_to_x(start_sec)
 		var x2 := _time_to_x(end_sec)
-		return Rect2(x1, _track_y(track_idx) + 4.0, maxf(18.0, x2 - x1), TRACK_H - 8.0)
+		var left := maxf(PAD_X, x1)
+		var right := minf(size.x, maxf(x1 + 18.0, x2))
+		return Rect2(left, _track_y(track_idx) + 4.0, right - left, TRACK_H - 8.0)
 
 	func _gui_input(event: InputEvent) -> void:
 		if owner_overlay == null:
 			return
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
+			if mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				_change_view(mb)
+				accept_event()
+				return
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
 					_handle_press(mb.position)
@@ -1497,6 +1520,8 @@ class _Level3TimelineCanvas extends Control:
 			accept_event()
 
 	func _handle_press(pos: Vector2) -> void:
+		if pos.x < PAD_X:
+			return
 		if pos.y <= RULER_H:
 			_drag_mode = "scrub"
 			owner_overlay._editor_playhead_sec = _x_to_time(pos.x)
@@ -1524,7 +1549,7 @@ class _Level3TimelineCanvas extends Control:
 					owner_overlay._sync_editor_inspector()
 					_drag_track = track_idx
 					_drag_idx = i
-					if track_idx != 2 and pos.x >= r.end.x - 10.0:
+					if track_idx != 2 and absf(pos.x - _time_to_x(e)) <= 10.0:
 						_drag_mode = "resize"
 					else:
 						_drag_mode = "move"
@@ -1592,7 +1617,10 @@ class _Level3TimelineCanvas extends Control:
 		for i in range(owner_overlay._editor_turns.size()):
 			var steps: Array = owner_overlay._editor_turns[i].step_nodes
 			for j in range(steps.size()):
-				var dx := absf(x - _time_to_x(float(steps[j].time_sec)))
+				var at := float(steps[j].time_sec)
+				if at < _view_start_sec or at > _view_start_sec + _view_span_sec:
+					continue
+				var dx := absf(x - _time_to_x(at))
 				if dx <= distance:
 					distance = dx
 					best_turn = i
@@ -1611,6 +1639,8 @@ class _Level3TimelineCanvas extends Control:
 		queue_redraw()
 
 	func _cue_rect(cue: Dictionary) -> Rect2:
+		if float(cue.time_sec) < _view_start_sec or float(cue.time_sec) > _view_start_sec + _view_span_sec:
+			return Rect2()
 		var lane := 2
 		match str(cue.type):
 			"bg_hide":
@@ -1625,7 +1655,6 @@ class _Level3TimelineCanvas extends Control:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.32, 0.45, 0.48, 0.8), false, 1.5)
 		if owner_overlay == null:
 			return
-		var dur := maxf(0.01, owner_overlay._editor_duration_sec)
 		var font: Font = owner_overlay._ui_font
 		var track_names := ["回合", "对白", "触发", "步节点"]
 		for ti in range(4):
@@ -1634,8 +1663,8 @@ class _Level3TimelineCanvas extends Control:
 			if font != null:
 				draw_string(font, Vector2(10.0, ty + 34.0), track_names[ti], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#9ec4be"))
 
-		var minor_tick := maxf(0.5, ceilf(dur / 40.0 * 2.0) / 2.0)
-		for tick in range(floori(dur / minor_tick) + 1):
+		var minor_tick := maxf(0.5, ceilf(_view_span_sec / 40.0 * 2.0) / 2.0)
+		for tick in range(ceili(_view_start_sec / minor_tick), floori((_view_start_sec + _view_span_sec) / minor_tick) + 1):
 			var t := tick * minor_tick
 			var x := _time_to_x(t)
 			var major := tick % 2 == 0
@@ -1648,6 +1677,8 @@ class _Level3TimelineCanvas extends Control:
 		for i in range(owner_overlay._editor_turns.size()):
 			var turn: Dictionary = owner_overlay._editor_turns[i]
 			var r := _item_rect(0, float(turn.get("start_sec", 0.0)), float(turn.get("end_sec", 4.0)))
+			if not r.has_area():
+				continue
 			var is_p := str(turn.get("actor", "protagonist")) == "player"
 			var sel := (owner_overlay._editor_sel_track == 0 and owner_overlay._editor_sel_idx == i)
 			draw_rect(r, Color("#1f5448") if is_p else Color("#4a3a1d"), true)
@@ -1661,6 +1692,8 @@ class _Level3TimelineCanvas extends Control:
 			var dlg: Dictionary = owner_overlay._editor_dialogues[i]
 			var s := float(dlg.get("time_sec", 0.0))
 			var r := _item_rect(1, s, s + float(dlg.get("duration_sec", 3.0)))
+			if not r.has_area():
+				continue
 			var sel := (owner_overlay._editor_sel_track == 1 and owner_overlay._editor_sel_idx == i)
 			draw_rect(r, Color("#243f59"), true)
 			draw_rect(r, Color("#8cd4ff") if sel else Color("#4b6f8a"), false, 2.5 if sel else 1.2)
@@ -1670,6 +1703,8 @@ class _Level3TimelineCanvas extends Control:
 		for i in range(owner_overlay._editor_cues.size()):
 			var cue: Dictionary = owner_overlay._editor_cues[i]
 			var r := _cue_rect(cue)
+			if not r.has_area():
+				continue
 			var sel := (owner_overlay._editor_sel_track == 2 and owner_overlay._editor_sel_idx == i)
 			var color := Color("#593a4e")
 			if cue.type == "bg_hide":
@@ -1686,6 +1721,8 @@ class _Level3TimelineCanvas extends Control:
 			var steps: Array = turn.step_nodes
 			for j in range(steps.size()):
 				var position := Vector2(_time_to_x(steps[j].time_sec), _track_y(3) + 21.0)
+				if position.x < PAD_X or position.x > size.x - 14.0:
+					continue
 				var tint := Color("#76d7b4") if turn.actor == "player" else Color("#e7ba73")
 				var selected := owner_overlay._editor_sel_track == 3 and owner_overlay._editor_sel_idx == i and owner_overlay._editor_sel_step == j
 				draw_circle(position, 6.0 if selected else 4.0, Color.WHITE if selected else tint)
@@ -1693,7 +1730,8 @@ class _Level3TimelineCanvas extends Control:
 					draw_string(font, position + Vector2(-3.0, 22.0), str(j + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tint)
 
 		var px := _time_to_x(owner_overlay._editor_playhead_sec)
-		draw_line(Vector2(px, 0.0), Vector2(px, size.y), Color("#f5c451"), 2.0)
+		if px >= PAD_X and px <= size.x - 14.0:
+			draw_line(Vector2(px, 0.0), Vector2(px, size.y), Color("#f5c451"), 2.0)
 
 
 # ==============================================================================

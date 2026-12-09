@@ -114,7 +114,7 @@ func set_open(opened: bool) -> void:
 	if opened:
 		_capture_previous_focus()
 		_is_open = true
-		Sfx.play_page_turn(self)
+		Sfx.play_settings_open(self)
 		if _popup_panel != null:
 			_popup_panel.visible = true
 		visible = true
@@ -448,6 +448,7 @@ func _add_toggle_row(parent: Control, label_text: String, control_name: String) 
 	var toggle: CheckButton = CheckButton.new()
 	toggle.name = control_name
 	toggle.focus_mode = Control.FOCUS_ALL
+	toggle.set_meta("button_sfx_override", "handled")
 	toggle.pressed.connect(_play_ui_click)
 	row.add_child(toggle)
 	return toggle
@@ -839,6 +840,7 @@ func _make_dev_btn(caption: String, handler: Callable, accent: bool) -> Button:
 	var btn := Button.new()
 	btn.text = caption
 	btn.pressed.connect(handler)
+	btn.set_meta("button_sfx_override", "handled")
 	btn.pressed.connect(_play_ui_click)
 	btn.add_theme_font_size_override("font_size", 13)
 	btn.add_theme_color_override("font_color", COLOR_TEXT)
@@ -912,6 +914,7 @@ func _set_status(message: String, color: Color) -> void:
 
 
 func _style_button(button: Button, accent: bool) -> void:
+	button.set_meta("button_sfx_override", "handled")
 	if not button.pressed.is_connected(_play_ui_click):
 		button.pressed.connect(_play_ui_click)
 	var fill: Color = Color("#1d5067") if accent else Color("#1b2d3c")

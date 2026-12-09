@@ -33,10 +33,15 @@ func _verify() -> void:
 	root.add_child(level)
 	var builtin := Loader.load_from_file("res://data/level3_chart.json")
 	_check(builtin.ok, "Built-in chart loads")
-	level.start_session(Loader.to_dict(builtin.data), null, true)
+	var legacy_chart := Loader.to_dict(builtin.data)
+	legacy_chart.duration_sec = 48.0
+	level.start_session(legacy_chart, null, true)
 	print("LEVEL3_VERIFY display=", DisplayServer.get_name(), " duration=", level._total_duration_sec)
 	_check(DisplayServer.get_name() != "headless", "Windowed display is required")
 	_check(level._active_mode == "hop", "Hop starts the default chart")
+	_check(level._total_duration_sec > 210.0 and is_equal_approx(level._total_duration_sec, builtin.data.duration_sec),
+		"Legacy chart duration cannot truncate the MP3")
+	_check(level._hop_mask.clip_children == CanvasItem.CLIP_CHILDREN_AND_DRAW, "The stationary hop background draws and clips")
 
 	for row: Dictionary in Layout.data.room_layers + Layout.data.game_layers:
 		var bbox: Array = row.bbox
@@ -66,6 +71,8 @@ func _verify() -> void:
 	await process_frame
 	await process_frame
 	_check(level._completed_in_turn == 1, "Demo executes at the authored step time")
+	_check(level._hop_mask.texture == level._load_b3_tex("bg_0.png") and is_zero_approx(level._hop_mask.rotation),
+		"Hop background stays fixed while the house moves")
 	var left_rect := level._left_dialogue.get_active_dialogue_rect()
 	_check(left_rect.has_area() and left_rect.position.x < 520 and not left_rect.intersects(level._layer_rect("bg_0.png")), "Clock side bubble clears the core art")
 	_check(level._left_dialogue.typing and level._left_dialogue._typing_sfx != null
@@ -104,7 +111,7 @@ func _verify() -> void:
 	level._audio_clock.advance_for_test(15.7 - level._audio_clock.get_song_time_sec())
 	await process_frame
 	await process_frame
-	_check(not level._background_visible and not level._hop_mask.visible and not level._left_dialogue.visible, "Background hide clears all art and the clock bubble")
+	_check(not level._background_visible and not level._hop_mask.visible and not level._left_dialogue.visible, "Background hide clears minigame art and the clock bubble")
 	await _capture("background-hidden")
 	level._audio_clock.advance_for_test(0.6)
 	await process_frame
@@ -114,6 +121,19 @@ func _verify() -> void:
 
 	level.open_timeline_editor()
 	await process_frame
+	_check(is_equal_approx(level._editor_duration_sec, level._total_duration_sec), "Editor timeline spans the whole song")
+	var timeline = level._editor_canvas
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.position.x = timeline._time_to_x(20.0)
+	timeline._change_view(wheel)
+	_check(timeline._view_span_sec < level._editor_duration_sec
+		and is_equal_approx(timeline._x_to_time(wheel.position.x), 20.0), "Timeline zoom preserves the hovered time")
+	wheel.shift_pressed = true
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	var previous_view_start: float = timeline._view_start_sec
+	timeline._change_view(wheel)
+	_check(timeline._view_start_sec > previous_view_start, "Timeline can scroll to edit the rest of the song")
 	level._editor_sel_track = 3
 	level._editor_sel_idx = 0
 	level._editor_sel_step = 1
@@ -167,7 +187,10 @@ func _verify() -> void:
 	root.add_child(room)
 	await process_frame
 	room._start_level3_home_minigame()
-	_check(room.home_minigame.visible and not room.carriage.visible, "Duty room enters the Level 3 stage and hides its original portraits")
+	var lights := room.get_node("AmbientLighting") as CanvasItem
+	_check(room.home_minigame.visible and room.carriage.visible and lights.visible and room.post.visible,
+		"Level 3 preserves the carriage, lights and right post")
+	await _capture("room-overlay")
 	room.home_minigame.stop_session()
 	_check(room.carriage.visible, "Exiting the Level 3 stage restores the normal duty room")
 	room.queue_free()
@@ -189,10 +212,11 @@ func _verify_real_playback() -> void:
 	level.session_finished.connect(func(data: Dictionary) -> void: result.merge(data))
 	level.start_session(Loader.to_dict(chart.data), null, true)
 	var begin := Time.get_ticks_msec()
+	var full_length_ms := roundi(level._total_duration_sec * 1000.0)
 	var saw_hidden := false
 	var saw_restored := false
 	var saw_green := false
-	while result.is_empty() and Time.get_ticks_msec() - begin < 58000:
+	while result.is_empty() and Time.get_ticks_msec() - begin < full_length_ms + 10000:
 		await process_frame
 		if not level._background_visible:
 			saw_hidden = true
@@ -202,7 +226,7 @@ func _verify_real_playback() -> void:
 			saw_green = is_equal_approx(level._phone_dialogue._timed_cue_strength, 1.0)
 	_check(saw_hidden and saw_restored and saw_green, "Real playback reaches hide, show and green ending")
 	_check(int(result.get("total_steps", 0)) == 18 and int(result.get("auto_filled_steps", 0)) == 18, "Natural playback reaches settlement after the full chart")
-	_check(Time.get_ticks_msec() - begin >= 48000, "No early settlement before the music excerpt ends")
+	_check(Time.get_ticks_msec() - begin >= full_length_ms, "No early settlement before the full song ends")
 	print("LEVEL3_NATURAL ", "PASS" if failures.is_empty() else "FAIL")
 	quit(0 if failures.is_empty() else 1)
 

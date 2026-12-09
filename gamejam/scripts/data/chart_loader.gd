@@ -2,6 +2,8 @@ class_name ChartLoader
 extends RefCounted
 
 const Chart = preload("res://scripts/data/chart_data.gd")
+const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
+const LEVEL3_BGM_PATH := "res://assets/audio/bgm/level3_bgm.mp3"
 const JUDGMENT_MODE: String = "dual_match_direction_and_slot"
 const SCOREBOARD_ANCHOR: String = "top_right_below_combo"
 const CHART_DIRECTORY := "user://charts"
@@ -161,6 +163,11 @@ static func parse_dict(raw: Variant) -> LoadResult:
 		if is_finite(dur) and dur < 0.0:
 			result.warnings.append("duration_sec 必须大于或等于 0")
 		chart.duration_sec = maxf(dur, 0.0) if is_finite(dur) else 0.0
+	if chart.chart_mode == "home_turns":
+		# Legacy Level 3 charts used duration_sec as a playback cap.
+		var length := AudioClockScript.probe_audio_duration(chart.bgm_path if not chart.bgm_path.is_empty() else LEVEL3_BGM_PATH)
+		if length > 0.0:
+			chart.duration_sec = length + maxf(0.0, -chart.audio_offset_sec)
 	if fields.has("start_time_sec"):
 		chart.start_time_sec = _number(fields, "start_time_sec", "", result)
 		if is_finite(chart.start_time_sec):

@@ -2,10 +2,9 @@ extends RefCounted
 
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const DIRECTORY := "res://assets/audio/sfx/"
-const HARD_CLICK_ID := "sfx_lever_switch"
+const HARD_CLICK_ID := "ui_click_soft"
 const SOURCE_ALIASES := {
 	"book_page2": "book_page",
-	"phone_ring": HARD_CLICK_ID,
 }
 
 # Measured source peaks range from -30.9 to -1.0 dBFS. Keep per-source trims
@@ -101,11 +100,15 @@ static func stop(player: Variant) -> void:
 
 
 static func play_soft_click(owner: Node, volume_db: float = NAN) -> AudioStreamPlayer:
-	return play(owner, "ui_click_soft", false, 1.0, volume_db)
+	return play_hard_click(owner, volume_db)
 
 
 static func play_hard_click(owner: Node, volume_db: float = NAN) -> AudioStreamPlayer:
 	return play(owner, HARD_CLICK_ID, false, 1.0, volume_db)
+
+
+static func play_settings_open(owner: Node) -> AudioStreamPlayer:
+	return play(owner, "sfx_lever_switch", false, 1.0, -4.0)
 
 
 static func play_popup(owner: Node, volume_db: float = NAN) -> AudioStreamPlayer:

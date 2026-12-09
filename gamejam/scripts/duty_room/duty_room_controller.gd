@@ -176,6 +176,7 @@ func _ready() -> void:
 	episodes = story.episodes
 	monologues = story.monologues
 	interaction_pools = story.interaction_pools if "interaction_pools" in story else {}
+	var has_save_session := Progress.current > 0 and FileAccess.file_exists(Progress.path(Progress.current))
 	progress = Progress.load_progress()
 	var enter_level3_now := false
 	if get_tree().has_meta("enter_level3_directly"):
@@ -377,7 +378,7 @@ func _ready() -> void:
 	exit_btn.mouse_exited.connect(func():
 		exit_dropdown.hide())
 	var settings_btn := hit(right_bar_controls, "设置", Rect2(982, 222, 52, 86), func():
-		Sfx.play_page_turn(self)
+		Sfx.play_settings_open(self)
 		settings.show())
 	var settings_sw := _add_v2_tex(settings_btn, "settings_switch", Rect2(8, 4, 39, 78))
 	if settings_sw.texture == null:
@@ -394,16 +395,13 @@ func _ready() -> void:
 	exit_page = _message("退出", "", true)
 	missing_level2_modal = _build_missing_level2_modal()
 	home_minigame = HomeTurnMinigameOverlayScript.new()
+	# The minigame canvas shares this draw depth and follows the carriage.
+	carriage.z_index = -1
 	add_child(home_minigame)
-	home_minigame.visibility_changed.connect(func() -> void:
-		# 第三关使用独立的 PSD 舞台，演出期间收起值班室原场景。
-		carriage.visible = not home_minigame.visible
-		ambient_layer.visible = not home_minigame.visible
-		post_layer.visible = not home_minigame.visible
-	)
 	home_minigame.session_finished.connect(_on_home_minigame_finished)
 	home_minigame.home_pose_requested.connect(_on_level3_home_pose_requested)
-	_train_bgm = Sfx.play(self, "train_pass", true, 1.0, -14.0)
+	if has_save_session:
+		_train_bgm = Sfx.play_train_pass(self, true, -14.0)
 	home_minigame.visibility_changed.connect(_sync_train_bgm)
 	move_child(dialogue, -1)
 	dialogue.action_requested.connect(_dialogue_done)
@@ -1430,11 +1428,7 @@ func _start_level3_home_minigame() -> void:
 	if chart_dict.is_empty():
 		return
 	_stop_level3_intro_music()
-	var stream: AudioStream = null
-	var bgm_path := str(chart_dict.get("bgm_path", ""))
-	if not bgm_path.is_empty():
-		stream = AudioClockScript.load_audio_from_any_path(bgm_path)
-	home_minigame.start_session(chart_dict, stream)
+	home_minigame.start_session(chart_dict)
 
 
 func _on_level3_home_pose_requested(frame: int) -> void:
@@ -1700,6 +1694,7 @@ func _stop_phone_ring_sound() -> void:
 	_phone_ring_wait = 0.0
 
 func _exit_tree() -> void:
+	Sfx.stop(_train_bgm)
 	_stop_phone_ring_sound()
 	if _autosave_listener.is_valid():
 		Progress.remove_auto_save_listener(_autosave_listener)
