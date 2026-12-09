@@ -6,7 +6,14 @@ const SettingsPanelScript = preload("res://scripts/menu/settings_panel.gd")
 const Sfx = preload("res://scripts/core/scene_sfx.gd")
 const ROOM := "res://scenes/duty_room.tscn"
 const V2_DIR := "res://assets/paint_v2/"
+const MENU_OVERSCAN := 1.02
+const BACKGROUND_TRAVEL := Vector2(5.0, 4.0)
+const DUST_ORIGIN := Vector2(520, 394)
+const FOLIAGE_ORIGIN := Vector2(-18, 390)
 var background: TextureRect
+var _menu_art: Control
+var _dust: CPUParticles2D
+var _parallax := Vector2.ZERO
 var settings: Control
 var saves: Control
 var confirming: Control
@@ -36,7 +43,14 @@ func _ready() -> void:
 	Sfx.play(self, "light_fx", true)
 	_train_sfx = Sfx.play_train_pass(self, true)
 	apply_font()
-	background = art(self,"menu22",SCREEN)
+	# The menu labels are baked into the background, so their hit areas share its transform.
+	_menu_art = Control.new()
+	_menu_art.size = SCREEN.size
+	_menu_art.pivot_offset = SCREEN.get_center()
+	_menu_art.scale = Vector2.ONE * MENU_OVERSCAN
+	_menu_art.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_menu_art)
+	background = art(_menu_art,"menu22",SCREEN)
 	var glow_rects: Array[Rect2] = [
 		Rect2(3, 3, 112, 41),
 		Rect2(4, 10, 56, 32),
@@ -44,7 +58,7 @@ func _ready() -> void:
 	]
 	for i in 3:
 		var area: Rect2 = [Rect2(317,358,119,50),Rect2(317,408,77,50),Rect2(317,458,77,43)][i]
-		var b := hit(self,["开始游戏","继续","设置"][i],area,[enter_level,show_saves,show_settings][i])
+		var b := hit(_menu_art,["开始游戏","继续","设置"][i],area,[enter_level,show_saves,show_settings][i])
 		if i == 2:
 			_set_button_sfx(b, "silent")
 		var shade := art(b,"pressed"+str(i),Rect2(0,0,119,area.size.y))
@@ -60,7 +74,8 @@ func _ready() -> void:
 	var motes := CPUParticles2D.new()
 	motes.name = "Dust"
 	motes.texture = preload("res://assets/rig/glow.png")
-	motes.position = Vector2(520,394)
+	motes.position = DUST_ORIGIN
+	motes.local_coords = true
 	motes.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 	motes.emission_rect_extents = Vector2(515,347)
 	motes.amount = 17
@@ -77,8 +92,9 @@ func _ready() -> void:
 	motes.color_ramp.offsets = PackedFloat32Array([0.0,0.24,0.66,1.0])
 	motes.color_ramp.colors = PackedColorArray([Color(1,1,1,0),Color.WHITE,Color(1,1,1,0.83),Color(1,1,1,0)])
 	add_child(motes)
-	foliage_silhouette = _v2_art(self, "foliage_foreground", Rect2(-12, 390, 166, 330))
-	foliage_silhouette.pivot_offset = Vector2(36, 330)
+	_dust = motes
+	foliage_silhouette = _v2_art(self, "foliage_foreground", Rect2(FOLIAGE_ORIGIN, Vector2(172, 342)))
+	foliage_silhouette.pivot_offset = Vector2(42, 342)
 	foliage_silhouette.modulate = Color(0.82, 0.86, 0.80, 0.42)
 	paint(self,"B70")
 	var credits_button := hit(self,"制作信息",Rect2(972,633,64,41),func() -> void:
@@ -115,7 +131,7 @@ func _ready() -> void:
 				_save_label(saves, "第%d天" % data.story_round, Rect2(958, slot_y + 22, 52, 18), 13, Color("#ddd1bc"), HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			_save_label(saves, "空存档", Rect2(866, slot_y + 20, 134, 26), 16, Color(0.867, 0.820, 0.737, 0.78))
-	icon(saves,"cross","关闭",Rect2(973,415,35,39),saves.hide)
+	_set_button_sfx(icon(saves,"cross","关闭",Rect2(973,415,35,39),saves.hide), "hard")
 	credits_page = _build_credits_page()
 	prompt = overlay()
 	dev_panel_host = SettingsPanelScript.new()
@@ -129,10 +145,17 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if foliage_silhouette != null:
-		_foliage_time += delta
-		foliage_silhouette.rotation = sin(_foliage_time * 0.85) * 0.022
-		foliage_silhouette.position.x = -12.0 + sin(_foliage_time * 0.6) * 2.0
+	var target := Vector2.ZERO
+	if not entering:
+		target = ((get_local_mouse_position() - SCREEN.get_center()) / SCREEN.get_center()).clamp(-Vector2.ONE, Vector2.ONE)
+	_parallax = _parallax.lerp(target, 1.0 - exp(-7.0 * delta))
+	# Centered overscan gives 10.4 × 7.2 px per side at the design resolution.
+	_menu_art.position = -_parallax * BACKGROUND_TRAVEL
+	_dust.position = DUST_ORIGIN - _parallax * Vector2(8.0, 6.0)
+	_foliage_time += delta
+	foliage_silhouette.rotation = sin(_foliage_time * 0.85) * 0.022
+	var sway := Vector2(sin(_foliage_time * 0.6) * 2.0, 0.0)
+	foliage_silhouette.position = FOLIAGE_ORIGIN + sway - _parallax * Vector2(10.0, 7.0)
 
 
 func _tween_glow(idx: int, glow: TextureRect, target_alpha: float, duration: float) -> void:

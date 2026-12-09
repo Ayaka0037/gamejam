@@ -526,6 +526,24 @@ static func section_end(section: Dictionary) -> float:
 	return float(section.get("exact_end", int(section.end) * STEP))
 
 
+func sections_with_straight_tail(duration: float) -> Array[Dictionary]:
+	var route_end := 0.0
+	for section: Dictionary in sections:
+		if not is_decorative(section):
+			route_end = maxf(route_end, section_end(section))
+	if duration <= route_end:
+		return sections
+	var extended := sections.duplicate()
+	for i in sections.size():
+		var section := sections[i]
+		if section.shape == "straight" and not is_decorative(section) and is_equal_approx(section_end(section), route_end):
+			var tail := section.duplicate()
+			tail.end = ceili(duration / STEP)
+			tail.exact_end = duration
+			extended[i] = tail
+	return extended
+
+
 func world_point(section: Dictionary, time: float) -> Vector3:
 	return rail_point(section, time, speed_mps)
 

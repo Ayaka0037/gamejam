@@ -569,7 +569,7 @@ func _start_shop_light_sfx() -> void:
 
 
 func _restart_shop_light_sfx() -> void:
-	if _shop_light_sfx != null and is_instance_valid(_shop_light_sfx):
+	if is_instance_valid(_shop_light_sfx):
 		_shop_light_sfx.stop()
 		_shop_light_sfx.play()
 	else:

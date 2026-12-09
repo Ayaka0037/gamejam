@@ -29,12 +29,17 @@ static func load_slot(slot: int, include_builtin := true) -> LoadResult:
 	if path.is_empty():
 		failure.errors.append("无效的谱面槽位：%d" % slot)
 		return failure
-	var filename := "level1_tutorial_chart.json" if slot == 0 else "level%d_chart.json" % slot
 	var candidates: PackedStringArray = [path]
-	if slot != 3:
-		candidates.append("user://" + filename)
-	if include_builtin:
-		candidates.append("res://data/" + filename)
+	if slot == 0:
+		candidates.append("user://level1_tutorial_chart.json")
+	else:
+		var filename := "level%d_chart.json" % slot
+		if slot == 4:
+			candidates.append("user://level4_chart_v2.json")
+		elif slot != 3:
+			candidates.append("user://" + filename)
+		if include_builtin:
+			candidates.append("res://data/" + filename)
 	for candidate: String in candidates:
 		if not FileAccess.file_exists(candidate):
 			continue
@@ -145,8 +150,9 @@ static func parse_dict(raw: Variant) -> LoadResult:
 		chart.chart_mode = "home_turns"
 	if chart.chart_mode not in Chart.VALID_CHART_MODES:
 		chart.chart_mode = "drive"
-	chart.bgm_path = _nonempty_string(fields, "bgm_path", "", result)
-	if not _is_valid_bgm_path(chart.bgm_path):
+	var bgm: Variant = fields.get("bgm_path")
+	chart.bgm_path = bgm if bgm is String else ""
+	if not bgm is String or (not chart.bgm_path.is_empty() and not _is_valid_bgm_path(chart.bgm_path)):
 		result.warnings.append("bgm_path 必须是有效音频路径")
 		chart.bgm_path = ""
 	chart.audio_offset_sec = _number(fields, "audio_offset_sec", "", result, 0.0)

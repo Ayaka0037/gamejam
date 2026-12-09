@@ -1,4 +1,4 @@
-extends Control
+extends "res://scripts/psd_room_art.gd"
 
 const Timeline = preload("res://scripts/level1/tutorial_timeline.gd")
 const Sfx = preload("res://scripts/core/scene_sfx.gd")
@@ -33,6 +33,7 @@ var pointer_target := ""
 
 
 func _ready() -> void:
+	apply_font()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -116,7 +117,7 @@ func advance(time: float) -> void:
 			_line.text = cue.line
 			_line.visible_characters = 0
 			_line_start = cue.time
-			_line_duration = cue.get("line_duration", _line.text.length() / Timeline.LINE_RATE)
+			_line_duration = float(cue.get("line_duration", _line.text.length() / Timeline.LINE_RATE)) * 0.5
 		if cue.has("pointer"):
 			set_pointer(cue.pointer, cue.time)
 	var alpha := clampf(time / 1.6, 0.0, 1.0)

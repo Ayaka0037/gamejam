@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "timing": {
+    "judge_window_sec": 0.28,
+    "note_lead_time_sec": 2.0,
+    "slot_step_sec": 0.5,
+    "cliff_fall_duration_sec": 0.4,
+    "blackout_duration_sec": 0.6,
+    "recover_duration_sec": 0.3
+  },
+  "scoring": {
+    "default_score_add": 100,
+    "default_score_sub": 50,
+    "reset_combo_on_miss": true,
+    "allow_negative_score": false,
+    "scoreboard_anchor": "top_right_below_combo"
+  },
+  "judgment_mode": "dual_match_direction_and_slot",
+  "level_id": "level_4",
+  "station_name": "第 4 关",
+  "chart_mode": "drive",
+  "bgm_path": "",
+  "audio_offset_sec": 0.0,
+  "duration_sec": 24.0,
+  "segments": [],
+  "nodes": [],
+  "track_props": [],
+  "bound_events": []
+}

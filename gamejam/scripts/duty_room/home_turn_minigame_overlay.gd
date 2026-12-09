@@ -5,6 +5,19 @@ extends Control
 ## 严格遵循字体规范：仅使用 KeinanMaruPopJP.ttf（回退 KeinanPop.ttf -> SumrSans.ttf），严禁 SystemFont。
 
 signal session_finished(result: Dictionary)
+signal home_pose_requested(frame: int)
+
+const HOME_POSE_LABELS := {
+	0: "沿用值班室姿势",
+	20: "开门",
+	22: "普通",
+	23: "交叉手臂",
+	24: "日常",
+	25: "站立",
+	26: "睡觉",
+	30: "伸手接电话",
+	31: "接听电话",
+}
 
 const AudioClockScript = preload("res://scripts/core/audio_clock.gd")
 const ProgressStoreScript = preload("res://scripts/core/progress_store.gd")
@@ -98,6 +111,7 @@ var _hop_step_total: int = 0
 var _dragging_sofa: bool = false
 var _drag_current_pos: Vector2 = Vector2.ZERO
 var _drag_start_pos: Vector2 = Vector2.ZERO
+var _home_pose_frame := 0
 
 # 时间轴制作器 UI
 var _editor_panel: PanelContainer
@@ -290,6 +304,7 @@ func start_session(chart_data: Variant = null, audio_stream: AudioStream = null,
 	_next_cue_index = 0
 	_background_visible = true
 	_hop_started_at = -1.0
+	_emit_home_pose(0)
 
 	var parsed := _extract_chart_info(chart_data)
 	_bpm = float(parsed.get("bpm", 120.0))
@@ -353,6 +368,7 @@ func stop_session() -> void:
 	if _result_blackout != null:
 		_result_blackout.cancel()
 	_clear_session_dialogues()
+	_emit_home_pose(0)
 	_session_active = false
 	_reset_session_timing()
 	_editor_playing = false
@@ -584,6 +600,7 @@ func _finish_session_now() -> void:
 	if not _session_active:
 		return
 	_clear_session_dialogues()
+	_emit_home_pose(0)
 	_session_active = false
 	_reset_session_timing()
 	set_process(false)
@@ -610,19 +627,30 @@ func _finish_session_now() -> void:
 
 func _sync_dialogue_at_time(song_time: float) -> void:
 	var lines := ["", ""]
+	var active_home_pose := 0
 	for cue: Dictionary in _dialogue_cues:
 		var start := float(cue.time_sec)
 		if song_time >= start and song_time < start + float(cue.duration_sec):
 			var side := 1 if cue.actor == "player" else 0
 			lines[side] = str(cue.text)
+			active_home_pose = int(cue.get("home_pose", 0))
 	var side := 1 if _is_player_turn() else 0
 	if _current_turn_index >= 0 and lines[side].is_empty():
 		var turn := _turns[_current_turn_index]
 		var available: Array = turn.step_nodes
 		if _completed_in_turn < available.size():
 			lines[side] = str(available[_completed_in_turn].hint)
+	_emit_home_pose(active_home_pose)
 	_set_dialogue(0, lines[0] if _background_visible else "")
 	_set_dialogue(1, lines[1])
+
+
+func _emit_home_pose(frame: int) -> void:
+	var resolved := frame if HOME_POSE_LABELS.has(frame) else 0
+	if resolved == _home_pose_frame:
+		return
+	_home_pose_frame = resolved
+	home_pose_requested.emit(resolved)
 
 
 func _begin_final_dialogue() -> void:
@@ -1797,11 +1825,13 @@ func _parse_dialogue_cues(raw: Variant) -> Array[Dictionary]:
 		if not item is Dictionary:
 			continue
 		var d := item as Dictionary
+		var frame := int(d.get("home_pose", 0))
 		out.append({
 			"id": str(d.get("id", "dlg_%d" % (i + 1))),
 			"time_sec": maxf(0.0, float(d.get("time_sec", 0.0))),
 			"duration_sec": maxf(0.5, float(d.get("duration_sec", 3.2))),
 			"actor": "player" if str(d.get("actor", d.get("speaker", ""))).to_lower() in ["player", "玩家"] else "protagonist",
+			"home_pose": frame if HOME_POSE_LABELS.has(frame) else 0,
 			"text": str(d.get("text", "")),
 		})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time_sec"]) < float(b["time_sec"]))
